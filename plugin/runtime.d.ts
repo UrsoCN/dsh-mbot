@@ -5,6 +5,9 @@ import type { ActorIdentity, ActorLease, TurnLease } from './turn.js'
 import type { SubagentResult } from '@deepseek-ai/dsh-subagent'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { ConversationViewScope } from './conversation-view.js'
+export { capturedReplyTarget, capturedReplyTransport } from './outbox.js'
+export type { CapturedTargetInput, CapturedTarget, CapturedReplyTransport, CapturedReplyController,
+  OutboxReceipt, ReplyOutbox, ReplyAcknowledgement } from './outbox.js'
 export declare const name: 'mbot-runtime'
 export declare const inject: string[]
 export interface Config { /** Task-scoped native Workers; default true. False keeps foreground-only turns. */ workers?: boolean; compactMaxBytes?: number }
@@ -126,6 +129,8 @@ export declare class MBotRuntime extends Service {
   ownerMailbox(agent: Agent, binding: OwnerMailboxBinding): OwnerMailbox
   /** Trusted adapter authenticates the full source/sender. Requires an existing attached domain Agent; does not activate it. */
   conversationMailbox(agent: Agent, attestation: import('./conversations.js').ConversationAttestation): ConversationMailbox
+  /** Trusted Host capability; revalidates the mailbox proof before every send/ack. */
+  replyOutbox(mailbox: OwnerMailbox | ConversationMailbox, transport: import('./outbox.js').CapturedReplyTransport): import('./outbox.js').ReplyOutbox
   /** Trusted Host contract: the tool joins all writers before returning. */
   foregroundTool(name: string): () => void
   dataLease(agent: Agent): TurnLease | ActorLease

@@ -16,6 +16,8 @@ import { foregroundTools, installGates, createGateCell } from './gate-driver.js'
 import { ConversationSession, runtimeRecordType, validReceipt } from './conversation-session.js'
 import { BotCoordinator } from './bot-coordinator.js'
 import { createOwnerMailbox, createConversationMailbox } from './mailbox-facade.js'
+import { createReplyOutbox } from './outbox.js'
+export { capturedReplyTarget, capturedReplyTransport } from './outbox-transport.js'
 import { registerDomainBotctl } from './domain-tools.js'
 import { runManualCompaction, recoverMaintenanceCompaction } from './compaction.js'
 import { sleepBot, wakeBot, recoverSleepMaintenance, botOverview } from './sleep.js'
@@ -110,6 +112,9 @@ export class MBotRuntime extends Service {
       await this.coordinator.drainAll()
       await Promise.allSettled([...this.recoveries.values()].map(item => item.promise))
       await Promise.allSettled([...this.attachments.values()].map(item => item.promise))
+      // External sends are real Host work. Shutdown cannot turn a cancelled
+      // observer into evidence that an accepted adapter call has drained.
+      await Promise.allSettled([...(this.outboxOperations ?? [])])
       // A rejected writer drain cannot become a successful handoff.
       const draining = new Set([...states, ...this.states.values()])
       for (const state of draining) {
@@ -406,6 +411,11 @@ export class MBotRuntime extends Service {
   /** Trusted adapter attestation; receives into the domain Inbox without activation. */
   conversationMailbox(agent, attestation) {
     return createConversationMailbox(this, agent, attestation)
+  }
+
+  /** Trusted adapters consume only the mailbox's reverified immutable reply. */
+  replyOutbox(mailbox, transport) {
+    return createReplyOutbox(this, mailbox, transport)
   }
 
   /** Trusted Host declaration: the tool must join every writer before returning. */

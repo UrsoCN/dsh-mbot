@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-07",
+  "implementationCommit": "f07a5553d975224f2026abd3c034c7a1bd22a304",
+  "nodeVersion": "24.9.0",
+  "validationLock": "/home/u/code/open_source/dsh-mbot/.issueq/validation.lock",
+  "full": {
+    "nodeTests": 440,
+    "passed": 439,
+    "failed": 0,
+    "realApiSkipped": 1,
+    "bashChecks": 64
+  },
+  "install": {
+    "entryPoints": [
+      "tarball",
+      "source",
+      "git",
+      "web-tarball"
+    ],
+    "passed": true,
+    "artifacts": "/tmp/mbot-plugin-install.QSm00t"
+  },
+  "package": {
+    "sha256": "71aa5655b3f9ea9a9cb54887990b24856ff2a610430b47d47548b11e80172efd",
+    "comparedSourceFiles": 170,
+    "declarationsChecked": true,
+    "reportPath": "/tmp/mbot-outbox-package-DSv3iG/report.json",
+    "reportSha256": "18dfd6358ff5f4ed61c4ee8e34b56ce28f33e1677d2c306a4d8786eac65b2473",
+    "native": {
+      "mode": "tarball",
+      "imArtifactSha256": "6719550048e1e53a1b43875d69b8e84a543ac484a3bdec430397b41de76c8336",
+      "externalMessagesSent": false,
+      "localTransportOnly": true,
+      "proofs": [
+        {
+          "mode": "before-sdk",
+          "oldPid": 2867319,
+          "newPid": 2867359,
+          "oldExited": true,
+          "nativeHash": "ad112c02a4b99a0c0b9c7556d336e63360cbc9bcba75da601e35738c32aa0c29",
+          "replyId": "mbot-reply:61e974decf7c1975621ecaf8eac18c798f7077993cbe650afb5bc014b672b2d5",
+          "targetHash": "90c189e18cae222da333dadb73341d5f68430f7a52b8c42bf02a883dbfec1f33",
+          "physicalLocalSends": 1,
+          "finalPhase": "acked",
+          "replayModelCalls": 0
+        },
+        {
+          "mode": "during-sdk",
+          "oldPid": 2867536,
+          "newPid": 2867579,
+          "oldExited": true,
+          "nativeHash": "482143e5f94991064f23c5bdbba2818bc3f4870baae66bdfbf80205d717e8d77",
+          "replyId": "mbot-reply:c98b7a9168c7eac22eb6299c0b6caff4464b8c606abf0f78f28a862f5d656d91",
+          "targetHash": "90c189e18cae222da333dadb73341d5f68430f7a52b8c42bf02a883dbfec1f33",
+          "physicalLocalSends": 1,
+          "finalPhase": "uncertain",
+          "replayModelCalls": 0
+        },
+        {
+          "mode": "after-sdk",
+          "oldPid": 2867748,
+          "newPid": 2867790,
+          "oldExited": true,
+          "nativeHash": "a1ad14dbc9b5bfb1fe5b57424fc5dbd07a41ac5841d8480d17e3b9c2cd6be080",
+          "replyId": "mbot-reply:927fa0331c6092fb7aecd1aacaf12b2b892471425336293233c29d00123e7930",
+          "targetHash": "90c189e18cae222da333dadb73341d5f68430f7a52b8c42bf02a883dbfec1f33",
+          "physicalLocalSends": 1,
+          "finalPhase": "acked",
+          "replayModelCalls": 0
+        },
+        {
+          "mode": "after-delivery",
+          "oldPid": 2867964,
+          "newPid": 2868019,
+          "oldExited": true,
+          "nativeHash": "775aa5440773d426d867d76354232443aff99ca9dee1d87bcffcb3ce2773a563",
+          "replyId": "mbot-reply:f8eba3079a360608c384a1129038ef59707315cfac957f8127cbca20845be8fe",
+          "targetHash": "90c189e18cae222da333dadb73341d5f68430f7a52b8c42bf02a883dbfec1f33",
+          "physicalLocalSends": 1,
+          "finalPhase": "acked",
+          "replayModelCalls": 0
+        },
+        {
+          "mode": "ack-intent",
+          "oldPid": 2868192,
+          "newPid": 2868246,
+          "oldExited": true,
+          "nativeHash": "51c750bce9b945d3ade72bbe1d0153f3747417baf99c80db3883fa3c024b48d8",
+          "replyId": "mbot-reply:a4022d8a4e23307adeab7d99ad9ac90d68e6b6ce2c9bb73ec65d5d2f985fa7c0",
+          "targetHash": "90c189e18cae222da333dadb73341d5f68430f7a52b8c42bf02a883dbfec1f33",
+          "physicalLocalSends": 1,
+          "finalPhase": "acked",
+          "replayModelCalls": 0
+        }
+      ]
+    }
+  },
+  "logs": {
+    "full": {
+      "path": "/tmp/mbot-outbox-full.log",
+      "sha256": "3d080c6c32ee8ac389b879febb068e8c067880acf41b08e2ebfe797ca0167f40",
+      "exitCode": 0
+    },
+    "install": {
+      "path": "/tmp/mbot-outbox-install.log",
+      "sha256": "7743b0016d218f54db3615aef87819596c59ab8aaee9838fe326a70f7dc52cd1",
+      "exitCode": 0
+    },
+    "package": {
+      "path": "/tmp/mbot-outbox-package-final.log",
+      "sha256": "5c38105d7870ba230f731aeb3aab199e79d11cf8bf1d256f405e9ea429d00656",
+      "exitCode": 0
+    }
+  },
+  "dependencyDelivery": {
+    "integrationId": "INT-198f9f4d-b6a2-40a6-9553-213dd982c6fe",
+    "status": "DELIVERED",
+    "sourceCommit": "6254bf1f0f72320e0701cc48047568481efb960b",
+    "candidateCommit": "b0e388e914d1f79e79473e9c9c6814cd2c1d8528",
+    "receiptRef": "refs/issueq/deliveries/INT-198f9f4d-b6a2-40a6-9553-213dd982c6fe",
+    "validationId": "CI-8a6a938e-6ff4-4312-9e9b-d938cdae4430"
+  },
+  "liveAccountConnected": false,
+  "externalMessagesSent": false,
+  "independentOutboxQa": "pending-supervisor",
+  "targetOutboxDelivery": "pending-supervisor"
+}

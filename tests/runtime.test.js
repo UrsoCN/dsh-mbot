@@ -63,6 +63,7 @@ import { maintenanceLocation } from '../core/maintenance/journal.js'
 import { domainCompactResultType, compactReportPath } from '../core/maintenance/domain-compact-audit.js'
 import { restoreDreamCheckpoint } from '../plugin/dsh-adapter/maintenance-evidence.js'
 import { dreamCheckpointPath, dreamReportPath, dreamResultType } from '../core/maintenance/domain-dream-audit.js'
+import { CapturedInboundStore, normalizeTelegramExternal } from '../patches/dsh-im-mbot-v1/external-consumer.mjs'
 
 const root = await mkdtemp('/tmp/mbot-runtime-tests.')
 process.env.DSH_HOME = join(root, 'dsh')
@@ -3120,6 +3121,281 @@ test('cold retirement refuses a foreign Session header and blocks activation of 
 const privateRoute = { visibility: 'owner-private', adapterId: 'test-tg', ownerId: 'verified-owner', conversationKey: 'private-chat', replyRoute: 'chat:owner' }
 const mainMailbox = (ctx, agent, changes = {}) => ctx.mbotRuntime.ownerMailbox(agent, { ...privateRoute, ...changes })
 
+async function outboxFixture(ctx, agent, send = async () => ({ id: 'local-provider-receipt' })) {
+  const externalDirectory = join(root, `outbox-im-${++sequence}`)
+  const external = new CapturedInboundStore(externalDirectory)
+  const evidence = await external.capture(normalizeTelegramExternal({ update_id: 1, message: { message_id: 12,
+    date: 1800000000, from: { id: 11, is_bot: false }, chat: { id: 11, type: 'private' }, text: 'fixture input' } },
+  { botId: 'fixture-im', fingerprint: 'a'.repeat(64), identity: { id: '90000' } }))
+  await external.accept(evidence)
+  const input = { channel: 'telegram', accountId: evidence.botId, fingerprint: evidence.fingerprint, route: evidence.reply }
+  const transport = runtime.capturedReplyTransport({ replyChecked: (account, route, text, options) =>
+    external.reply('telegram', account, options.expectedFingerprint, route, text, send, options.signal) }, input)
+  const mailbox = mainMailbox(ctx, agent, { replyRoute: transport.target.replyRoute })
+  const outbox = ctx.mbotRuntime.replyOutbox(mailbox, transport)
+  return { mailbox, outbox, transport, input, externalDirectory }
+}
+
+const outboxAck = receipt => ({ replyId: receipt.replyId, replyHash: receipt.replyHash, targetHash: receipt.targetHash,
+  attemptId: receipt.attemptId, receipt: receipt.receipt })
+
+let outboxImPackagePromise
+function outboxImPackage() {
+  return outboxImPackagePromise ??= (async () => {
+    const resultPath = process.env.MBOT_IM_PATCH_RESULT ?? '/tmp/mbot-im-repair-eb9e-final-artifact/result.json'
+    let imResult
+    try { imResult = JSON.parse(await readFile(resultPath, 'utf8')) }
+    catch (error) {
+      if (process.env.MBOT_IM_PATCH_RESULT || error.code !== 'ENOENT') throw error
+      const { buildImPatch } = await import('../ops/build-im-patch.mjs')
+      const buildRoot = await mkdtemp('/tmp/mbot-outbox-im-build-')
+      imResult = await buildImPatch({ output: join(buildRoot, 'artifact'), upstream: process.env.MBOT_IM_UPSTREAM_TGZ,
+        dependencies: process.env.MBOT_IM_BUILD_DEPS })
+    }
+    const manifest = JSON.parse(await readFile(new URL('../patches/dsh-im-mbot-v1/manifest.json', import.meta.url), 'utf8'))
+    assert.equal(createHash('sha256').update(await readFile(imResult.artifact)).digest('hex'), imResult.sha256)
+    assert.equal(imResult.sha256, '6719550048e1e53a1b43875d69b8e84a543ac484a3bdec430397b41de76c8336')
+    const imPackage = await mkdtemp('/tmp/mbot-outbox-im-package-')
+    execFileSync('tar', ['-xzf', imResult.artifact, '-C', imPackage, '--strip-components=1'])
+    for (const [path, proof] of Object.entries(manifest.addedFiles)) {
+      assert.equal(createHash('sha256').update(await readFile(join(imPackage, path))).digest('hex'), proof.sha256)
+    }
+    assert.equal(createHash('sha256').update(await readFile(join(imPackage, 'lib/index.js'))).digest('hex'), manifest.hostBundleSha256)
+    await symlink(join(imResult.source, 'node_modules'), join(imPackage, 'node_modules'), 'dir')
+    return { imResult, imPackage }
+  })()
+}
+
+test('outbox actual maintained Telegram Controller and API use the verified fixed captured route', { timeout: 30000 }, async t => {
+  const { imPackage } = await outboxImPackage()
+  const module = path => import(pathToFileURL(join(imPackage, path)).href)
+  const { TelegramController } = await module('src/channels/telegram/telegram-controller.mjs')
+  const { TelegramRuntime } = await module('src/channels/telegram/telegram-runtime.mjs')
+  const { TelegramConfigStore, deriveTelegramBotIdentity } = await module('src/channels/telegram/config-store.mjs')
+  const { TelegramStateStore } = await module('src/channels/telegram/state-store.mjs')
+  const { CapturedInboundStore: InstalledStore } = await module('src/channels/shared/external-consumer.mjs')
+  const directory = await mkdtemp('/tmp/mbot-outbox-telegram-'), requests = []
+  const config = await new TelegramConfigStore(join(directory, 'config.json')).load()
+  const account = deriveTelegramBotIdentity('90000')
+  await config.save({ ...account, platformId: '90000', name: 'fixture', username: 'mbot_fixture', consumerMode: 'external-consumer' })
+  const state = await new TelegramStateStore(join(directory, 'state.json')).load()
+  let evidence, issued = false
+  const update = { update_id: 41, message: { message_id: 12, date: 1800000000, from: { id: 11, is_bot: false },
+    chat: { id: 11, type: 'private' }, text: 'original local platform input' } }
+  const httpResponse = result => new Response(JSON.stringify({ ok: true, result }), { headers: { 'content-type': 'application/json' } })
+  const fetchImpl = async (url, options) => {
+    const method = new URL(url).pathname.split('/').at(-1), body = JSON.parse(options.body)
+    requests.push({ method, body })
+    if (method === 'getMe') return httpResponse({ id: 90000, is_bot: true, username: 'mbot_fixture' })
+    if (method === 'getWebhookInfo') return httpResponse({ url: '' })
+    if (method === 'getUpdates') {
+      if (!issued) { issued = true; return httpResponse([update]) }
+      return new Promise((resolve, reject) => {
+        const abort = () => reject(options.signal.reason)
+        options.signal.addEventListener('abort', abort, { once: true }); if (options.signal.aborted) abort()
+      })
+    }
+    if (method === 'sendMessage') return httpResponse({ message_id: 99, from: { id: 90000, is_bot: true },
+      chat: { id: Number(body.chat_id) }, reply_to_message: { message_id: body.reply_parameters.message_id } })
+    throw new Error('Unexpected local Telegram API method')
+  }
+  const logger = { error() {}, warn() {}, info() {}, debug() {} }
+  const controller = new TelegramController({ configStore: config, logger,
+    credentials: { resolve: async () => ({ value: '90000:FIXTURE_ONLY_NEVER_A_REAL_TOKEN' }), set: async () => {}, unset: async () => {} },
+    createRuntime: async options => new TelegramRuntime({ ...options, state, logger,
+      harness: { ensureRunning() { throw new Error('No standalone Agent') } }, externalStore: new InstalledStore(join(directory, 'external')),
+      createHttpTransport: () => ({ fetchImpl, FormDataImpl: FormData, destroy: async () => {} }) }) })
+  t.after(() => controller.close()); await controller.initialize()
+  const description = await controller.describeDeliveryAccount(account.botId)
+  assert.equal(description.replyVerification, 'captured-route-v1')
+  const dispose = await controller.consumeInbound(account.botId, { expectedFingerprint: description.account.fingerprint,
+    onEvent: async event => { evidence = event; return { accepted: true } } })
+  t.after(dispose)
+  const deadline = Date.now() + 5000
+  while (!evidence || state.cursor() !== 42) { if (Date.now() > deadline) throw new Error('Local IM capture timed out'); await delay(5) }
+  const f = await app(t, () => response('Git verified reply through actual Telegram API'), { main: true })
+  const transport = runtime.capturedReplyTransport(controller, { channel: 'telegram', accountId: account.botId,
+    fingerprint: description.account.fingerprint, route: evidence.reply })
+  const mailbox = mainMailbox(f.ctx, f.agent, { ownerId: evidence.actor.id, replyRoute: transport.target.replyRoute })
+  const outbox = f.ctx.mbotRuntime.replyOutbox(mailbox, transport)
+  await mailbox.send({ requestId: evidence.eventId, text: evidence.text }); await settle(f.ctx, f.agent)
+  await outbox.enqueue(evidence.eventId); const delivered = await outbox.deliver(evidence.eventId)
+  assert.equal(delivered.phase, 'delivered'); assert.equal(delivered.receipt.messageId, '99')
+  await outbox.ack(evidence.eventId, outboxAck(delivered)); await outbox.deliver(evidence.eventId)
+  const sends = requests.filter(request => request.method === 'sendMessage')
+  assert.equal(sends.length, 1); assert.equal(sends[0].body.chat_id, '11')
+  assert.deepEqual(sends[0].body.reply_parameters, { message_id: 12, allow_sending_without_reply: false })
+  assert.equal(sends[0].body.text, 'Git verified reply through actual Telegram API')
+  assert.equal(f.requests.length, 1)
+  t.diagnostic('Maintained TelegramController/TelegramApi with local transport; no real account or external message')
+})
+
+test('outbox never enrolls or sends an ended native turn before Git and journal settlement', { timeout: 30000 }, async t => {
+  const entered = Promise.withResolvers(), release = Promise.withResolvers(); t.after(() => release.resolve())
+  const f = await app(t, (_options, _count, ctx) => {
+    const lease = ctx.mbotRuntime.dataLease(ctx.agents.list()[0]), finish = lease.finish.bind(lease)
+    lease.finish = async outcome => { entered.resolve(); await release.promise; return finish(outcome) }
+    return response('outbox waits for real audit')
+  }, { main: true })
+  let sends = 0
+  const { mailbox, outbox } = await outboxFixture(f.ctx, f.agent, async () => { sends++; return { id: 'provider-1' } })
+  await mailbox.send({ requestId: 'pending-git', text: 'immutable request' }); await entered.promise
+  const native = await mailbox.receipt('pending-git')
+  assert.equal(native.delivery, 'ended'); assert.equal(native.confirmation, 'confirmed'); assert.equal(native.result.final, false)
+  await assert.rejects(outbox.enqueue('pending-git'), { code: 'MBOT_REPLY_UNVERIFIED' })
+  await assert.rejects(outbox.deliver('pending-git'), /Enqueue/)
+  assert.equal(await outbox.inspect('pending-git'), undefined); assert.equal(sends, 0)
+  release.resolve(); await settle(f.ctx, f.agent)
+  const pending = await outbox.enqueue('pending-git'); assert.equal(pending.phase, 'pending'); assert.equal(sends, 0)
+  const delivered = await outbox.deliver('pending-git'); assert.equal(delivered.phase, 'delivered'); assert.equal(sends, 1)
+  const acked = await outbox.ack('pending-git', outboxAck(delivered)); assert.equal(acked.phase, 'acked')
+  assert.deepEqual(await outbox.ack('pending-git', outboxAck(delivered)), acked)
+  assert.equal((await outbox.deliver('pending-git')).phase, 'acked'); assert.equal(sends, 1)
+})
+
+test('outbox preserves unknown delivery and retry uses the captured SDK attempt without raw resend', { timeout: 30000 }, async t => {
+  const f = await app(t, () => response('uncertain external reply'), { main: true })
+  let sends = 0
+  const { mailbox, outbox, transport } = await outboxFixture(f.ctx, f.agent, async () => { sends++; throw new Error('local transport lost response after accepting') })
+  await mailbox.send({ requestId: 'unknown', text: 'same original request' }); await settle(f.ctx, f.agent)
+  await outbox.enqueue('unknown')
+  const first = await outbox.deliver('unknown'); assert.equal(first.phase, 'uncertain'); assert.equal(first.attempts, 1)
+  await assert.rejects(outbox.ack('unknown', { ...outboxAck(first), receipt: { messageId: 'invented' } }), /unconfirmed/)
+  const second = await outbox.deliver('unknown'); assert.equal(second.phase, 'uncertain'); assert.equal(second.attempts, 2); assert.equal(sends, 1)
+  assert.equal(second.replyId, first.replyId); assert.equal(second.targetHash, first.targetHash)
+  assert.equal((await mailbox.send({ requestId: 'unknown', text: 'same original request' })).messageId, (await mailbox.receipt('unknown')).messageId)
+  await f.owner.dispose(); await f.ctx.plugin(runtime); await f.ctx.mbotRuntime.attach(f.agent, { botId: f.bot.botId })
+  const coldMailbox = mainMailbox(f.ctx, f.agent, { replyRoute: transport.target.replyRoute })
+  const cold = f.ctx.mbotRuntime.replyOutbox(coldMailbox, transport)
+  assert.equal((await cold.inspect('unknown')).phase, 'uncertain'); await cold.deliver('unknown')
+  assert.equal(sends, 1); assert.equal(f.requests.length, 1)
+})
+
+test('outbox rejects fake capabilities wrong ack targets and loss of reachable Git proof', { timeout: 30000 }, async t => {
+  const f = await app(t, () => response('fixed target reply'), { main: true })
+  const base = git(f.ws, 'rev-parse', 'HEAD'); let sends = 0
+  const { mailbox, outbox, transport, input } = await outboxFixture(f.ctx, f.agent, async () => { sends++; return { id: 'fixed-receipt' } })
+  assert.throws(() => f.ctx.mbotRuntime.replyOutbox({ ...mailbox }, transport), /capability/)
+  assert.throws(() => f.ctx.mbotRuntime.replyOutbox(mailbox, { target: transport.target }), /trusted captured/)
+  const redirected = runtime.capturedReplyTransport({ replyChecked: async () => { throw new Error('never') } }, { ...input, route: { ...input.route, actorId: 'other' } })
+  assert.throws(() => f.ctx.mbotRuntime.replyOutbox(mailbox, redirected), /differ/)
+  await mailbox.send({ requestId: 'fixed', text: 'original' }); await settle(f.ctx, f.agent)
+  await outbox.enqueue('fixed'); const delivered = await outbox.deliver('fixed')
+  await assert.rejects(outbox.ack('fixed', { ...outboxAck(delivered), targetHash: 'f'.repeat(64) }), /different/)
+  await assert.rejects(outbox.ack('fixed', { ...outboxAck(delivered), receipt: { messageId: 'other' } }), /different/)
+  const head = git(f.ws, 'rev-parse', 'HEAD')
+  git(f.ws, 'update-ref', 'HEAD', base)
+  try {
+    const status = await outbox.inspect('fixed'); assert.equal(status.phase, 'delivered'); assert.equal(status.verified, false)
+    assert.equal(status.text, undefined)
+    await assert.rejects(outbox.deliver('fixed'), { code: 'MBOT_REPLY_UNVERIFIED' })
+    await assert.rejects(outbox.ack('fixed', outboxAck(delivered)), { code: 'MBOT_REPLY_UNVERIFIED' })
+  } finally { git(f.ws, 'update-ref', 'HEAD', head) }
+  assert.equal((await outbox.ack('fixed', outboxAck(delivered))).phase, 'acked'); assert.equal(sends, 1)
+})
+
+test('outbox Host shutdown drains the actual adapter operation before handoff', { timeout: 30000 }, async t => {
+  const f = await app(t, () => response('drain external operation'), { main: true })
+  const entered = Promise.withResolvers(), release = Promise.withResolvers(); t.after(() => release.resolve())
+  const { mailbox, outbox } = await outboxFixture(f.ctx, f.agent, async () => { entered.resolve(); await release.promise; return { id: 'drained-provider' } })
+  await mailbox.send({ requestId: 'drain', text: 'original' }); await settle(f.ctx, f.agent); await outbox.enqueue('drain')
+  const controller = new AbortController(), delivering = outbox.deliver('drain', { signal: controller.signal })
+  await entered.promise; controller.abort(new Error('caller disconnected'))
+  let closed = false; const closing = f.owner.dispose().then(() => { closed = true })
+  await delay(25); assert.equal(closed, false)
+  release.resolve(); assert.equal((await delivering).phase, 'delivered'); await closing; assert.equal(closed, true)
+})
+
+test('outbox rejects crashes before and after Git commit until public Runtime recovery settles them', { timeout: 60000 }, async t => {
+  for (const crash of ['before-commit', 'after-commit']) {
+    let sends = 0
+    const f = await failedRuntime(t, { crash, prepare: async fixture => {
+      fixture.box = await outboxFixture(fixture.ctx, fixture.agent, async () => { sends++; return { id: 'recovered-receipt' } })
+    }, mailbox: fixture => fixture.box.mailbox })
+    assert.equal((await f.mailbox.receipt('runtime-recover-request')).result.final, false)
+    assert.equal(git(f.ws, 'rev-parse', 'HEAD') === f.journal.baseHead, crash === 'before-commit')
+    await assert.rejects(f.box.outbox.enqueue('runtime-recover-request'), { code: 'MBOT_REPLY_UNVERIFIED' })
+    assert.equal(sends, 0)
+    await recoverNativeTurn(f.ctx, { botId: f.bot.botId })
+    await f.box.outbox.enqueue('runtime-recover-request')
+    assert.equal((await f.box.outbox.deliver('runtime-recover-request')).phase, 'delivered')
+    assert.equal(sends, 1); assert.equal(f.requests.length, 1)
+    assert.equal(git(f.ws, 'rev-list', '--count', `${f.journal.baseHead}..HEAD`), '1')
+  }
+})
+
+test('outbox actual Host SIGKILL and new process preserve native proof target uncertainty and ack', { timeout: 120000 }, async t => {
+  const { imResult, imPackage } = await outboxImPackage()
+  const proofs = []
+  for (const mode of ['before-sdk', 'during-sdk', 'after-sdk', 'after-delivery', 'ack-intent']) {
+    const storage = join(root, `outbox-restart-native-${++sequence}`)
+    const f = await app(t, () => response(`Native reply for ${mode}`), { main: true, persistence: true, sessionRoot: storage })
+    const box = await outboxFixture(f.ctx, f.agent)
+    const requestId = `crash-${mode}`
+    await box.mailbox.send({ requestId, text: `Original request ${mode}` }); await settle(f.ctx, f.agent)
+    const pending = await box.outbox.enqueue(requestId)
+    const nativeLog = await f.ctx.sessionQuery.readSession(f.agent.id)
+    const nativeHash = contextHash(nativeLog.events)
+    const baseline = git(f.ws, 'rev-parse', 'HEAD')
+    const configPath = join(root, `outbox-restart-${++sequence}.json`)
+    const config = { workspace: f.ws, registry: f.ctx.mbot.registry(), sessionId: f.agent.id, storage,
+      ownerBinding: privateRoute, target: box.input, externalDirectory: box.externalDirectory, requestId,
+      imPackage, sendsPath: join(root, `outbox-sends-${sequence}.jsonl`), ackPath: join(root, `outbox-ack-${sequence}.json`),
+      sourcePrefixCount: nativeLog.events.length,
+      ...(process.env.MBOT_OUTBOX_PACKAGE_ROOT ? { packageRoot: process.env.MBOT_OUTBOX_PACKAGE_ROOT } : {}) }
+    await writeFile(configPath, JSON.stringify(config), { mode: 0o600 })
+    await f.owner.dispose(); await f.ctx.sessions.flush(f.agent.session); await f.handle.dispose()
+    function start(mode) {
+      const child = spawn(process.execPath, [...(mode === 'ack-intent' ? ['--import', fileURLToPath(new URL('./outbox-crash-preload.mjs', import.meta.url))] : []),
+        fileURLToPath(new URL('./outbox-restart-host.mjs', import.meta.url)), mode, configPath], { stdio: ['pipe', 'pipe', 'pipe'] })
+      let buffer = '', stderr = ''; const events = new Map(), waits = new Map()
+      const exited = new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', (code, signal) => {
+        const value = { code, signal }
+        if (signal) for (const waiter of waits.values()) waiter.reject(new Error(`Outbox Host exited ${signal}: ${stderr}`))
+        if (code && !signal) { const error = new Error(`Outbox Host failed: ${stderr}`); for (const waiter of waits.values()) waiter.reject(error); reject(error) }
+        else resolve(value)
+      }) }); exited.catch(() => {})
+      child.stderr.on('data', bytes => { stderr += bytes })
+      child.stdout.on('data', bytes => { buffer += bytes; let end
+        while ((end = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, end); buffer = buffer.slice(end + 1)
+          if (!line.startsWith('{"stage":')) continue
+          const value = JSON.parse(line); events.set(value.stage, value); waits.get(value.stage)?.resolve(value)
+        }
+      })
+      const timer = setTimeout(() => child.kill('SIGKILL'), 15000); child.once('exit', () => clearTimeout(timer))
+      t.after(() => { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') })
+      return { child, exited, stage: name => { if (events.has(name)) return Promise.resolve(events.get(name)); const waiter = Promise.withResolvers(); waits.set(name, waiter); return waiter.promise } }
+    }
+    const old = start(mode), restored = await old.stage('RESTORED')
+    assert.equal(restored.outbox.replyId, pending.replyId); assert.equal(restored.outbox.phase, 'pending'); assert.equal(restored.modelCalls, 0)
+    assert.equal(restored.sourcePrefixHash, nativeHash)
+    const boundary = { 'before-sdk': 'CLAIMED_BEFORE_SDK', 'during-sdk': 'EXTERNAL_ACCEPTED', 'after-sdk': 'SDK_RECEIPT_DURABLE', 'after-delivery': 'DELIVERY', 'ack-intent': 'DELIVERY' }[mode]
+    await old.stage(boundary)
+    if (mode !== 'ack-intent') old.child.kill('SIGKILL')
+    assert.equal((await old.exited).signal, 'SIGKILL')
+    await assert.rejects(readFile(`/proc/${old.child.pid}/stat`), { code: 'ENOENT' })
+    const cold = start('recover'), restarted = await cold.stage('RESTORED')
+    assert.notEqual(restarted.pid, old.child.pid); assert.equal(restarted.sessionId, f.agent.id); assert.equal(restarted.modelCalls, 0)
+    assert.equal(restarted.sourcePrefixHash, nativeHash); assert.equal(restarted.outbox.targetHash, pending.targetHash)
+    const delivery = await cold.stage('DELIVERY')
+    const expected = mode === 'during-sdk' ? 'uncertain' : mode === 'ack-intent' ? 'acked' : 'delivered'
+    assert.equal(delivery.outbox.phase, expected); assert.equal(delivery.outbox.replyId, pending.replyId)
+    if (expected === 'delivered') assert.equal((await cold.stage('ACKED')).outbox.phase, 'acked')
+    assert.equal((await cold.exited).code, 0)
+    const inspection = start('inspect'), final = await inspection.stage('RESTORED'); assert.equal((await inspection.exited).code, 0)
+    assert.equal(final.outbox.phase, expected === 'uncertain' ? 'uncertain' : 'acked'); assert.equal(final.outbox.verified, true)
+    assert.equal(final.modelCalls, 0); assert.equal(final.sourcePrefixHash, nativeHash)
+    const sends = (await readFile(config.sendsPath, 'utf8')).trim().split('\n').map(JSON.parse)
+    assert.equal(sends.length, 1); assert.deepEqual(sends[0].route, box.input.route)
+    assert.equal(git(f.ws, 'rev-parse', 'HEAD'), baseline); assert.equal(git(f.ws, 'status', '--porcelain'), '')
+    proofs.push({ mode, oldPid: old.child.pid, newPid: restarted.pid, oldExited: true, nativeHash,
+      replyId: pending.replyId, targetHash: pending.targetHash, physicalLocalSends: 1, finalPhase: final.outbox.phase, replayModelCalls: 0 })
+  }
+  t.diagnostic(JSON.stringify({ mode: process.env.MBOT_OUTBOX_PACKAGE_ROOT ? 'tarball' : 'source', imArtifactSha256: imResult.sha256,
+    externalMessagesSent: false, localTransportOnly: true, proofs }))
+})
+
 async function failedRuntime(t, options = {}) {
   const fixture = await (options.domain ? domainNativeFixture : app)(t, options.script ?? (() => response('recover this native answer')), { ...options.fixture, main: true })
   await removalController(fixture.ctx, fixture.agent)
@@ -3132,7 +3408,9 @@ async function failedRuntime(t, options = {}) {
     await writeFile(preload, `import fs from 'node:fs'\nimport { syncBuiltinESMExports } from 'node:module'\nconst orig = fs.rmSync\nfs.rmSync = (target, ...rest) => {\n  if (String(target).endsWith('/active-turn.json') && fs.existsSync(target)) process.kill(process.pid, 'SIGKILL')\n  return orig(target, ...rest)\n}\nsyncBuiltinESMExports()\n`)
     await writeFile(join(shim, 'node'), `#!/bin/sh\ncase "$1" in */bin/mbot-turn) exec '${process.execPath.replaceAll("'", "'\\''")}' --import '${preload.replaceAll("'", "'\\''")}' "$@" ;; esac\nexec '${process.execPath.replaceAll("'", "'\\''")}' "$@"\n`, { mode: 0o700 })
   } else {
-    const script = options.crash
+    const script = options.crash === 'before-commit'
+      ? '#!/bin/sh\nfor arg do if [ "$arg" = commit ]; then kill -KILL "$PPID"; exit 143; fi; done\nexec /usr/bin/git "$@"\n'
+      : options.crash
       ? '#!/bin/sh\ncrash=0\nfor arg do [ "$arg" != commit ] || crash=1; done\n/usr/bin/git "$@" || exit $?\nif [ "$crash" = 1 ]; then kill -KILL "$PPID"; exit 143; fi\n'
       : '#!/bin/sh\nfor arg do\n  if [ "$arg" = commit ]; then exit 1; fi\ndone\nexec /usr/bin/git "$@"\n'
     await writeFile(join(shim, 'git'), script)
@@ -3140,7 +3418,7 @@ async function failedRuntime(t, options = {}) {
   }
   fixture.ctx.subprocess.spawn = spec => spec.argv[0].endsWith('/bin/mbot-turn')
     ? spawn({ ...spec, env: { ...spec.env, PATH: `${shim}:${spec.env.PATH}` } }) : spawn(spec)
-  const mailbox = options.domain ? fixture.mailbox() : mainMailbox(fixture.ctx, fixture.agent)
+  const mailbox = options.mailbox ? options.mailbox(fixture) : options.domain ? fixture.mailbox() : mainMailbox(fixture.ctx, fixture.agent)
   await mailbox.send({ requestId: 'runtime-recover-request', text: options.text ?? 'audit interrupted' })
   await fixture.agent.whenIdle()
   await assert.rejects(fixture.ctx.mbotRuntime.settled(fixture.agent))

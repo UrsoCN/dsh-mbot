@@ -60,7 +60,8 @@
     "docs"
   ],
   "scripts": {
-    "test": "npm run check:types && node --test --test-concurrency=1 tests/core.test.js tests/plugin.test.js tests/runtime.test.js tests/release-package.test.js tests/im-platform.test.js && bash tests/run.sh",
+    "test": "npm run check:types && node --test --test-concurrency=1 tests/core.test.js tests/outbox.test.js tests/plugin.test.js tests/runtime.test.js tests/release-package.test.js tests/im-platform.test.js && bash tests/run.sh",
+    "test:outbox": "node --test tests/outbox.test.js",
     "test:core": "node --test tests/core.test.js",
     "test:hermes": "python3 tests/hermes-import.test.py",
     "test:plugin": "node --test tests/plugin.test.js",

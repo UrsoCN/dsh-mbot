@@ -51,7 +51,7 @@ Git 与本地同权限 Host/人类仍是可信维护边界。这些一致性检�
 
 已经中断的 agent-runtime journal 仍需协调恢复，不能由数据 recover、删 journal 或改 scope 掩盖。用户新反馈中的旧头验收故障已避免继续发生，已留下的 journal、删除 Bot/退休绑定等工作继续单独处理。
 
-回复信封是可交接的不可变结果，当前只有查回/等待能力，尚未向 IM 投递，也没有外部投递 ack/outbox 消费者。后续 outbox 应复用 replyId 和原路线，不复制原生消息消费队列；外部副作用/不确定投递不能承诺 exactly-once。
+回复信封是可交接的不可变结果。开发分支新增 [可信 Host outbox/ack](outbox.md)，每次登记/投递/ack 都复核此处的完整证明，并绑定原 requestId、replyId、replyRoute 和正文 hash；不复制原生消费队列。维护 SDK 的外部 attempt/result 与 MBot Git/native/journal 证明分开核验，不确定结果保留原请求，不能承诺跨系统 exactly-once。真实账号绑定和部署仍由对应任务完成。
 
 开发分支的 [域 mailbox](conversations.md#域-mailbox-与回复证明) 使用独立信封/返回回答 schemaVersion 2，必须和 journal v4、持久域 scope 及 context snapshot v2 一致；所有者回答保持 schemaVersion 1。域 helper 已通过内部桥审计查询，未公开域模型执行或外部投递。
 
