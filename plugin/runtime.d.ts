@@ -147,6 +147,8 @@ export declare class MBotRuntime extends Service {
   repositoryMaintenance(botId: string, input: { operation: 'archive-transcripts' | 'recover-archive' | 'gc'; beforeMonth?: string; dryRun?: boolean }, options?: { signal?: AbortSignal }): Promise<Record<string, unknown>>
   /** Trusted Host configuration operation; holds Bot and attached native maintenance until completion. */
   configurationMaintenance<T>(botId: string, operation: (bot: import('./instances.js').BotRegistration, signal: AbortSignal) => Promise<T>, options?: { signal?: AbortSignal; kind?: string }): Promise<T>
+  /** Select and flush the existing main Agent model using the Runtime's service dependencies. */
+  selectMainModel(botId: string, selection: import('@deepseek-ai/dsh-agent').ModelSelection, expectedVersion: string, options?: { signal?: AbortSignal; verify?: () => void }): Promise<import('./management.js').MainModelConfiguration | null>
   /** Read-only overview of all registered Bots (queues, knowledge version, budgets, faults, repair state). */
   overview(): Promise<{ schemaVersion: 1; revision: number; selectedBotId: string | null; bots: Record<string, unknown>[]; retiredBots: import('./instances.js').RetiredBot[] }>
   /** Flushed native context sealed by reachable Git audit; null before the first audited snapshot. */

@@ -344,6 +344,7 @@ async function configEditor(ctx, owner, initial) {
   class Editor extends Service {
     constructor(ctx) { super(ctx, 'configEditor') }
     entries() { return [entry] }
+    configuration() { return [{ entry, inherited: {}, override: structuredClone(raw) }] }
     async edit(target, change) {
       assert.equal(target.fiber.uid, entry.fiber.uid)
       const next = change(raw, {})
@@ -2700,6 +2701,38 @@ test('model configuration projects multiple native providers and credential refe
   assert.ok(!JSON.stringify(view).includes('OUTSIDE_SCOPE_KEY'))
 })
 
+test('Runtime configuration fences the exact Loader instance and inherited values inside ConfigEditor', async () => {
+  const { runtimeConfiguration, updateRuntimeConfiguration } = await import('../plugin/configuration.js')
+  const entry = { id: 'runtime-entry', options: { id: 'mbot-runtime', name: 'dsh-mbot/runtime', config: { preserve: 'original' } },
+    fiber: { uid: 1, state: 2, effectiveConfig: { workers: true, compactMaxBytes: 262144 } } }
+  let inherited = {}, writes = 0, verified = 0
+  const editor = { configuration: () => [{ entry, inherited }], entries: () => [entry], async edit(target, change) {
+    assert.equal(target, entry)
+    const next = change(structuredClone(entry.options.config), structuredClone(inherited))
+    writes++; entry.options.config = next
+    entry.fiber = { uid: entry.fiber.uid + 1, state: 2, effectiveConfig: next }
+  } }
+  const ctx = { get: name => name === 'configEditor' ? editor : undefined }
+  const initial = runtimeConfiguration(ctx)
+  const updates = { workers: false, compactMaxBytes: 131072 }
+  const saved = await updateRuntimeConfiguration(ctx, updates, initial.version, () => { verified++ })
+  assert.equal(verified, 1); assert.equal(writes, 1)
+  assert.equal(entry.options.config.preserve, 'original')
+  assert.deepEqual({ ...saved, version: undefined }, { version: undefined, ...updates })
+  await assert.rejects(updateRuntimeConfiguration(ctx, { workers: true, compactMaxBytes: 196608 }, initial.version, () => {}), /RUNTIME_CONFLICT/u)
+  assert.equal(writes, 1)
+  inherited = { workers: true }
+  await assert.rejects(updateRuntimeConfiguration(ctx, updates, saved.version, () => {}), /RUNTIME_CONFLICT/u)
+  assert.equal(writes, 1)
+  const refreshed = runtimeConfiguration(ctx)
+  entry.fiber.uid++
+  await assert.rejects(updateRuntimeConfiguration(ctx, updates, refreshed.version, () => {}), /RUNTIME_CONFLICT/u)
+  assert.equal(writes, 1)
+  entry.options.name = 'unrelated/runtime'
+  assert.equal(runtimeConfiguration(ctx), null)
+  await assert.rejects(updateRuntimeConfiguration(ctx, updates, refreshed.version, () => {}), /unavailable/u)
+})
+
 test('browser and Host management codecs accept the same CAS requests and reject unfenced writes', async () => {
   const { runInNewContext } = await import('node:vm')
   const { managementRequest } = await import('../plugin/management.js')
@@ -2711,6 +2744,8 @@ test('browser and Host management codecs accept the same CAS requests and reject
     { ...base, action: 'config-read' },
     { ...base, action: 'config', expectedVersion: `config-v1:${'a'.repeat(64)}`, updates: { MBOT_TIMEOUT: 240, MBOT_GRANTS: null } },
     { ...base, action: 'model', expectedVersion: `model-v1:${'b'.repeat(64)}`, selection: { provider: 'native', model: 'first' } },
+    { action: 'runtime-read', revision: 3 },
+    { action: 'runtime', revision: 3, expectedVersion: `runtime-v1:${'c'.repeat(64)}`, updates: { workers: false, compactMaxBytes: 131072 } },
   ]
   for (const request of requests) assert.equal(JSON.stringify(browser(request)), JSON.stringify(managementRequest(request)))
   for (const request of [{ ...base, action: 'config', updates: { MBOT_TIMEOUT: 240 } },
@@ -2718,6 +2753,11 @@ test('browser and Host management codecs accept the same CAS requests and reject
     { ...requests[1], updates: { UNKNOWN_FIELD: 240 } },
     { ...requests[1], updates: { MBOT_TIMEOUT: true } },
     { ...requests[2], selection: { ...requests[2].selection, apiKey: 'forbidden' } },
+    { ...requests[4], botId: 'bot-aabb' },
+    { ...requests[4], expectedVersion: requests[1].expectedVersion },
+    { ...requests[4], updates: { workers: 'false', compactMaxBytes: 131072 } },
+    { ...requests[4], updates: { workers: true, compactMaxBytes: 0 } },
+    { ...requests[4], updates: { workers: true, compactMaxBytes: 131072, command: 'forbidden' } },
     { ...requests[1], expectedVersion: 'config-v0:old' }, { ...requests[1], workspace: '/untrusted' }]) {
     assert.throws(() => managementRequest(request), /Invalid/u)
     assert.throws(() => browser(request), /Invalid/u)
