@@ -1,3 +1,5 @@
+import { journalNativeType } from '../core/journal/native.js'
+import { validateContract } from '../core/journal/contract.js'
 import { isDeepStrictEqual } from 'node:util'
 
 export const contextSnapshotType = 'plugin:mbot/context-snapshot'
@@ -33,6 +35,10 @@ export function contextReferences(events) {
 }
 
 export function validateContextSnapshot(data, seq) {
+  if (data?.journalContract !== undefined || data?.journalProof !== undefined) {
+    validateContract(data.journalContract)
+    if (data.journalContract.lifecycle !== 'agent-turn' || data.journalProof?.version !== 1 || data.journalProof.contractHash !== contextHash(data.journalContract) || !hash.test(data.journalProof.headerHash ?? '') || !hash.test(data.journalProof.identityHash ?? '')) throw new Error('Invalid context journal proof')
+  }
   const domain = data?.schemaVersion === 2
   if (data?.candidateVersion !== undefined && (!domain || data.candidateVersion !== 1)) throw new Error('Invalid domain candidate context contract')
   if (domain) {
@@ -87,5 +93,5 @@ export function verifyContextCut(snapshot, events, nodes) {
 }
 
 export function contextAuditEvent(event) {
-  return !event.ignorable || [contextSnapshotType, 'plugin:mbot/compact-input', 'plugin:mbot/compact-output'].includes(event.type)
+  return !event.ignorable || [journalNativeType, contextSnapshotType, 'plugin:mbot/compact-input', 'plugin:mbot/compact-output'].includes(event.type)
 }

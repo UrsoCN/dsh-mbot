@@ -3,8 +3,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { contentHash, contextHash, freezeContext } from './hash.js'
 import { gitSync } from '../repo/index.js'
 
-import { validateDomainScope, domainPath, validateDomainKnowledge } from '../history/turn-journal-v1-v6.js'
-export { domainOwnership, domainCandidateOwnership, domainCompactionOwnership, domainJournalVersion, validateDomainScope, validateDomainOwnership, validateDomainHeader, validateDomainJournal, domainPath, validateDomainKnowledge } from '../history/turn-journal-v1-v6.js'
+import { validateDomainScope, domainPath, validateDomainKnowledge } from '../journal/ownership.js'
+export { domainOwnership, domainCandidateOwnership, domainCompactionOwnership, domainJournalVersion, validateDomainScope, validateDomainOwnership, validateDomainHeader, validateDomainJournal, domainPath, validateDomainKnowledge } from '../journal/ownership.js'
 const gitHash = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u
 const roleName = /^[a-z][a-z0-9_-]{0,31}$/u
 export const conversationViewLimits = Object.freeze({ policyBytes: 32768, documentBytes: 65536, totalBytes: 262144, documents: 64 })

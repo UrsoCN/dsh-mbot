@@ -1,3 +1,4 @@
+import { hasCurrentContract, hasWorkers, isDomainTurn, hasCandidates, hasDomainCompaction, validateCurrentTurn } from '../journal/contract.js'
 // Recovery data orchestration; native proof interpretation is supplied by the Host.
 import { join } from 'node:path'
 import { lstat } from 'node:fs/promises'
@@ -7,7 +8,7 @@ import { atomicWriteSync } from './state.js'
 export async function runRuntimeRecovery({ mode, file, workspace, commit, input }, hooks) {
   if (mode === 'audit-input') {
     const meta = JSON.parse(gitSync(input.workspace, ['show', `${input.result.head}:${input.result.meta}`], { safe: true }))
-    const actors = meta.runtime?.journal_schema_version === 3 ? hooks.verifyWorkerAudit(meta.runtime.actors, input.workers,
+    const actors = hasWorkers(meta.runtime) ? hooks.verifyWorkerAudit(meta.runtime.actors, input.workers,
       { workspace: input.workspace, sessionId: input.header.sessionId, runId: input.result.runId, memoryCommit: meta.base_head }) : undefined
     await hooks.verifyRecoveryAudit(input.workspace, input.header, input.events, input.result, actors)
     return
@@ -27,7 +28,7 @@ export async function runRuntimeRecovery({ mode, file, workspace, commit, input 
   if (mode === 'materialize') {
     await derived('runtime-recovery.events.jsonl', proof.input.events.map(event => JSON.stringify(event) + '\n').join(''))
     await derived('runtime-recovery.finish.json', JSON.stringify({ kind: 'finish', token: journal.token, ...proof.input.finish }))
-    if (journal.schemaVersion === 3) await derived('runtime-recovery.ledger.json', JSON.stringify({ ...journal, phase: 'abandoned', actors: proof.input.actors }))
+    if (hasWorkers(journal)) await derived('runtime-recovery.ledger.json', JSON.stringify({ ...journal, phase: 'abandoned', actors: proof.input.actors }))
   } else if (mode === 'audit-existing') {
     const intent = JSON.parse(await hooks.privateFile(join(journal.scratch, 'commit-intent.json')))
     const meta = JSON.parse(await hooks.privateFile(join(journal.scratch, 'meta.json')))

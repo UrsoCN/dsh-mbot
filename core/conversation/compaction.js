@@ -1,3 +1,4 @@
+import { hasDomainCompaction } from '../journal/contract.js'
 // Deterministic summary data/proof vocabulary; safe in standalone Node helpers.
 import { isDeepStrictEqual } from 'node:util'
 import { contextHash } from './hash.js'
@@ -199,7 +200,7 @@ export function sealCompactionAudit(meta, events, { standalone = false } = {}) {
     validateDomainScope(conversation)
     if (standalone ? meta.runtime.maintenance_schema_version !== 1 || meta.runtime.compaction_policy_version !== 2
       || !isDeepStrictEqual(meta.runtime.knowledge?.scope, conversation)
-      : meta.runtime.compaction_policy_version !== 2 || meta.runtime.journal_schema_version !== 6
+      : meta.runtime.compaction_policy_version !== 2 || !hasDomainCompaction(meta.runtime)
         || !isDeepStrictEqual(meta.runtime.context?.snapshot?.knowledge?.scope, conversation)) {
       throw new Error(standalone ? 'Domain compaction requires its versioned maintenance audit' : 'Domain compaction requires its versioned turn audit')
     }

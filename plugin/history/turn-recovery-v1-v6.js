@@ -1,3 +1,4 @@
+import { rejectCurrentInHistory } from '../../core/journal/contract.js'
 // Frozen historical turn proof reader; orchestration/writer changes belong outside this module.
 import { validateOwnership, supportsTurnJournal } from '../../core/history/turn-journal-v1-v6.js'
 export { validateOwnership } from '../../core/history/turn-journal-v1-v6.js'
@@ -33,6 +34,7 @@ export async function readJournal(workspace) {
 
 /** Compare private bridge evidence to an exclusively owned native Session. */
 export async function recoveryInput(journal, log) {
+  rejectCurrentInHistory(journal)
   if (!supportsTurnJournal(journal.schemaVersion, journal.writerScope) || journal.writerScope !== 'agent-runtime'
     || (journal.bootId !== undefined && !validBootId(journal.bootId))
     || !Number.isSafeInteger(journal.turn) || journal.turn < 1 || typeof journal.sessionId !== 'string'

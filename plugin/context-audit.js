@@ -1,3 +1,4 @@
+import { isDomainTurn, hasCandidates, hasDomainCompaction } from '../core/journal/contract.js'
 // Pure Node/Git proof shared by standalone helpers; no Harness peer imports.
 import { isDeepStrictEqual } from 'node:util'
 import { contextSnapshotType, contextHash, contentHash, validateContextSnapshot } from './context-state.js'
@@ -18,16 +19,17 @@ export function sealContextAudit(meta, events, workspace, knownKnowledge) {
   }
   if (snapshots.length !== 1 || snapshots[0].ignorable !== true) throw new Error('Conflicting context snapshots in one turn')
   const event = snapshots[0], snapshot = validateContextSnapshot(event.data, event.seq)
+  if (!isDeepStrictEqual(snapshot.journalContract, meta.runtime.journal_contract) || !isDeepStrictEqual(snapshot.journalProof, meta.runtime.journal_proof)) throw new Error('Context audit dropped or changed its native journal contract')
   const start = events.find(item => item.type === 'turn/start' && item.data.turn === meta.runtime.turn)
   const end = events.findLast(item => item.type === 'turn/end' && item.data.turn === meta.runtime.turn)
   const conversation = meta.runtime.conversation
   if (conversation) {
     validateDomainScope(conversation)
-    if (![4, 5, 6].includes(meta.runtime.journal_schema_version) || snapshot.schemaVersion !== 2
-      || snapshot.candidateVersion !== ([5, 6].includes(meta.runtime.journal_schema_version) ? 1 : undefined)
-      || snapshot.compactionPolicyVersion !== (meta.runtime.journal_schema_version === 6 ? 2 : undefined)
+    if (!isDomainTurn(meta.runtime) || snapshot.schemaVersion !== 2
+      || snapshot.candidateVersion !== (hasCandidates(meta.runtime) ? 1 : undefined)
+      || snapshot.compactionPolicyVersion !== (hasDomainCompaction(meta.runtime) ? 2 : undefined)
       || !isDeepStrictEqual(snapshot.knowledge.scope, conversation)) throw new Error('Domain context requires its original domain audit and scope')
-  } else if (snapshot.schemaVersion !== 1 || [4, 5, 6].includes(meta.runtime.journal_schema_version)) throw new Error('Context audit dropped its domain identity')
+  } else if (snapshot.schemaVersion !== 1 || isDomainTurn(meta.runtime)) throw new Error('Context audit dropped its domain identity')
   const knowledge = knownKnowledge ?? readKnowledge(workspace, meta.base_head, meta.bot, conversation)
   if (!start || !end || event.seq <= start.seq || event.seq >= end.seq
     || snapshot.botId !== meta.runtime.bot_id || snapshot.sessionId !== meta.runtime.session_id || snapshot.turn !== meta.runtime.turn

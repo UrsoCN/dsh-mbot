@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, writeFile, rm, symlink, mkdir, rename, lstat } from 'node:fs/promises'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseConfig, readConfigFile, readWorkspaceConfigFile, resolveWorkspaceConfig, workspaceDefaults, workspaceConfigSnapshot, workspaceConfigVersion } from '../core/workspace/config.js'
 import { initWorkspace, initWorkspaceLocked, loadWorkspace, renderBootContext } from '../core/workspace/index.js'
@@ -43,6 +43,7 @@ import { runRuntimeRecovery } from '../core/transaction/runtime-recovery.js'
 import { computeExecutionFault, computeManagedOutcome, createManagedMeta } from '../plugin/dsh-adapter/turn-outcome.js'
 import { probeHostCapabilities, VERIFIED_DSH_VERSIONS } from '../plugin/dsh-adapter/compat.js'
 import { selectTurnWriteContract } from '../core/transaction/journal-write-contract.js'
+import { contextHash } from '../core/conversation/hash.js'
 import { domainOwnership, domainCandidateOwnership, domainCompactionOwnership } from '../core/history/turn-journal-v1-v6.js'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -705,17 +706,19 @@ test('core remains independent of the Host and SDK', async () => {
 })
 
 test('fresh write policy rejects unknown ownership without changing persisted contracts', () => {
-  assert.deepEqual(selectTurnWriteContract({}), { lifecycle: 'data-subprocesses', policy: 'private', schemaVersion: 2 })
+  assert.equal(selectTurnWriteContract({}).lifecycle, 'data-turn')
+  assert.equal(selectTurnWriteContract({}).policy, 'private-data')
+  assert.ok(selectTurnWriteContract({}).proofs.includes('repo-locks-v1'))
   const privateHeader = { writerScope: 'agent-runtime', runtimeOwnership: { schemaVersion: 1, mode: 'foreground-only', workerDepth: 0, tools: ['botctl'] } }
-  assert.equal(selectTurnWriteContract(privateHeader).schemaVersion, 2)
-  assert.equal(selectTurnWriteContract({ ...privateHeader, runtimeOwnership: { schemaVersion: 2, mode: 'foreground-workers', workerDepth: 1, maxWorkers: 2, tools: ['botctl'], workerTools: ['botctl'] } }).schemaVersion, 3)
+  assert.equal(selectTurnWriteContract(privateHeader).policy, 'private-foreground')
+  assert.equal(selectTurnWriteContract({ ...privateHeader, runtimeOwnership: { schemaVersion: 2, mode: 'foreground-workers', workerDepth: 1, maxWorkers: 2, tools: ['botctl'], workerTools: ['botctl'] } }).policy, 'private-workers')
   const conversation = { botId: 'bot-00000000-0000-4000-8000-000000000001', sessionId: 'session-00000000-0000-4000-8000-000000000002',
     conversationId: 'conversation-00000000-0000-4000-8000-000000000003', conversationKey: `domain:${'a'.repeat(64)}`, visibility: 'group', accessHash: 'b'.repeat(64) }
   for (const [ownership, version] of [[domainOwnership, 4], [domainCandidateOwnership, 5], [domainCompactionOwnership, 6]]) {
     const header = { writerScope: 'agent-runtime', botId: conversation.botId, sessionId: conversation.sessionId, conversation, runtimeOwnership: ownership,
       compactionPolicyVersion: ownership.compactionPolicyVersion }
     const original = JSON.stringify(header)
-    assert.equal(selectTurnWriteContract(header).schemaVersion, version)
+    assert.equal(selectTurnWriteContract(header).policy, ({ 4: 'domain-readonly', 5: 'domain-candidates', 6: 'domain-compaction' })[version])
     assert.equal(JSON.stringify(header), original)
     assert.throws(() => selectTurnWriteContract({ ...header, runtimeOwnership: { ...ownership, schemaVersion: 7 } }), /Unsupported/u)
     assert.throws(() => selectTurnWriteContract({ ...header, sessionId: 'another-session' }), /identity/u)
@@ -1209,4 +1212,162 @@ test('configuration CAS fences file bytes, ignores unrelated HEAD changes and pr
   await assert.rejects(updateWorkspaceConfig(ws, { MBOT_TIMEOUT: 252 }, { env, expectedVersion: changed.version }), /CONFIG_CONFLICT/u)
   await assert.rejects(updateWorkspaceConfig(ws, { MBOT_TIMEOUT: 0 }, { env: { ...env, MBOT_TIMEOUT: '333' } }), /positive integer/u)
   assert.equal((await readWorkspaceConfiguration(ws, { env })).effective.MBOT_TIMEOUT.value, 241)
+})
+
+
+test('maintenance publication anchor preserves exact intent and forbids history downgrade', async t => {
+  const { ws, env } = await reviewFixture(t, 'current-maintenance-anchor')
+  const { writeMaintenanceJournal, readMaintenanceJournal, clearMaintenanceJournal } = await import('../core/maintenance/journal.js')
+  const written = await writeMaintenanceJournal(ws, { kind: 'compact', phase: 'running', maintenanceId: 'compact-fixture',
+    botId: 'fixture-bot', sessionId: 'fixture-session', baselineSeq: -1, memoryCommit: 'a'.repeat(40), knowledgeVersion: 'b'.repeat(64) }, env)
+  const bytes = await readFile(written.file, 'utf8'), current = JSON.parse(bytes)
+  await rm(written.file)
+  assert.deepEqual((await readMaintenanceJournal(ws, env)).record, current)
+  await writeFile(written.file, bytes, { mode: 0o600 })
+  const stripped = { ...current }
+  delete stripped.format; delete stripped.journalContract; delete stripped.journalProof
+  await writeFile(written.file, JSON.stringify(stripped), { mode: 0o600 })
+  await assert.rejects(readMaintenanceJournal(ws, env), /drop.*anchor/u)
+  assert.equal(await readFile(written.file, 'utf8'), JSON.stringify(stripped))
+  await writeFile(written.file, bytes, { mode: 0o600 })
+  await clearMaintenanceJournal(ws, env)
+  assert.equal(await readMaintenanceJournal(ws, env), null)
+})
+
+test('maintenance anchor authenticates complete contents and real process publication/clear windows', async t => {
+  const frameworkRoot = process.env.MBOT_JOURNAL_PACKAGE_ROOT ?? root
+  const { writeMaintenanceJournal, readMaintenanceJournal, clearMaintenanceJournal, maintenanceLocation } =
+    await import(pathToFileURL(join(frameworkRoot, 'core/maintenance/journal.js')))
+  const record = { kind: 'domain-dream', phase: 'committing', maintenanceId: 'dream-fixture', botId: 'fixture-bot',
+    sessionId: 'fixture-session', directory: '/tmp/fixture-stage', stateHash: 'a'.repeat(64),
+    host: { pid: process.pid, start: await processStart(), bootId: await currentBootId() } }
+  async function fixture(name) {
+    const { ws, env } = await reviewFixture(t, `maintenance-${name}`)
+    const loc = await maintenanceLocation(ws, env)
+    return { ws, env, ...loc, anchor: join(loc.bucket, 'current.contract.json') }
+  }
+  async function killAt(f, operation, crash, next = record) {
+    const input = join(f.root, `crash-${crash}.json`)
+    await writeFile(input, JSON.stringify({ workspace: f.ws, env: { MBOT_STATE_DIR: f.env.MBOT_STATE_DIR }, record: next }), { mode: 0o600 })
+    const child = spawnSync(process.execPath, [join(root, 'tests/maintenance-journal-crash.mjs'), input, operation, crash, frameworkRoot], { encoding: 'utf8', timeout: 10000 })
+    assert.equal(child.error, undefined)
+    assert.equal(child.signal, 'SIGKILL', child.stderr)
+    await assert.rejects(readFile(`/proc/${child.pid}/stat`), { code: 'ENOENT' })
+    return child.pid
+  }
+  await t.test('rehashed phase/body and dropped proof cannot change the certified stage', async () => {
+    const f = await fixture('mutations')
+    const saved = (await writeMaintenanceJournal(f.ws, { ...record, phase: 'committed' }, f.env)).record
+    const anchorBytes = await readFile(f.anchor, 'utf8')
+    const mutations = [
+      value => { value.phase = 'prepared' }, value => { value.phase = 'unknown' },
+      value => { value.stateHash = 'b'.repeat(64) }, value => { value.directory += '-other' },
+      value => { value.host.start += '1' }, value => { value.unrecognized = true },
+      value => { delete value.updatedAt }, value => { delete value.stateHash },
+      value => { delete value.journalProof }, value => { value.schemaVersion = 2 },
+      value => { delete value.format; delete value.journalContract; delete value.journalProof },
+    ]
+    for (const mutate of mutations) {
+      const changed = structuredClone(saved); mutate(changed)
+      if (changed.journalProof) {
+        const { journalProof, ...body } = changed
+        changed.journalProof.stateHash = contextHash(body)
+      }
+      const bytes = JSON.stringify(changed)
+      await writeFile(f.file, bytes, { mode: 0o600 })
+      await assert.rejects(readMaintenanceJournal(f.ws, f.env), /anchor|proof|contract/u)
+      await assert.rejects(writeMaintenanceJournal(f.ws, saved, f.env), /anchor|proof|contract/u)
+      await assert.rejects(clearMaintenanceJournal(f.ws, f.env), /anchor|proof|contract/u)
+      assert.equal(await readFile(f.anchor, 'utf8'), anchorBytes)
+      assert.equal(await readFile(f.file, 'utf8'), bytes)
+    }
+  })
+  await t.test('older anchor without a predecessor accepts only its exact record', async () => {
+    const f = await fixture('old-anchor')
+    const saved = (await writeMaintenanceJournal(f.ws, record, f.env)).record
+    const anchor = JSON.parse(await readFile(f.anchor, 'utf8')); delete anchor.previousRecord
+    await writeFile(f.anchor, JSON.stringify(anchor), { mode: 0o600 })
+    assert.deepEqual((await readMaintenanceJournal(f.ws, f.env)).record, saved)
+    const { journalProof, ...body } = saved
+    const changed = { ...body, phase: 'prepared' }
+    await writeFile(f.file, JSON.stringify({ ...changed, journalProof: { ...journalProof, stateHash: contextHash(changed) } }))
+    await assert.rejects(readMaintenanceJournal(f.ws, f.env), /uncertified stage/u)
+  })
+  await t.test('initial anchor fsynced before missing current recovers its exact record', async () => {
+    const f = await fixture('initial')
+    const pid = await killAt(f, 'write', 'publish')
+    await assert.rejects(readFile(f.file), { code: 'ENOENT' })
+    const anchor = JSON.parse(await readFile(f.anchor, 'utf8'))
+    assert.equal(anchor.previousRecord, null)
+    assert.equal(anchor.record.ownerPid, pid)
+    assert.deepEqual((await readMaintenanceJournal(f.ws, f.env)).record, anchor.record)
+    await assert.rejects(writeMaintenanceJournal(f.ws, { ...record, phase: 'prepared' }, f.env), /downgraded/u)
+    await clearMaintenanceJournal(f.ws, f.env)
+    assert.equal(await readMaintenanceJournal(f.ws, f.env), null)
+  })
+  await t.test('interrupted updates return the latest anchor and finish publication before advancing again', async () => {
+    const f = await fixture('update')
+    const previous = (await writeMaintenanceJournal(f.ws, record, f.env)).record
+    await killAt(f, 'write', 'publish', { ...record, phase: 'committed' })
+    const anchor = JSON.parse(await readFile(f.anchor, 'utf8'))
+    assert.deepEqual(anchor.previousRecord, previous)
+    assert.deepEqual(JSON.parse(await readFile(f.file, 'utf8')), previous)
+    assert.deepEqual((await readMaintenanceJournal(f.ws, f.env)).record, anchor.record)
+    await assert.rejects(writeMaintenanceJournal(f.ws, { ...record, phase: 'prepared' }, f.env), /downgraded/u)
+    await killAt(f, 'write', 'republish', { ...record, phase: 'settled' })
+    const latest = JSON.parse(await readFile(f.anchor, 'utf8'))
+    assert.deepEqual(latest.previousRecord, anchor.record)
+    assert.deepEqual(JSON.parse(await readFile(f.file, 'utf8')), anchor.record)
+    assert.deepEqual((await readMaintenanceJournal(f.ws, f.env)).record, latest.record)
+    // A certified predecessor is exact; a rehashed modification of it is not.
+    const { journalProof, ...body } = latest.previousRecord
+    const changed = { ...body, stateHash: 'c'.repeat(64) }
+    await writeFile(f.file, JSON.stringify({ ...changed, journalProof: { ...journalProof, stateHash: contextHash(changed) } }))
+    await assert.rejects(readMaintenanceJournal(f.ws, f.env), /uncertified stage/u)
+    await writeFile(f.file, JSON.stringify(latest.previousRecord))
+    await clearMaintenanceJournal(f.ws, f.env)
+    assert.equal(await readMaintenanceJournal(f.ws, f.env), null)
+  })
+  for (const crash of ['clear-current', 'clear-anchor']) {
+    for (const retry of ['clear', 'write']) await t.test(`${crash} remains cleared and supports ${retry} retry`, async () => {
+      const f = await fixture(`${crash}-${retry}`)
+      const saved = (await writeMaintenanceJournal(f.ws, { ...record, phase: 'settled' }, f.env)).record
+      await killAt(f, 'clear', crash)
+      const anchor = JSON.parse(await readFile(f.anchor, 'utf8'))
+      assert.equal(anchor.state, 'cleared'); assert.deepEqual(anchor.record, saved)
+      assert.equal(await readMaintenanceJournal(f.ws, f.env), null)
+      if (retry === 'clear') {
+        await clearMaintenanceJournal(f.ws, f.env)
+        await clearMaintenanceJournal(f.ws, f.env)
+        await assert.rejects(readFile(f.anchor), { code: 'ENOENT' })
+        await assert.rejects(readFile(f.file), { code: 'ENOENT' })
+      } else {
+        await killAt(f, 'write', 'new-anchor', { ...record, maintenanceId: 'dream-next', phase: 'prepared' })
+        assert.equal(await readMaintenanceJournal(f.ws, f.env), null)
+        const next = (await writeMaintenanceJournal(f.ws, { ...record, maintenanceId: 'dream-next', phase: 'prepared' }, f.env)).record
+        assert.deepEqual((await readMaintenanceJournal(f.ws, f.env)).record, next)
+        assert.equal(JSON.parse(await readFile(f.anchor, 'utf8')).previousRecord, null)
+      }
+    })
+  }
+  await t.test('clear with a lagging or missing current never revives maintenance and rejects tampering', async () => {
+    const f = await fixture('clear-lagging')
+    await writeMaintenanceJournal(f.ws, record, f.env)
+    await killAt(f, 'write', 'publish', { ...record, phase: 'committed' })
+    await killAt(f, 'clear', 'clear-current')
+    const anchor = JSON.parse(await readFile(f.anchor, 'utf8'))
+    assert.equal(anchor.record.phase, 'committed'); assert.equal(anchor.previousRecord.phase, 'committing')
+    assert.equal(await readMaintenanceJournal(f.ws, f.env), null)
+    const { journalProof, ...body } = anchor.previousRecord
+    const changed = { ...body, phase: 'prepared' }
+    await writeFile(f.file, JSON.stringify({ ...changed, journalProof: { ...journalProof, stateHash: contextHash(changed) } }))
+    await assert.rejects(clearMaintenanceJournal(f.ws, f.env), /uncertified stage/u)
+    await writeFile(f.file, JSON.stringify(anchor.previousRecord))
+    await clearMaintenanceJournal(f.ws, f.env)
+    await killAt(f, 'write', 'publish')
+    await killAt(f, 'clear', 'clear-current')
+    assert.equal(await readMaintenanceJournal(f.ws, f.env), null)
+    await clearMaintenanceJournal(f.ws, f.env)
+    await assert.rejects(readFile(f.anchor), { code: 'ENOENT' })
+  })
 })

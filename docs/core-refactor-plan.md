@@ -4,7 +4,7 @@
 >
 > 前提结论：继续留在 **DeepSeek Harness（DSH）生态**，保持 **Linux-Native 自由度** 与 **Markdown/Git 真相源**，通过架构瘦身将工程复杂度压回可控区间。
 
-2026-12-07 IssueQ 授权重启历史 reader 隔离与 drain/重启验收；统一 journal 由独立任务交付。Bash SDK 缺口、扫描器清理及 R5 继续暂缓，现有写者/原生日志/锁/Git/恢复边界保留。
+2026-12-07 IssueQ 授权重启历史 reader 隔离与 drain/重启验收；统一 journal 的当前实现与冻结兼容表见 [统一 journal](unified-journal.md)，实际验收结果由该任务记录。Bash SDK 缺口、扫描器清理及 R5 继续暂缓，现有写者/原生日志/锁/Git/恢复边界保留。
 
 ---
 

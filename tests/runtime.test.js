@@ -1,3 +1,5 @@
+import { createMaintenanceRecord } from '../core/journal/maintenance.js'
+import { historicalJournalBridge } from './historical-journal-bridge.mjs'
 import { openNativeRead } from '../plugin/dsh-adapter/storage.js'
 import { proveTurnReceipt } from '../plugin/receipt-proof.js'
 import { runtimeRecoveryData } from '../plugin/runtime-recovery-data.js'
@@ -46,6 +48,7 @@ import * as ipc from '../plugin/ipc.js'
 import { ipcLocation, profileLocation, requestHost, maxFrameBytes } from '../plugin/ipc-protocol.js'
 import { readonlyLegacy } from '../plugin/readonly-migration.js'
 import { recoveryInput } from '../plugin/recovery-proof.js'
+import { verifyRecoveryAudit } from '../plugin/recovery-audit.js'
 import { openTurn } from '../plugin/turn.js'
 import { domainOwnership, domainCandidateOwnership, domainCompactionOwnership } from '../plugin/domain-contract.js'
 import { conversationViewScope } from '../plugin/conversation-view.js'
@@ -56,6 +59,7 @@ import { domainCandidateToolSchema, domainToolSchema, registerDomainBotctl } fro
 import { captureDomainDream } from '../plugin/dsh-adapter/maintenance-evidence.js'
 import { domainDreamRequest, validateDomainDreamPlan } from '../core/maintenance/domain-dream-plan.js'
 import { readMaintenanceJournal } from '../core/maintenance/journal.js'
+import { maintenanceLocation } from '../core/maintenance/journal.js'
 import { domainCompactResultType, compactReportPath } from '../core/maintenance/domain-compact-audit.js'
 import { restoreDreamCheckpoint } from '../plugin/dsh-adapter/maintenance-evidence.js'
 import { dreamCheckpointPath, dreamReportPath, dreamResultType } from '../core/maintenance/domain-dream-audit.js'
@@ -69,6 +73,28 @@ delete process.env.MBOT_RUN_ID
 delete process.env.MBOT_WS
 let sequence = 0
 const git = (workspace, ...args) => execFileSync('git', ['-C', workspace, ...args], { encoding: 'utf8' }).trim()
+async function interruptedMaintenancePublication(t, workspace, record) {
+  const location = await maintenanceLocation(workspace)
+  const input = join(root, `maintenance-publication-${++sequence}.json`)
+  await writeFile(input, JSON.stringify({ workspace, env: { MBOT_STATE_DIR: location.root }, record }), { mode: 0o600 })
+  const child = spawn(process.execPath, [fileURLToPath(new URL('./maintenance-journal-crash.mjs', import.meta.url)),
+    input, 'write', 'publish', fileURLToPath(new URL('../', import.meta.url))], { stdio: ['ignore', 'pipe', 'pipe'] })
+  let stderr = ''
+  child.stderr.on('data', chunk => { stderr += chunk })
+  const timer = setTimeout(() => child.kill('SIGKILL'), 10000)
+  t.after(() => { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') })
+  const exit = await new Promise((resolve, reject) => {
+    child.once('error', reject); child.once('exit', (code, signal) => resolve({ code, signal }))
+  })
+  clearTimeout(timer)
+  assert.equal(exit.signal, 'SIGKILL', stderr)
+  await assert.rejects(readFile(`/proc/${child.pid}/stat`), { code: 'ENOENT' })
+  const published = await readMaintenanceJournal(workspace)
+  assert.equal(published.record.ownerPid, child.pid)
+  assert.equal(published.record.phase, record.phase)
+  await assert.rejects(readFile(published.file), { code: 'ENOENT' })
+  return published
+}
 // The production /proc proof deliberately refuses disappearing, uninspectable
 // PIDs. Retry the PUBLIC operation only after that PID exited and the refusal
 // demonstrably left Git/data/journal unchanged. Live/unknown writers still fail.
@@ -233,8 +259,10 @@ async function domainNativeFixture(t, script, options = {}) {
   const agent = handle.agent, scope = conversationViewScope(registration)
   const begin = ctx.mbot.beginTurn.bind(ctx.mbot)
   await assert.rejects(begin({ sessionId: agent.id, turn: 1, request: 'public remains blocked' }), /Reserved conversation/u)
+  const historical = options.historicalSource ? await historicalJournalBridge(t) : undefined
+  const bridge = historical ? (mbot, _root, bot, request) => historical.open(mbot, bot, request) : openTurn
   ctx.mbot.beginTurn = request => request.sessionId !== agent.id ? begin(request)
-    : openTurn(ctx.mbot, mbot.packageRoot, bot, { ...request, conversation: scope, runtimeOwnership: options.domainCompaction ? domainCompactionOwnership : domainCandidateOwnership, compactionPolicyVersion: options.domainCompaction ? 2 : undefined })
+    : bridge(ctx.mbot, mbot.packageRoot, bot, { ...request, conversation: scope, runtimeOwnership: options.domainCompaction ? domainCompactionOwnership : domainCandidateOwnership, compactionPolicyVersion: options.domainCompaction ? 2 : undefined })
   const openFixtureGate = () => {
     const state = ctx.mbotRuntime.states.get(agent)
     state.conversation = Object.freeze({ ...state.conversation, state: 'fixture-only' })
@@ -242,7 +270,7 @@ async function domainNativeFixture(t, script, options = {}) {
   }
   openFixtureGate()
   const mailbox = () => ctx.mbotRuntime.conversationMailbox(agent, { ...registration.source, senderId: 'alice', replyRoute: registration.replyRoute })
-  return { ...f, agent, domainHandle: handle, registration, scope, policy, mailbox, openFixtureGate }
+  return { ...f, agent, domainHandle: handle, registration, scope, policy, mailbox, openFixtureGate, bridge }
 }
 
 test('standalone native read adapter preserves a live writer and exact persisted Session bytes', { timeout: 30000 }, async t => {
@@ -329,7 +357,7 @@ test('domain native remember seals isolated candidates and preserves knowledge a
   assert.equal(receipt.final, true, JSON.stringify(receipt))
   assert.equal(receipt.reply.outcome, 'completed')
   const meta = JSON.parse(git(ws, 'show', `${receipt.audit.commit}:${receipt.audit.meta}`))
-  assert.equal(meta.runtime.journal_schema_version, 5)
+  assert.equal(meta.runtime.journal_schema_version, 1)
   assert.equal(meta.runtime.context.snapshot.candidateVersion, 1)
   assert.equal(meta.runtime.candidates.count, 1)
   const rows = (await readFile(join(ws, meta.runtime.candidates.path), 'utf8')).trim().split('\n').map(JSON.parse)
@@ -604,7 +632,7 @@ test('domain maintenance preserves unknown changes and refuses forged derived wr
   const hash = contextHash(tampered), forged = join(journal.record.directory, `${hash}.json`)
   await writeFile(forged, JSON.stringify(tampered) + '\n', { mode: 0o600 })
   await writeFile(journal.file, JSON.stringify({ ...journal.record, stateHash: hash }))
-  await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }), /derived write set changed/u)
+  await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }), /derived write set changed|journal proof/u)
   await writeFile(journal.file, originalJournal)
   const privatePath = join(ws, 'MEMORY.md'), privateBytes = await readFile(privatePath)
   await writeFile(privatePath, 'unknown concurrent writer')
@@ -997,7 +1025,7 @@ test('Runtime recovers an internal domain v4 turn after reload and keeps native 
   const base = git(ws, 'rev-parse', 'HEAD'), journalPath = join(ws, '.mbot/runs/active-turn.json')
   const originalJournal = await readFile(journalPath, 'utf8'), journal = JSON.parse(originalJournal)
   await writeFile(journalPath, JSON.stringify({ ...journal, conversation: { ...scope, accessHash: '0'.repeat(64) } }))
-  await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }), /persistent domain ownership/u)
+  await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }), /persistent domain ownership|journal proof/u)
   assert.equal(git(ws, 'rev-parse', 'HEAD'), base)
   await writeFile(journalPath, originalJournal)
   const recovered = await recoverNativeTurn(ctx, { botId: bot.botId })
@@ -1561,7 +1589,7 @@ test('domain compaction seals scoped native sources, reuses audited summaries an
   assert.deepEqual(first.input.conversation, scope)
   const checkpoint = await ctx.mbotRuntime.checkpoint(agent)
   const meta = JSON.parse(git(ws, 'show', `${checkpoint.commit}:${checkpoint.meta}`))
-  assert.equal(meta.runtime.journal_schema_version, 6); assert.equal(meta.runtime.compaction_policy_version, 2)
+  assert.equal(meta.runtime.journal_schema_version, 1); assert.equal(meta.runtime.compaction_policy_version, 2)
   assert.equal(checkpoint.snapshot.compactionPolicyVersion, 2)
   assert.equal(JSON.parse(first.output.rendered.split('\n').slice(1).join('\n')).items[0].senders[0].senderId, 'alice')
   assert.equal((await mailbox().receipt('domain-compact-1')).result.status, 'completed')
@@ -1612,7 +1640,7 @@ test('domain compaction upgrades an audited candidate Session without replacing 
   await f.mailbox().send({ requestId: 'v5-source', text: 'original '.repeat(1500) }); await settle(f.ctx, f.agent)
   const prior = await f.ctx.mbotRuntime.checkpoint(f.agent)
   const original = git(f.ws, 'show', `${prior.commit}:${prior.meta}`)
-  assert.equal(JSON.parse(original).runtime.journal_schema_version, 5)
+  assert.equal(JSON.parse(original).runtime.journal_schema_version, 1)
   options.domainCompaction = true
   await f.mailbox().send({ requestId: 'v6-summary', text: 'compact: upgrade summary contract' }); await settle(f.ctx, f.agent)
   const checkpoint = await f.ctx.mbotRuntime.checkpoint(f.agent)
@@ -1738,7 +1766,7 @@ for (const crash of [undefined, 'commit', 'settlement']) {
       }, prepare: async fixture => {
         await fixture.mailbox().send({ requestId: 'recovery-source', text: 'source '.repeat(1500) }); await settle(fixture.ctx, fixture.agent)
       } })
-    assert.equal(f.journal.schemaVersion, 6); assert.equal(f.journal.compactionPolicyVersion, 2)
+    assert.equal(f.journal.schemaVersion, 1); assert.equal(f.journal.compactionPolicyVersion, 2)
     const head = git(f.ws, 'rev-parse', 'HEAD'), count = f.requests.length
     await f.owner.dispose(); await f.ctx.plugin(await replacementRuntime(), { workers: false })
     const recovered = await recoverNativeTurn(f.ctx, { botId: f.bot.botId })
@@ -2328,6 +2356,18 @@ test('checkpoint capture failure after lease acquisition closes the native block
   assert.equal(state.current.lease.transportEnded, true)
   await assert.rejects(readFile(join(ws, '.mbot/runs/active-turn.json')), { code: 'ENOENT' })
   assert.equal(state.current.result.outcome, 'failed')
+  const result = state.current.result, log = await ctx.sessionQuery.readSession(agent.id)
+  const events = log.events.filter(event => contextAuditEvent(event))
+  assert.equal(events.filter(event => event.type === 'plugin:mbot/journal-contract').length, 1)
+  assert.equal(events.filter(event => event.type === contextSnapshotType).length, 0)
+  const meta = JSON.parse(git(ws, 'show', `${result.head}:${result.meta}`))
+  const header = { botId: state.botId, sessionId: agent.id, turn: state.current.turn }
+  assert.equal(verifyRecoveryAudit(ws, header, events, result).outcome, 'failed')
+  delete meta.runtime.journal_contract; delete meta.runtime.journal_proof
+  meta.runtime.journal_schema_version = 2
+  assert.throws(() => verifyRecoveryAudit(ws, header, events, result, undefined, {
+    meta, parentHash: git(ws, 'show', '-s', '--format=%P', result.head), commitBody: git(ws, 'show', '-s', '--format=%B', result.head) + '\n\n',
+  }), /journal|contract/u)
 })
 
 test('a checkpoint query overlapping a new commit returns its observation without regressing Runtime context', { timeout: 30000 }, async t => {
@@ -3126,7 +3166,7 @@ test('Worker recovery verifies native child history and settles a failed parent 
   const { ctx, ws, bot, agent, journal, mailbox, requests } = await failedRuntime(t, { fixture: { workers: true, persistence: true },
     script: workerRecoveryScript(), prepare: fixture => workerTasks(fixture.ctx) })
   const count = requests.length, base = git(ws, 'rev-parse', 'HEAD')
-  assert.equal(journal.schemaVersion, 3)
+  assert.equal(journal.schemaVersion, 1)
   const recovered = await recoverNativeTurn(ctx, { botId: bot.botId })
   assert.equal(recovered.success, true)
   assert.equal(recovered.outcome, 'completed')
@@ -3572,7 +3612,7 @@ for (const crash of ['commit', 'settlement']) {
 }
 
 test('Runtime recovery supports a legacy header only with its captured live owner and does not fabricate reply proof', { timeout: 30000 }, async t => {
-  const { ctx, ws, bot, journal, mailbox } = await failedRuntime(t)
+  const { ctx, ws, bot, journal, mailbox } = await failedRuntime(t, { prepare: async ({ ctx }) => (await historicalJournalBridge(t)).install(ctx) })
   const headerFile = join(journal.scratch, 'header.json')
   const header = JSON.parse(await readFile(headerFile, 'utf8'))
   delete header.messages
@@ -3648,7 +3688,7 @@ test('Runtime recovery refuses an executing Agent without cancelling it', { time
 })
 
 test('cold legacy readonly recovery proves the native tool contract and refuses incomplete or unknown dispatches', { timeout: 30000 }, async t => {
-  const { ctx, ws, bot, agent, journal, owner } = await failedRuntime(t, { script: (_options, n) => n === 1
+  const { ctx, ws, bot, agent, journal, owner } = await failedRuntime(t, { prepare: async ({ ctx }) => (await historicalJournalBridge(t)).install(ctx), script: (_options, n) => n === 1
     ? response('', { name: 'botctl', args: { action: 'boot', bot: 'chief' } })
     : n === 2 ? response('', { name: 'botctl', args: { action: 'board_show' } }) : response('legacy readonly response') })
   const headerFile = join(journal.scratch, 'header.json')
@@ -5359,11 +5399,11 @@ test('a recorded tool error remains a fault when the user stops the following mo
   assert.equal(meta.runtime.execution_fault, true)
 })
 
-test('agent-runtime foreground and Worker recovery survive simulated reboot with durable state and bootId', { timeout: 30000 }, async t => {
+test('current Worker recovery rejects rewritten boot identities and preserves durable state before public recovery', { timeout: 30000 }, async t => {
   const { ctx, ws, bot, agent, journal, mailbox, requests } = await failedRuntime(t, { fixture: { workers: true, persistence: true },
     script: workerRecoveryScript(), prepare: fixture => workerTasks(fixture.ctx) })
   const count = requests.length, base = git(ws, 'rev-parse', 'HEAD')
-  assert.equal(journal.schemaVersion, 3)
+  assert.equal(journal.schemaVersion, 1)
   assert.equal(journal.scratchFormatVersion, 1)
   assert.match(journal.bootId, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u)
   assert.ok(!journal.scratch.startsWith('/tmp/mbot-turn.'))
@@ -5378,6 +5418,10 @@ test('agent-runtime foreground and Worker recovery survive simulated reboot with
   const rebootBootId = '00000000-0000-4000-8000-000000000002'
   await writeFile(journalPath, JSON.stringify({ ...afterCrash, bootId: rebootBootId, pid: process.pid, pidStart: currentBirth, ownerPid: process.pid, ownerStart: currentBirth }))
   await writeFile(join(afterCrash.scratch, 'ledger.json'), JSON.stringify({ ...savedLedger, bootId: rebootBootId, pid: process.pid, pidStart: currentBirth, ownerPid: process.pid, ownerStart: currentBirth }))
+  await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }), /journal proof/u)
+  assert.equal(git(ws, 'rev-parse', 'HEAD'), base)
+  await writeFile(journalPath, JSON.stringify(afterCrash))
+  await writeFile(join(afterCrash.scratch, 'ledger.json'), JSON.stringify(savedLedger))
   const recovered = await recoverNativeTurn(ctx, { botId: bot.botId })
   assert.equal(recovered.kind, 'recovered')
   assert.equal(recovered.needed, true)
@@ -5482,7 +5526,6 @@ test('managed manual compact runs under barrier, lock and durable maintenance jo
   await settle(ctx, agent)
   assert.equal((await ctx.mbotRuntime.status(agent)).lastReceipt.phase, 'committed')
   // Simulate an interrupted manual compaction (unclosed compaction/start + durable maintenance journal from dead PID).
-  const { writeMaintenanceJournal, readMaintenanceJournal } = await import('../core/maintenance/journal.js')
   const preCheckpoint = await ctx.mbotRuntime.checkpoint(agent)
   const preLog = await ctx.sessionQuery.readSession(agent.id)
   const baselineSeq = preLog.events.at(-1).seq
@@ -5495,14 +5538,12 @@ test('managed manual compact runs under barrier, lock and durable maintenance jo
     compactionId: interruptedId, nativeStartSeq: startEvent.seq,
   })
   await ctx.sessions.flush(agent.session)
-  await writeMaintenanceJournal(ws, {
+  await interruptedMaintenancePublication(t, ws, {
     kind: 'compact', phase: 'running', maintenanceId: 'compact-interrupted-1', botId: bot.botId, sessionId: agent.id,
     memoryCommit: git(ws, 'rev-parse', 'HEAD'), knowledgeVersion: preCheckpoint.snapshot.knowledge.version,
     baselineSeq,
   })
-  // Override ownerPid/bootId in the journal to simulate a crashed owner from a prior boot.
-  const existing = await readMaintenanceJournal(ws)
-  await writeFile(existing.file, JSON.stringify({ ...existing.record, ownerPid: 999999, bootId: '00000000-0000-4000-8000-000000000009' }))
+  // The real publisher exited after the anchor fsync, before current rename.
   const recovered = await recoverNativeTurn(ctx, { botId: bot.botId })
   assert.equal(recovered.kind, 'recovered')
   assert.equal(recovered.maintenanceRecovered, true)
@@ -5526,8 +5567,8 @@ test('sleep cohort freezes private and domain cutoffs, preserves late Inbox and 
   const domainCut = cutoff.entries.find(item => item.sessionId === agent.id)
   assert.equal(domainCut.kind, 'domain'); assert.equal(domainCut.scope.conversationId, f.scope.conversationId)
   assert.ok(domainCut.knowledgeVersion); assert.equal(domainCut.snapshots.length, 2)
-  await writeFile(journal.file, JSON.stringify({ ...journal.record, schemaVersion: 1 }))
-  await assert.rejects(ctx.mbotRuntime.wake(bot.botId), /cannot be downgraded/u)
+  await writeFile(journal.file, JSON.stringify({ ...journal.record, schemaVersion: 2 }))
+  await assert.rejects(ctx.mbotRuntime.wake(bot.botId), /journal proof|cannot be downgraded/u)
   await writeFile(journal.file, JSON.stringify(journal.record))
   const calls = f.requests.length, late = message('late domain Inbox')
   agent.inbox.splice('next-turn', 0, 0, [late]); await ctx.sessions.flush(agent.session)
@@ -5536,8 +5577,8 @@ test('sleep cohort freezes private and domain cutoffs, preserves late Inbox and 
   const copy = structuredClone(journal.record); copy.cohort.entries.find(item => item.kind === 'domain' && !item.absent).cut.eventsHash = '0'.repeat(64)
   const { hash, ...forgedCutoff } = copy.cohort; copy.cohort.hash = contextHash(forgedCutoff)
   await writeFile(journal.file, JSON.stringify(copy))
-  await assert.rejects(ctx.mbotRuntime.wake(bot.botId), /cutoff differs/u)
-  assert.ok(await readMaintenanceJournal(ws)); assert.equal((await ctx.mbotRuntime.status(agent)).state, 'sleeping')
+  await assert.rejects(ctx.mbotRuntime.wake(bot.botId), /cutoff differs|journal proof/u)
+  assert.ok(await readFile(journal.file)); assert.equal((await ctx.mbotRuntime.status(agent)).state, 'sleeping')
   await writeFile(journal.file, JSON.stringify(journal.record))
   const woken = await ctx.mbotRuntime.wake(bot.botId)
   assert.equal(woken.queued.nextTurn, 1); assert.equal(woken.sessionId, slept.sessionId)
@@ -5555,8 +5596,15 @@ test('sleep cohort freezes private and domain cutoffs, preserves late Inbox and 
   ctx.mbot.registry = registry
   assert.equal((await ctx.mbotRuntime.status(agent)).state, 'sleeping')
   const interrupted = await readMaintenanceJournal(ws)
-  await writeFile(interrupted.file, JSON.stringify({ ...interrupted.record, phase: 'checkpointing', ownerPid: 999999,
-    bootId: '00000000-0000-4000-8000-000000000009' }))
+  await writeFile(interrupted.file, JSON.stringify(createMaintenanceRecord({ ...interrupted.record, phase: 'checkpointing', ownerPid: 999999,
+    bootId: '00000000-0000-4000-8000-000000000009' })))
+  await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }), /uncertified stage contents/u)
+  await writeFile(interrupted.file, JSON.stringify(interrupted.record))
+  await ctx.mbotRuntime.wake(bot.botId)
+  // A separate interrupted operation retains the certified cutoff and native
+  // history; it cannot be manufactured by downgrading the sleeping operation.
+  await interruptedMaintenancePublication(t, ws, { ...interrupted.record, phase: 'checkpointing',
+    maintenanceId: `${interrupted.record.maintenanceId}-next` })
   await writeFile(join(ws, 'MEMORY.md'), 'Unrelated human memory update.\n')
   git(ws, 'add', 'MEMORY.md'); git(ws, 'commit', '-m', 'human: unrelated update during offline sleep')
   const recovered = await recoverNativeTurn(ctx, { botId: bot.botId })
@@ -5606,7 +5654,7 @@ test('sleep cohort invalid persistent evidence keeps the Runtime attachment gate
   await owner.dispose()
   await writeFile(saved.file, JSON.stringify({ ...saved.record, cohort: null }))
   const replacement = ctx.plugin(await replacementRuntime(), { workers: false })
-  await assert.rejects(Promise.resolve(replacement), /Invalid sleep cohort/u)
+  await assert.rejects(Promise.resolve(replacement), /Invalid sleep cohort|journal proof/u)
   agent.followup(message('input after failed sleep restore')); await agent.whenIdle()
   assert.equal(requests.length, 0); assert.equal(agent.inbox.nextTurn.length, 1)
   assert.equal(JSON.parse(await readFile(saved.file, 'utf8')).cohort, null)
@@ -5707,7 +5755,7 @@ test('sleep/wake blocks turns while retaining native Inbox, persists across jour
   assert.equal((await ctx.mbotRuntime.status(agent)).lastReceipt.phase, 'committed')
 
   // Simulate an interrupted sleep maintenance journal after Dreaming already committed on Git.
-  const { writeMaintenanceJournal, readMaintenanceJournal } = await import('../core/maintenance/journal.js')
+  const { writeMaintenanceJournal } = (await historicalJournalBridge(t)).maintenance
   const cutoffHead = git(ws, 'rev-parse', 'HEAD')
   await writeFile(join(ws, 'MEMORY.md'), (await readFile(join(ws, 'MEMORY.md'), 'utf8')) + '\nDreaming landed before crash.\n')
   git(ws, 'add', 'MEMORY.md')
@@ -5981,7 +6029,7 @@ test('migrated maintenance sources plans and reports agree with a frozen real so
   const sessionRoot = join(root, `frozen-reader-native-${++sequence}`)
   const f = await domainNativeFixture(t, request => request.purpose === 'mbot-domain-dream'
     ? response(dreamProposal(request)) : ++normal % 2
-      ? response('', { name: 'botctl', args: { action: 'remember', text: 'Frozen source reader candidate' } }) : response('recorded'), { sessionRoot, sessionCompression: 'zstd' })
+      ? response('', { name: 'botctl', args: { action: 'remember', text: 'Frozen source reader candidate' } }) : response('recorded'), { sessionRoot, sessionCompression: 'zstd', historicalSource: true })
   const { ctx, ws, agent, scope } = f
   await f.mailbox().send({ requestId: 'reference-reader-source', text: 'Retain this attributed candidate' }); await settle(ctx, agent)
   const fixture = fileURLToPath(new URL('./fixtures/maintenance-reader/', import.meta.url))
@@ -6088,6 +6136,7 @@ test('graceful Host drain then real process restart retains Inbox and verifies o
     return response('Audited before the Host restart. '.repeat(800))
   }, { main: true, persistence: true, sessionRoot: storage, compaction: true })
   const { ctx, ws, agent } = f
+  ;(await historicalJournalBridge(t)).install(ctx)
   await mainMailbox(ctx, agent).send({ requestId: 'before-drain', text: 'Keep this historical owner request. '.repeat(400) })
   await settle(ctx, agent)
   assert.equal((await ctx.mbotRuntime.compact(agent)).compacted, true)
@@ -6191,6 +6240,7 @@ test('isolated historical private readers match archived checkpoint reply and co
     }
     return response('Historical owner answer. '.repeat(800))
   }, { main: true, compaction: true })
+  ;(await historicalJournalBridge(t)).install(f.ctx)
   await mainMailbox(f.ctx, f.agent).send({ requestId: 'frozen-private', text: 'Check owner history. '.repeat(400) })
   await settle(f.ctx, f.agent)
   assert.equal((await f.ctx.mbotRuntime.compact(f.agent)).compacted, true)
@@ -6205,11 +6255,11 @@ test('isolated historical domain readers match the archived v4 v5 v6 checkpoint 
       if (request.purpose === summaryPurpose) return response('{"items":[]}')
       if (version >= 5 && ++calls % 2) return response('', { name: 'botctl', args: { action: 'remember', text: `Frozen v${version} candidate` } })
       return response('Historical domain answer. '.repeat(100))
-    }, { domainCompaction: version === 6, compaction: version === 6 })
+    }, { domainCompaction: version === 6, compaction: version === 6, historicalSource: true })
     if (version === 4) {
       const begin = f.ctx.mbot.beginTurn
       f.ctx.mbot.beginTurn = request => request.sessionId !== f.agent.id ? begin(request)
-        : openTurn(f.ctx.mbot, mbot.packageRoot, f.bot, { ...request, conversation: f.scope, runtimeOwnership: ownership, compactionPolicyVersion: undefined })
+        : f.bridge(f.ctx.mbot, mbot.packageRoot, f.bot, { ...request, conversation: f.scope, runtimeOwnership: ownership, compactionPolicyVersion: undefined })
       const cell = runtimeCells.get(f.agent)
       await cell.controlTool.dispose()
       cell.controlTool = f.agent.ctx.inject(['tools', 'mbot', 'sandboxPolicy'], child => registerDomainBotctl(child, f.scope, false))

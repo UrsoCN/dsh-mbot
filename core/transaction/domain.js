@@ -1,3 +1,4 @@
+import { hasCurrentContract, hasWorkers, isDomainTurn, hasCandidates, hasDomainCompaction, validateCurrentTurn } from '../journal/contract.js'
 // Fixed domain snapshots and scoped data operations, shared by Host and CLI.
 import { lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -58,7 +59,7 @@ export async function executeDomainData(workspace, journal, snapshot, args) {
 
 export function checkDomainCandidate(scratch, workspace, relative, eventsFile) {
   const { journal, snapshot } = readDomainTransaction(scratch, workspace)
-  if (![5, 6].includes(journal.schemaVersion) || relative !== candidatePath(journal.conversation, journal.runId)) throw new Error('Write is outside the domain candidate scope')
+  if (!hasCandidates(journal) || relative !== candidatePath(journal.conversation, journal.runId)) throw new Error('Write is outside the domain candidate scope')
   if (gitSync(workspace, ['--no-replace-objects', '--literal-pathspecs', 'ls-tree', '-z', journal.baseHead, '--', relative], { safe: true, encoding: null }).length) throw new Error('Candidate path existed before this turn')
   const bytes = readCandidateFileSync(workspace, relative)
   const events = readFileSync(eventsFile, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line))

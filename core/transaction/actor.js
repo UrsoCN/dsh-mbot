@@ -1,3 +1,4 @@
+import { hasWorkers } from '../journal/contract.js'
 // Actor data protocol. The caller holds the owning turn's botctl.lock.
 // An actor permit is DATA for that turn, never permission to spawn an Agent.
 import { readFile, lstat, realpath, writeFile } from 'node:fs/promises'
@@ -39,7 +40,7 @@ export async function controlActor({ scratch, workspace, request, mode = 'contro
   await validateTurnScratch(saved)
   const header = JSON.parse(await safeFile(scratch, 'header.json', true))
   const token = JSON.parse(await safeFile(scratch, 'token.json', true))
-  if (saved.schemaVersion !== 3 || saved.writerScope !== 'agent-runtime' || saved.role !== 'chief'
+  if (!hasWorkers(saved) || saved.writerScope !== 'agent-runtime' || saved.role !== 'chief'
     || saved.workspace !== workspace || saved.scratch !== scratch || saved.phase !== 'active' || active.phase !== 'active'
     || token !== saved.token || !isDeepStrictEqual(saved, active)
     || !isDeepStrictEqual(header.runtimeOwnership, saved.runtimeOwnership)

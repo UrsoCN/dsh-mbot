@@ -1,9 +1,10 @@
+import { journalNativeType } from '../core/journal/native.js'
 import { domainHistoryAuthority } from '../core/conversation/compaction.js'
 import { conversationContextFields, validateProfileSnapshot } from '../core/conversation/profile.js'
 import { appendPluginRecord, foldSurface } from '@deepseek-ai/dsh-session'
 import { contextSnapshotType, contextHash, contextReferences, validateKnowledge } from './context-state.js'
 import { verifyWorkerAudit } from './worker-recovery-proof.js'
-import { readContextEvidence, contextEvidence } from './history/context-v1-v2.js'
+import { readContextEvidence, contextEvidence } from './context-restore.js'
 import { conversationForSession } from './conversations.js'
 import { conversationViewScope } from './conversation-view.js'
 class ContextObservationChanged extends Error {
@@ -36,6 +37,9 @@ export async function recoverCompactionCatalog(runtime, bot, agent, log, { withA
 
 export async function captureContext(state, record) {
   const { agent, runtime } = state, snapshot = record.lease.snapshot
+  if (record.lease.journalContract) appendPluginRecord(agent.session, journalNativeType, {
+    schemaVersion: 1, ...record.lease.identity, journalContract: record.lease.journalContract, journalProof: record.lease.journalProof,
+  })
   validateKnowledge(snapshot.knowledge, snapshot.role)
   validateProfileSnapshot(state.profile, snapshot)
   if (record.lease.identity.botId !== state.profile.botId || record.lease.identity.sessionId !== state.profile.sessionId) throw new Error('Turn context changed its conversation owner')
@@ -50,6 +54,7 @@ export async function captureContext(state, record) {
     if (throughSeq !== agent.session.seq - 1) continue
     if (surface.session.id !== agent.id || surface.session.cwd !== snapshot.workspace) throw new Error('Context capture Session identity changed')
     const data = { ...conversationContextFields(state.profile),
+      ...(record.lease.journalContract ? { journalContract: record.lease.journalContract, journalProof: record.lease.journalProof } : {}),
       turn: record.turn, runId: record.lease.identity.runId, role: snapshot.role, memoryCommit: snapshot.head, knowledge: snapshot.knowledge,
       ...(record.lease.compactionPolicyVersion ? { compactionPolicyVersion: record.lease.compactionPolicyVersion } : {}),
       ...(snapshot.candidateVersion !== undefined ? { candidateVersion: snapshot.candidateVersion } : {}),

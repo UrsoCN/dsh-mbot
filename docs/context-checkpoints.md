@@ -1,5 +1,7 @@
 # 主 Session 上下文 checkpoint 基础
 
+当前 journal 存储契约见 [统一 journal](unified-journal.md)。下文旧 v1–v6 / 维护 v1–v3 描述保留为冻结兼容依据；新写入以 lifecycle/policy/proofs 判别，旧未结算现场须先由原恢复路径收尾。
+
 当前基线 `0.2.0-rc.1`。本模块持久化并核验每轮上下文取材基准，与 [自动/手动摘要](managed-compaction.md) 和 [sleep/wake](sleep-wake.md) 的维护证明配合。完整目标见 [Session Runtime](session-runtime.md)，剩余执行事项见 [TODO](../TODO.md)。
 
 ## 知识版本与每轮快照
