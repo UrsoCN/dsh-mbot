@@ -8,6 +8,7 @@
 |---|---|
 | [headless 工作流](headless.md) | 独立 run、数据工具、Chief/Worker 调度、tick/归档与 grants |
 | [记忆与 Dreaming](memory.md) | 长期记忆归属、预算、候选、增量续读与回滚 |
+| [Hermes 私人参考导入](hermes-import.md) | 离线来源计划、SQLite/工作区 Git 私有归档和原文/权限评测；不导入原生恢复证明 |
 | [独立域 Dreaming](domain-dreaming.md) | 候选取材、隔离模型、持久写集/消费审计与中断恢复；域仍 reserved |
 | [运维](operations.md) | cron、备份、clone 恢复、人工观察及长期验收 |
 | [插件发布检查](plugin-standard-review.md) | 包、版本/标签、兼容矩阵和 CI |
