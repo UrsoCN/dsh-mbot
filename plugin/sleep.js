@@ -1,4 +1,4 @@
-import { readAgentInboxCounts } from './dsh-adapter/agents.js'
+import { readAgentInboxCounts, pauseNativeAgents, fenceNativeWake } from './dsh-adapter/agents.js'
 import { resolveNativeAgent } from './dsh-adapter/sessions.js'
 // Staged Sleep/Wake lifecycle for a managed Bot (R4).
 // Stages:
@@ -59,6 +59,8 @@ export async function sleepBot(runtime, botId, options = {}) {
   const existing = await readMaintenanceJournal(bot.workspacePath)
   if (existing) {
     if (existing.record.kind === 'sleep' && existing.record.phase === 'sleeping') {
+      const sleepingCohort = await resolveSleepCohort(runtime, bot, existing.record.cohort)
+      await pauseNativeAgents(runtime, sleepingCohort.entries.filter(entry => entry.agent).map(entry => entry.agent))
       return {
         kind: 'slept',
         alreadySleeping: true,
@@ -80,6 +82,7 @@ export async function sleepBot(runtime, botId, options = {}) {
   }
   const barrier = await runtime.coordinator.acquireBarrier(bot.botId, 'sleep', { signal })
   try {
+    await pauseNativeAgents(runtime, cohort.entries.filter(entry => entry.agent).map(entry => entry.agent))
     const turnJournal = await readJournal(bot.workspacePath)
     if (turnJournal) throw new Error('Managed turn journal is pending; run /mbot recover before sleep')
     const paused = await lstat(join(bot.workspacePath, '.mbot/PAUSED')).then(() => true, error => {
@@ -260,9 +263,17 @@ export async function wakeBot(runtime, botId, options = {}) {
   }
   const cohort = await resolveSleepCohort(runtime, bot, existing?.record.cohort)
   const barrier = await runtime.coordinator.acquireBarrier(bot.botId, 'wake', { signal })
+  let fence, releaseWake = false
   try {
+    fence = await fenceNativeWake(runtime, cohort.entries.filter(entry => entry.agent).map(entry => entry.agent))
     return await withBotLock(runtime, bot.workspacePath, signal, async () => {
       if (!isDeepStrictEqual((await readMaintenanceJournal(bot.workspacePath))?.record, existing?.record)) throw new Error('Sleep journal changed during wake')
+      if (await readJournal(bot.workspacePath)) throw new Error('Managed turn journal is pending; run /mbot recover before wake')
+      const paused = await lstat(join(bot.workspacePath, '.mbot/PAUSED')).then(() => true, error => {
+        if (error.code === 'ENOENT') return false
+        throw error
+      })
+      if (paused) throw new Error('Workspace is PAUSED; inspect status and /mbot resume before wake')
       const wasSleeping = Boolean(existing || runtime.coordinator.isSleeping(bot.botId))
       if (existing?.record.cohort) await captureSleepCohort(runtime, cohort, { saved: existing.record.cohort })
       for (const entry of cohort.entries) if (entry.state) await restoreContext(entry.state)
@@ -271,8 +282,12 @@ export async function wakeBot(runtime, botId, options = {}) {
       const knowledge = readKnowledge(bot.workspacePath, head, bot.defaultRole)
       // Keep all admission closed until every original Session has been resolved
       // and verified. A failed wake retains the durable sleeping record.
+      await fence.resume()
+      signal.throwIfAborted()
+      fence.check()
       if (existing) await clearMaintenanceJournal(bot.workspacePath)
       runtime.coordinator.clearSleeping(bot.botId)
+      releaseWake = true
       const main = cohort.entries.find(entry => entry.kind === 'private')
       const queues = cohort.entries.filter(entry => entry.agent).map(entry => ({ sessionId: entry.sessionId,
         ...readAgentInboxCounts(entry.agent) }))
@@ -280,7 +295,13 @@ export async function wakeBot(runtime, botId, options = {}) {
         sessionId: main?.sessionId ?? bot.mainSessionId ?? null, head, knowledgeVersion: knowledge.version,
         queued: { nextTurn: queues.reduce((sum, entry) => sum + entry.nextTurn, 0), nextStep: queues.reduce((sum, entry) => sum + entry.nextStep, 0) } }
     })
-  } finally { barrier.release() }
+  } catch (error) {
+    if (fence) await fence.retainPause()
+    throw error
+  } finally {
+    barrier.release()
+    if (fence) await fence.release(releaseWake)
+  }
 }
 
 /**

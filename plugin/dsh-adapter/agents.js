@@ -1,3 +1,4 @@
+import * as nativeAgent from '@deepseek-ai/dsh-agent'
 // Native Inbox operations; caller owns admission, cancellation and flush policy.
 
 export function readAgentInboxCounts(agent) {
@@ -14,4 +15,63 @@ export function restoreAgentClaims(agent, messages, dispatched = new Set()) {
 /** Pre-assembly gate failures have not dispatched their captured claims. */
 export function parkAgentMessages(agent, messages) {
   if (messages.length) agent.inbox.splice('next-turn', 0, 0, messages)
+}
+
+// This is an explicitly maintained local Host extension, never inferred from
+// a same-named third-party method and never claimed as upstream rc.5 support.
+export const MAINTAINED_HOST_PRIMITIVES_ABI = 'dsh-mbot/host-primitives/rc5-v1'
+export function maintainedHostPrimitives(agent) {
+  if (nativeAgent.MBOT_HOST_PRIMITIVES_ABI !== MAINTAINED_HOST_PRIMITIVES_ABI
+    || agent?.mbotHostPrimitivesAbi !== MAINTAINED_HOST_PRIMITIVES_ABI) return false
+  if (['pause', 'resume', 'wake', 'disableAgentInstructions'].some(name => typeof agent[name] !== 'function')
+    || typeof agent.paused !== 'boolean' || typeof agent.agentInstructionsDisabled !== 'boolean') {
+    throw new Error('Maintained Host primitive contract is incomplete; preserve the Session')
+  }
+  return true
+}
+
+export async function pauseNativeAgents(runtime, agents) {
+  for (const agent of agents) if (maintainedHostPrimitives(agent)) agent.pause()
+  for (const agent of agents) if (maintainedHostPrimitives(agent)
+    && await runtime.ctx.sessions.flush(agent.session) !== true) throw new Error('Native pause flush was not confirmed; preserve the Session')
+}
+
+/** Use the native non-turn activity while wake validates/flushes and clears its Bot barrier. */
+export async function fenceNativeWake(runtime, agents) {
+  const held = []
+  try {
+    for (const agent of agents) if (maintainedHostPrimitives(agent)) {
+      const release = Promise.withResolvers()
+      const entry = { agent, release }
+      entry.done = agent.runMaintenance(async signal => {
+        entry.signal = signal
+        await release.promise
+      })
+      held.push(entry)
+    }
+  } catch (error) {
+    for (const entry of held) entry.release.resolve()
+    await Promise.all(held.map(entry => entry.done))
+    throw error
+  }
+  return {
+    check() { for (const entry of held) entry.signal.throwIfAborted() },
+    async resume() {
+      this.check()
+      for (const entry of held) entry.agent.resume()
+      for (const entry of held) {
+        if (await runtime.ctx.sessions.flush(entry.agent.session) !== true) throw new Error('Native resume flush was not confirmed')
+        this.check()
+      }
+    },
+    async retainPause() { await pauseNativeAgents(runtime, held.map(entry => entry.agent)) },
+    async release(wake) {
+      try {
+        if (wake) for (const entry of held) entry.agent.wake()
+      } finally {
+        for (const entry of held) entry.release.resolve()
+        await Promise.all(held.map(entry => entry.done))
+      }
+    },
+  }
 }

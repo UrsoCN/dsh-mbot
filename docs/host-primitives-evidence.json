@@ -1,0 +1,120 @@
+{
+  "format": 1,
+  "localMaintainedExtension": true,
+  "officialUpstream": false,
+  "hostVersion": "0.2.2-rc.5",
+  "node": "v24.9.0",
+  "manifestSha256": "0d06705d1c3870c6e30f2b542b3e1b109a0ae1286d3c189a8a155c56006dbf6d",
+  "nativeReportSha256": "595cf68d1c72b828c7b723470d1a0078abcb8ad13ba58a6ac77626645471f1b2",
+  "testedPackageSha256": "552b0f12a76c885b2c8d8933d4093a66c0beb26c350b8654c39e2e16284620bb",
+  "installationTreeSha256": "4a6a565a6496d1976f350e645f9fa18e95801335df743e690860cca5b8700cca",
+  "rejectionChecks": [
+    "node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js",
+    "node_modules/@deepseek-ai/dsh/package.json",
+    ".mbot-host-preparation.json"
+  ],
+  "results": [
+    {
+      "installation": "source",
+      "mode": "warm",
+      "success": true,
+      "assertions": [
+        "scoped exclusion preserves global contributor for another Session; contaminated history refuses",
+        "pause accepts native Inbox with zero turns; keepInbox cancel, maintenance and late input preserve identities; input-free wake drains once; empty wake is no-op",
+        "busy pause refuses; real model cancellation settles; later paused input cannot create a turn; clear cancel preserves pause",
+        "paused native handle disposal flushes Inbox and rejects late delivery/wake",
+        "cancel during actual native resume retains sleep journal/pause/original Inbox; PAUSED wake refuses and preserves evidence",
+        "real MBot sleep journal and native Inbox flushed before SIGKILL; native unpause deliberately tests journal restoration"
+      ]
+    },
+    {
+      "installation": "source",
+      "mode": "cold",
+      "success": true,
+      "assertions": [
+        "SIGKILL/new process retains exact Inbox/Session; MBot journal rehangs pause; wake adds no input and audits both original turns; exclusion persists"
+      ]
+    },
+    {
+      "installation": "tarball",
+      "mode": "warm",
+      "success": true,
+      "assertions": [
+        "scoped exclusion preserves global contributor for another Session; contaminated history refuses",
+        "pause accepts native Inbox with zero turns; keepInbox cancel, maintenance and late input preserve identities; input-free wake drains once; empty wake is no-op",
+        "busy pause refuses; real model cancellation settles; later paused input cannot create a turn; clear cancel preserves pause",
+        "paused native handle disposal flushes Inbox and rejects late delivery/wake",
+        "cancel during actual native resume retains sleep journal/pause/original Inbox; PAUSED wake refuses and preserves evidence",
+        "real MBot sleep journal and native Inbox flushed before SIGKILL; native unpause deliberately tests journal restoration"
+      ]
+    },
+    {
+      "installation": "tarball",
+      "mode": "cold",
+      "success": true,
+      "assertions": [
+        "SIGKILL/new process retains exact Inbox/Session; MBot journal rehangs pause; wake adds no input and audits both original turns; exclusion persists"
+      ]
+    }
+  ],
+  "retryBaseline": {
+    "runId": "RUN-2e59603d",
+    "originalRunId": "RUN-716c0b2d",
+    "snapshotHead": "dd7ea2e4914f00e3f97f011844629cd4b27e3920",
+    "snapshotPatchSha256": "47ddaf09120c0776e543427c6ca995d6db627fb941164527a7b480d876ef2a90",
+    "currentManifestSha256": "e270b07478786924a8506633a0698bd7a62322a16aa07f092080d3aeff90e0a3",
+    "nativeSourceTypeBundleBytesMatch": true,
+    "mbotImplementationBytesMatchTestedPackage": true,
+    "originalRunTermination": "Supervisor TIMEOUT/124 at 3600000ms",
+    "freshPreparationChecks": "passed"
+  },
+  "freshPreparation": {
+    "runId": "RUN-2e59603d",
+    "prefix": "/tmp/mbot-host-primitives-2e59603d-final",
+    "reportPath": "/tmp/mbot-host-primitives-preparation.M88w5a/report.json",
+    "reportSha256": "775716949bf0ae19a8eaf00fee54645ae32a85d8534931c97f897d6fda5faa80",
+    "manifestSha256": "e270b07478786924a8506633a0698bd7a62322a16aa07f092080d3aeff90e0a3",
+    "installationTreeSha256": "4a6a565a6496d1976f350e645f9fa18e95801335df743e690860cca5b8700cca",
+    "byteIdenticalToNativeAcceptance": true,
+    "sourceTypeBundleFiles": 18,
+    "publicExports": ["MBOT_HOST_PRIMITIVES_ABI", "KNOWN_SESSION_EVENT_TYPES"],
+    "publicTypes": "passed",
+    "strictNativeSourceTypes": "passed",
+    "cliVerify": "passed",
+    "idempotentApply": "passed",
+    "rejectionChecks": [
+      "node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js",
+      "node_modules/@deepseek-ai/dsh/package.json",
+      "archives/dsh-agent-loop.tgz",
+      "node_modules/@deepseek-ai/dsh-agent/node_modules/zod/package.json",
+      "package-lock.json",
+      ".mbot-host-preparation.json",
+      "incomplete-receipt",
+      "symlinked-receipt",
+      "existing-output"
+    ],
+    "verificationPackReportPath": "/tmp/mbot-host-primitives-pack-2e59603d/report.json",
+    "verificationPackSha256": "e0d7f461258d8297359ad20556e551c0e8c22b1ce64d096d400bd8784e2aa036",
+    "verificationPackBeforeSummaryUpdate": true,
+    "nativeLifecycleRerun": false,
+    "fullRegressionRerun": false
+  },
+  "regression": {
+    "types": "passed",
+    "core": {
+      "passed": 43,
+      "failed": 0
+    },
+    "sleepRuntime": {
+      "passed": 5,
+      "failed": 0
+    },
+    "npmTest": {
+      "nodeTests": 398,
+      "passed": 397,
+      "skipped": 1,
+      "failed": 0,
+      "shellChecks": 64
+    }
+  }
+}
