@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "layerId": "rc5-undici-8.14.1-v1",
+  "packageFile": "node_modules/@deepseek-ai/dsh/package.json",
+  "hostVersion": "0.2.2-rc.5",
+  "executable": "bin/dsh",
+  "launcherSha256": "19b342c8d3ca047bb389abead9e0cc6e28d737eaa128f862780c8db2dfa9f562",
+  "preloadSha256": "3449a541e94b8dbededf133f1502346a93162c30efeab4c5681cc8fba526af34"
+}

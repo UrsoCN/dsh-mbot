@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "layerId": "rc5-undici-8.14.1-v1",
+  "before": "8.11.2",
+  "after": "8.14.1",
+  "replacements": [
+    {
+      "package": "@deepseek-ai/dsh-http-proxy",
+      "version": "0.2.2-rc.5",
+      "file": "package.json",
+      "pointer": "/dependencies/undici",
+      "beforeSha256": "feddbcf4034d63c8606272aa73822b56009d6af1a64e8a4f8d3b9c35005d2802",
+      "afterSha256": "17063c2ee32448b1f4ad40f828843a4ecde8830cdc535b89b0c1aff0e0be448d",
+      "artifact": "artifacts/dsh-http-proxy-0.2.2-rc.5-mbot-security.1.tgz",
+      "artifactSha256": "06ad836070d505d924aabd89463365e5fd77f44c42026c485bc2cdb4e58249bd"
+    },
+    {
+      "package": "@deepseek-ai/dsh-web-fetch-http",
+      "version": "0.2.2-rc.5",
+      "file": "package.json",
+      "pointer": "/dependencies/undici",
+      "beforeSha256": "5b17550b0a7391695ecb55cb0de95850849f46239dc0110e6186dee1951ac85b",
+      "afterSha256": "e1c32de1f859e6996c2a6754def61a8b52700f3ddce515a15c658b59a2136dd3",
+      "artifact": "artifacts/dsh-web-fetch-http-0.2.2-rc.5-mbot-security.1.tgz",
+      "artifactSha256": "201c807cfc3014d282ea3cbf56043b17df13e4b48def4a3fd9a1dc5470634d91"
+    },
+    {
+      "package": "@deepseek-ai/dsh-experimental-liveshare",
+      "version": "0.2.2-rc.5",
+      "file": "package.json",
+      "pointer": "/dependencies/undici",
+      "beforeSha256": "1decb938c2710a33a1440df07ec6f7f52aa21b9de7b009a66e7094e7d8438d53",
+      "afterSha256": "14d168fa95f15f28e5bcfe8df8acd17084824f9dafa9fd8b2e202871c0d3966b",
+      "artifact": "artifacts/dsh-experimental-liveshare-0.2.2-rc.5-mbot-security.1.tgz",
+      "artifactSha256": "b23fecbce05b11df0de59b18dbe3aa876752946b4240f7b7f51225c3b0805e55"
+    }
+  ],
+  "archiveFormat": {
+    "tar": "GNU",
+    "mtime": 0,
+    "uid": 0,
+    "gid": 0,
+    "mode": "u+rwX,go+rX,go-w",
+    "gzip": "-n"
+  }
+}

@@ -1,0 +1,188 @@
+{
+  "schemaVersion": 1,
+  "checkedAt": "2026-12-06T19:35:26.281049+00:00",
+  "layerId": "rc5-undici-8.14.1-v1",
+  "scope": "Dated official undici advisories in actual Host dependencies and installed Host Web APIs; deployment pending review",
+  "sourcesSha256": "bd29fe63531464fd4b8abad3ab677d1488828075d28c05cce81901480dc8286d",
+  "patchSha256": "962c904751629799a061afeabda0d6812c023f665da15de707b632da31b6370a",
+  "preparation": {
+    "path": "/tmp/mbot-maintained-host-security-20261207-final-v2/preparation.json",
+    "sha256": "f73fd6fcc8e2a95b668ccb9b7206ab0390d97f335b47b805bb1f0fe7549bdd61",
+    "platform": "linux-x64",
+    "packages": 677,
+    "originalUndici": "8.11.2",
+    "maintainedUndici": "8.14.1",
+    "affectedOfficialAdvisories": {
+      "8.11.2": 24,
+      "8.12.4": 13,
+      "8.14.1": 0
+    },
+    "mandatoryEntrypoint": "/tmp/mbot-maintained-host-security-20261207-final-v2/maintained/bin/dsh"
+  },
+  "officialNodeBinary": {
+    "node": "v24.22.3",
+    "arch": "linux-x64",
+    "url": "https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.xz",
+    "archiveSha256": "4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb",
+    "shasumsUrl": "https://nodejs.org/dist/v24.22.3/SHASUMS256.txt",
+    "shasumsSha256": "06d17307d84ec057dd2783863f12cb228c9273f9424b330532e4e3699f5d47c9",
+    "binarySha256": "a7ec1b37e6ff9d187e4198c5b6df9a4eb1c74dd31804fb3bac55cc4ceca1ac01",
+    "localBinary": "/tmp/mbot-sdk-compat-evidence/runtime-node/bin/node",
+    "officialArchiveBinaryMatches": true
+  },
+  "officialNodeBuiltinSources": [
+    {
+      "node": "v24.23.0",
+      "undici": "7.30.2",
+      "url": "https://raw.githubusercontent.com/nodejs/node/v24.23.0/deps/undici/src/package.json",
+      "sha256": "f413840d65b1b99ea0993e161f31055b924bf5bc9a06d11e7a3fb1d1ba177bef"
+    },
+    {
+      "node": "v26.14.0",
+      "undici": "8.12.4",
+      "url": "https://raw.githubusercontent.com/nodejs/node/v26.14.0/deps/undici/src/package.json",
+      "sha256": "1c0aa5632e07578a71cd3c31fe7a75c85e7d0071ec5238a302d4b5a11aeed5b7"
+    }
+  ],
+  "reports": [
+    {
+      "kind": "actual-host-http",
+      "node": "v24.9.0",
+      "path": "/tmp/mbot-host-security-http.qgBrjr/report.json",
+      "sha256": "aecf0bc8d6b618672ea9661f06ba1578d513fb471afd80fe9352942af73b0020",
+      "passed": true,
+      "checks": {
+        "success": true,
+        "launcherPolicy": true,
+        "httpForward": true,
+        "globalsFromFixedUndici": true,
+        "builtinUndici": "7.16.0",
+        "httpsConnect": true,
+        "loopbackBypass": true,
+        "noProxyBypass": true,
+        "noProxyCredentialsAtOrigin": true,
+        "redirectCredentialsStripped": true,
+        "scopedDispatcher": true,
+        "childEnvironment": true,
+        "nestedDisposal": true,
+        "tlsNameRejected": true,
+        "unsupportedSchemeRejected": true,
+        "node": "v24.9.0",
+        "host": "0.2.2-rc.5",
+        "undici": "8.14.1",
+        "tunnels": 2,
+        "httpForwarded": 4,
+        "originRequests": 7
+      }
+    },
+    {
+      "kind": "native-sdk",
+      "node": "v24.9.0",
+      "path": "/tmp/mbot-maintained-host-security-20261207-final-v2/sdk-node24.9/report.json",
+      "sha256": "518bee271ea6a76277b1dce029fe9c64bd151be757d1b275a56aa56d3d4f5141",
+      "passed": true,
+      "sourceHashesMatched": true,
+      "warmMaintenance": true,
+      "coldOriginalInboxPreserved": true,
+      "publicLifecycleStillReserved": true
+    },
+    {
+      "kind": "actual-host-http",
+      "node": "v24.22.3",
+      "path": "/tmp/mbot-host-security-http.xtaaMr/report.json",
+      "sha256": "0ed399e9adef5a6abceddbbd71c8525c3a6cdff663e3d863f6ed6d6b3bfa8f79",
+      "passed": true,
+      "checks": {
+        "success": true,
+        "launcherPolicy": true,
+        "httpForward": true,
+        "globalsFromFixedUndici": true,
+        "builtinUndici": "7.30.2",
+        "httpsConnect": true,
+        "loopbackBypass": true,
+        "noProxyBypass": true,
+        "noProxyCredentialsAtOrigin": true,
+        "redirectCredentialsStripped": true,
+        "scopedDispatcher": true,
+        "childEnvironment": true,
+        "nestedDisposal": true,
+        "tlsNameRejected": true,
+        "unsupportedSchemeRejected": true,
+        "node": "v24.22.3",
+        "host": "0.2.2-rc.5",
+        "undici": "8.14.1",
+        "tunnels": 2,
+        "httpForwarded": 4,
+        "originRequests": 7
+      }
+    },
+    {
+      "kind": "native-sdk",
+      "node": "v24.22.3",
+      "path": "/tmp/mbot-maintained-host-security-20261207-final-v2/sdk-node24.22/report.json",
+      "sha256": "ff2e32fd32e85bd7578c7ec18fb8ce9d936152319750c921a49db0363925f260",
+      "passed": true,
+      "sourceHashesMatched": true,
+      "warmMaintenance": true,
+      "coldOriginalInboxPreserved": true,
+      "publicLifecycleStillReserved": true
+    }
+  ],
+  "regression": {
+    "firstRun": "/tmp/mbot-host-security-validation.pJTKVj/regression.log",
+    "nodeTests": 398,
+    "passed": 396,
+    "failed": 1,
+    "skipped": 1,
+    "failure": "Validator umask 077 changed the deliberately unsafe IPC directory fixture into a safe directory; validator restored to umask 022, production IPC checks unchanged",
+    "retry": {
+      "path": "/tmp/mbot-host-security-validation.KFIrYk/regression.log",
+      "sha256": "cdc8c6a0a25ad00ea7bd12a4b28de1af6db098b270102763b13bfa1664f7062e",
+      "exitCode": 0,
+      "node": "v24.9.0",
+      "nodeTests": 398,
+      "passed": 397,
+      "failed": 0,
+      "skipped": 1,
+      "bashChecks": {
+        "integration": 16,
+        "runtime": 15,
+        "dream": 11,
+        "schedule": 8,
+        "ops": 14
+      },
+      "actualMaintainedSdk": true
+    }
+  },
+  "installation": {
+    "path": "/tmp/mbot-host-security-validation.hvkeM0/install.log",
+    "sha256": "bbfccae4f6a078c6b8905db67c61e1e2052bc9be8ab08d5b4a28e344a441f565",
+    "exitCode": 0,
+    "node": "v24.9.0",
+    "modes": [
+      "tarball",
+      "source",
+      "git",
+      "web-tarball"
+    ],
+    "actualMaintainedHost": true
+  },
+  "node24_22Matrix": "passed",
+  "privateProfiles": true,
+  "productionDeployment": false,
+  "finalInstalledVerification": {
+    "host": "0.2.2-rc.5",
+    "node": "v24.9.0",
+    "undici": "8.14.1",
+    "affectedOfficialAdvisories": 0,
+    "packages": 677,
+    "receiptAndInstalledBytesMatched": true
+  },
+  "failedPreparationArtifacts": [
+    "/tmp/mbot-maintained-host-security-20261207-v1",
+    "/tmp/mbot-maintained-host-security-20261207-v2",
+    "/tmp/mbot-maintained-host-security-20261207-v3",
+    "/tmp/mbot-maintained-host-security-20261207-final"
+  ],
+  "failedHttpArtifact": "/tmp/mbot-host-security-http.rAx1Gz"
+}

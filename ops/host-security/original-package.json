@@ -1,0 +1,13 @@
+{
+  "name": "mbot-pristine-host-rc5",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.9.0"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.2.2-rc.5",
+    "pnpm": "12.23.0"
+  }
+}
