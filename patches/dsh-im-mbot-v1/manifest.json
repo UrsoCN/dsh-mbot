@@ -1,0 +1,103 @@
+{
+  "schema": 1,
+  "name": "dsh-im-mbot",
+  "patchVersion": 2,
+  "upstream": {
+    "name": "@xmanrui/dsh-im",
+    "version": "5.12.0",
+    "url": "https://registry.npmjs.org/@xmanrui/dsh-im/-/dsh-im-5.12.0.tgz",
+    "integrity": "sha512-Hica+fHIfBrWWx+O0AXYOQKx98/6nyQ/co55umBe3tHUNOd7cqBQMFKht3sYmE3aP1A+qZY57ggmlzhRLuRn9w=="
+  },
+  "outputVersion": "5.12.0-mbot.2",
+  "platformContractVersion": 2,
+  "buildChannels": [
+    "telegram",
+    "qq"
+  ],
+  "sourceFiles": {
+    "package.json": {
+      "before": "2a6ec37d7e66c1ffee28c401e297ceecbbaf24cd9ca25c7e5b1ecd876e8fe9bb",
+      "after": "072f16825f62636ab59ad802bb076ede2bbb7147cc83b73238ba111fdd21cf9d"
+    },
+    "src/channels/shared/token-bot-controller.mjs": {
+      "before": "db6c506cbbd634c5ac9fc44ea1c0f40680866b2e5f6b8981f73216a903ab0f6f",
+      "after": "dd26cc254753fba6784a0265fd9026f76f46121725119ad765df40b73292506b"
+    },
+    "src/channels/telegram/config-store.mjs": {
+      "before": "12268f7c81065e362d6af9784a8ae188f543c4b44db9dd80635e8c97b90b99d5",
+      "after": "c73c6e804e19c346e31dcb5772f2206d945bcd66f78274217998637284f54736"
+    },
+    "src/channels/qq/config-store.mjs": {
+      "before": "77189bb732b3048a0bc191822e13aba1a612f40669854c89bc92273b31a9951d",
+      "after": "6d41862faed85059dbae7e2b2af9b15423f8f50fdf6c22146a2e4e0b717bf85c"
+    },
+    "src/channels/telegram/telegram-runtime.mjs": {
+      "before": "aa364feb3e8217bb1b2d80d725f5036d8bc6748f96248f3ac6cfbf6da9bd0ee3",
+      "after": "fd3c85899a3d1c0b2293b9869a60d9af0d85989b089226158b2b53af5cbccb51"
+    },
+    "src/channels/telegram/telegram-api.mjs": {
+      "before": "92e5cd668d6cf377596f33aa5b6f22921ca37c5a1ddb3e91414abe01c1943fe3",
+      "after": "253a57336755e2488faaffe626183ea501d0abbe3ad2721c190813c3fcd62b25"
+    },
+    "src/channels/qq/qq-runtime.mjs": {
+      "before": "698037ca0b5669d9e69f369857c269ac83e8b5f3ddfb6f144790eb1207383789",
+      "after": "a3b63c0f8d58ade0b3c24e0ef44399f8b21adf1dafdbea994d9c2720351763c9"
+    },
+    "src/channels/qq/qq-controller.mjs": {
+      "before": "d6bd9a1126d6acf859a63b3845e27c1e84260d4abc255e9247d19d1d22e28c49",
+      "after": "632e0d681bcb546d91168786d74afa9d75459a0f6533bb0f1ccb79205e8a2399"
+    },
+    "plugin-src/host/channels/shared/production.mjs": {
+      "before": "855dad5da4ad4437d464ef18ba487c7c3c3c0b7f862b9209368b35ba2e9a364f",
+      "after": "7afc4ad3c44cdd55539de9452fc3adccae6e8b3161aa1329a620048ade37a7e7"
+    },
+    "plugin-src/host/channels/qq/production.mjs": {
+      "before": "615f0a4ea124034f22ce8a2c3015d9b15a47eddd86f5c442f9bf9c0507d04953",
+      "after": "d6b283c614c4f4079eb39b605c2e278d2d857dc3be3b713814cbbf9048104af3"
+    },
+    "src/channels/shared/token-config-store.mjs": {
+      "before": "7592e40427b36bb537adfca15130ac8151bb05bf6deb88a1edd2f1fa5a8c3479",
+      "after": "9741cf90aa6eca848ced939df18b683e3fdd9394ce73d033a46e09ade6816e44"
+    },
+    "plugin-src/host/build.mjs": {
+      "before": "e49f754e0900fe3009b5a5d7dece9711dacc9acb55c204f9dafc75c49b4592e0",
+      "after": "ea17becf4c620d4a6f32c514c3462aaf38171b78bfe6b7dafe16fd5a0b8972dd"
+    },
+    "src/channels/qq/qq-menu.mjs": {
+      "before": "ce7ca44c3381148f36c0bfec9253f6fe0fdc840a5ba6ca96c44556fd4a885990",
+      "after": "8cccb8f5a7cbbbe1a9bb65cdbf5a72b6dd3f337d34287189474960e2b55f9550"
+    },
+    "src/channels/qq/markdown-reply.mjs": {
+      "before": "97d75ee32e4a7a8fc3a1a377dca4c36bbac356d5b58e905dd304bae7411672d2",
+      "after": "7a90b34979144fa68279c1e2583ffce9e6294d732370352f9043c56e34e7ff7a"
+    },
+    "src/channels/qq/qq-bridge.mjs": {
+      "before": "2d59b5899b931bc61255f74094f23e6f3f22c4fd9db34e4a86ca944ca81f008c",
+      "after": "39e05416e1474f2e0922f61b4599bdd13c72bd8c5ed6d1341e29f535f9d31cb7"
+    }
+  },
+  "addedFiles": {
+    "src/channels/shared/external-consumer.mjs": {
+      "source": "external-consumer.mjs",
+      "sha256": "e7ed4f771d7ca08f0f1d62cdeb9b6fe8f7a525ef7591074fe0776b468430ec7e"
+    },
+    "src/channels/shared/external-consumer.d.ts": {
+      "source": "external-consumer.d.ts",
+      "sha256": "2c1d645d6e3477554ad9d9474a1a112f2f4ef8117989693926b1cc26237b22ea"
+    }
+  },
+  "patchSha256": "1a448c622d9c9ff96296b202700474248663221f198300629ae07a558196b5a7",
+  "hostBundleSha256": "11c9bfeaa9252e282e54c05858fde73115c118635388f7578e9daffebc735255",
+  "qqSdkSourceSha256": {
+    "dist/QQBot.js": "0ee621d964824a41690827936f86b383e51e603dc19aa9e5a9492f77ca44a7d6",
+    "dist/protocol/gateway/event-dispatcher.js": "7b18bc844d26ac2326a528989c7cf47c40acbe31bce9584a4ded41a148738a89",
+    "dist/protocol/api/api-client.js": "6022507de2382e5d186b0f9da89be3abdc6d8c56fae2573b1a0574f8eed02195",
+    "dist/protocol/api/messages.js": "e4b75a9373e869d7454b4873e52445da3f41b221e9deec3174dd1dec7277b701"
+  },
+  "qqLifecycleVersion": 1,
+  "buildInputsSha256": {
+    "build-package.json": "bd12c970db3a3e49fb211f780d39ba08ff7de935ffe6b448c23a20ebab0189c5",
+    "build-package-lock.json": "277f62fc1f3432e70541fb974110dee525ec1b7c9f410d43e31e1f517f4745f4"
+  },
+  "qqSdkManifestSha256": "c20a4e876b1706ab33e20d550bc3f0679bf65848e14ed738c79315996b1c3943"
+}

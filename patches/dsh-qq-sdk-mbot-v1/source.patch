@@ -1,0 +1,499 @@
+diff --git a/src/QQBot.ts b/src/QQBot.ts
+index 78cb81f..2fb2154 100644
+--- a/src/QQBot.ts
++++ b/src/QQBot.ts
+@@ -278,7 +278,32 @@ export class QQBot {
+     rawEvent: new Set(),
+   };
+ 
++  /** Public maintained SDK lifecycle ABI; upstream 1.0.4 does not provide this. */
++  readonly lifecycleVersion = 1;
++  private startTask: Promise<void> | null = null;
++  private stopped = false;
++  private externalAbortCleanup: (() => void) | null = null;
+   private gateway: GatewayConnection | null = null;
++
++  /** Abort and prove closure of startup, reconnect, socket, callback and token work.
++   * Webhook/custom transports are outside this maintained drain ABI.
++   * A rejected drain retains all handles and can never authorize replacement.
++   */
++  async drain(): Promise<void> {
++    if ((this.opts.transport ?? "websocket") !== "websocket") throw new Error("QQ drain transport unsupported");
++    this.stop();
++    const results = await Promise.allSettled([
++      this.startTask,
++      this.gateway?.drain(),
++      this.tokenManager.drain(this.creds.appId),
++    ]);
++    const failed = results.find(result => result.status === "rejected");
++    if (failed?.status === "rejected") throw failed.reason;
++    this.externalAbortCleanup?.();
++    this.externalAbortCleanup = null;
++    this.gateway = null;
++    this.abortController = null;
++  }
+   private abortController: AbortController | null = null;
+   private _apiGateway: ApiGateway | null = null;
+ 
+@@ -416,12 +441,11 @@ export class QQBot {
+     ...args: Parameters<QQBotEventMap[K]>
+   ): Promise<void> {
+     for (const handler of this.handlers[event]) {
++      if (this.stopped || this.abortController?.signal.aborted) return;
+       try {
+         await Promise.resolve((handler as (...a: unknown[]) => unknown)(...args));
+       } catch (err) {
+-        this.logger.error?.(
+-          `[qqbot] handler for "${String(event)}" threw: ${err instanceof Error ? err.message : String(err)}`,
+-        );
++        throw err;
+       }
+     }
+   }
+@@ -436,7 +460,13 @@ export class QQBot {
+    *
+    * Resolves when {@link stop} or the abort signal terminates the connection.
+    */
+-  async start(externalSignal?: AbortSignal): Promise<void> {
++  start(externalSignal?: AbortSignal): Promise<void> {
++    if (this.startTask || this.stopped) throw new Error("QQBot lifecycle already used");
++    this.startTask = this.run(externalSignal);
++    return this.startTask;
++  }
++
++  private async run(externalSignal?: AbortSignal): Promise<void> {
+     if (this.gateway) {
+       throw new Error("QQBot: already started");
+     }
+@@ -445,12 +475,13 @@ export class QQBot {
+       if (externalSignal.aborted) {
+         this.abortController.abort();
+       } else {
+-        externalSignal.addEventListener("abort", () => this.abortController?.abort(), {
+-          once: true,
+-        });
++        const abort = () => this.stop();
++        externalSignal.addEventListener("abort", abort, { once: true });
++        this.externalAbortCleanup = () => externalSignal.removeEventListener("abort", abort);
+       }
+     }
+ 
++    if (this.abortController.signal.aborted || this.stopped) return;
+     const transportMode = this.opts.transport ?? "websocket";
+ 
+     if (transportMode === "webhook") {
+@@ -465,16 +496,13 @@ export class QQBot {
+ 
+     // Cleanup
+     this.tokenManager.stopBackgroundRefresh(this.creds.appId);
+-    this.gateway = null;
+-    this.abortController = null;
+   }
+ 
+   /** Stop the transport and background refreshers. */
+   stop(): void {
++    this.stopped = true;
+     this.abortController?.abort();
+     this.tokenManager.stopBackgroundRefresh(this.creds.appId);
+-    this.gateway = null;
+-    this.abortController = null;
+   }
+ 
+   // ============ Token initialization ============
+@@ -500,13 +528,14 @@ export class QQBot {
+       });
+     }
+ 
+-    this.tokenManager.startBackgroundRefresh(this.creds.appId, this.creds.clientSecret);
++    if (!this.stopped && !this.abortController?.signal.aborted) this.tokenManager.startBackgroundRefresh(this.creds.appId, this.creds.clientSecret);
+   }
+ 
+   // ============ Transport: WebSocket ============
+ 
+   private async startWebSocket(): Promise<void> {
+     await this.initToken();
++    if (this.stopped || this.abortController?.signal.aborted) return;
+ 
+     this.gateway = new GatewayConnection({
+       account: this.account,
+@@ -521,23 +550,23 @@ export class QQBot {
+       getGatewayUrl: () => this.messageApi.getGatewayUrl(this.creds),
+       onReady: (data) => {
+         this.logger.info?.(`[qqbot] gateway READY`);
+-        void this.emit("ready", data);
++        return this.emit("ready", data);
+       },
+       onResumed: (data) => {
+         this.logger.info?.(`[qqbot] gateway RESUMED`);
+-        void this.emit("resumed", data);
++        return this.emit("resumed", data);
+       },
+       onError: (err) => {
+-        void this.emit("error", err);
++        return this.emit("error", err);
+       },
+       onMessage: (raw) => this.handleInboundMessage(raw),
+       onInteraction: (event) => {
+         const ctx: InteractionContext = { bot: this, event, state: {}, receivedAt: Date.now() };
+-        void this.emit("interaction", ctx, event);
++        return this.emit("interaction", ctx, event);
+       },
+       onRawEvent: (type, data) => {
+         const ctx: RawEventContext = { bot: this, eventType: type, data, state: {}, receivedAt: Date.now() };
+-        void this.emit("rawEvent", ctx);
++        return this.emit("rawEvent", ctx);
+       },
+     });
+ 
+@@ -563,18 +592,18 @@ export class QQBot {
+       {
+         onReady: (data) => {
+           this.logger.info?.(`[qqbot] webhook READY`);
+-          void this.emit("ready", data);
++          return this.emit("ready", data);
+         },
+         onResumed: (data) => {
+-          void this.emit("resumed", data);
++          return this.emit("resumed", data);
+         },
+         onError: (err) => {
+-          void this.emit("error", err);
++          return this.emit("error", err);
+         },
+         onMessage: (raw) => this.handleInboundMessage(raw),
+         onInteraction: (event) => {
+           const ctx: InteractionContext = { bot: this, event, state: {}, receivedAt: Date.now() };
+-          void this.emit("interaction", ctx, event);
++          return this.emit("interaction", ctx, event);
+         },
+       },
+     );
+@@ -585,6 +614,7 @@ export class QQBot {
+   // ============ Shared inbound message handler ============
+ 
+   private async handleInboundMessage(raw: InboundMessage): Promise<void> {
++    if (this.stopped || this.abortController?.signal.aborted) return;
+     const replyTarget = this.deriveReplyTarget(raw);
+     if (!replyTarget) {
+       this.logger.debug?.(`[qqbot] inbound message has no reply target — skipping`);
+@@ -610,7 +640,7 @@ export class QQBot {
+       this.logger.error?.(
+         `[qqbot] middleware chain threw: ${err instanceof Error ? err.message : String(err)}`,
+       );
+-      void this.emit("error", err instanceof Error ? err : new Error(String(err)));
++      throw err;
+     }
+   }
+ 
+diff --git a/src/protocol/api/token.ts b/src/protocol/api/token.ts
+index ed244b0..76c5db5 100644
+--- a/src/protocol/api/token.ts
++++ b/src/protocol/api/token.ts
+@@ -27,6 +27,19 @@ export interface BackgroundRefreshOptions {
+ }
+ 
+ export class TokenManager {
++  private readonly closed = new Set<string>();
++  private readonly refreshTasks = new Map<string, Promise<void>>();
++
++  /** Stop and join all refresh loops and complete HTTP token requests. */
++  async drain(appId: string): Promise<void> {
++    this.closed.add(appId.trim());
++    this.stopBackgroundRefresh(appId);
++    const tasks = [this.refreshTasks.get(appId), this.fetchPromises.get(appId.trim())].filter(Boolean);
++    const results = await Promise.allSettled(tasks);
++    const failed = results.find(result => result.status === "rejected");
++    if (failed?.status === "rejected") throw failed.reason;
++  }
++
+   private readonly cache = new Map<string, CachedToken>();
+   private readonly fetchPromises = new Map<string, Promise<string>>();
+   private readonly refreshControllers = new Map<string, AbortController>();
+@@ -43,6 +56,7 @@ export class TokenManager {
+ 
+   async getAccessToken(appId: string, clientSecret: string): Promise<string> {
+     const normalizedId = appId.trim();
++    if (this.closed.has(normalizedId)) throw new Error("QQ token manager is drained");
+     const cached = this.cache.get(normalizedId);
+ 
+     const refreshAheadMs = cached
+@@ -102,6 +116,7 @@ export class TokenManager {
+     clientSecret: string,
+     options?: BackgroundRefreshOptions,
+   ): void {
++    if (this.closed.has(appId.trim())) return;
+     if (this.refreshControllers.has(appId)) {
+       this.logger?.info?.(`[qqbot:token:${appId}] Background refresh already running`);
+       return;
+@@ -124,6 +139,7 @@ export class TokenManager {
+       while (!signal.aborted) {
+         try {
+           await this.getAccessToken(appId, clientSecret);
++          if (signal.aborted) break;
+           const cached = this.cache.get(appId);
+ 
+           if (cached) {
+@@ -155,7 +171,7 @@ export class TokenManager {
+       this.logger?.info?.(`[qqbot:token:${appId}] Background refresh stopped`);
+     };
+ 
+-    loop().catch((err) => {
++    const task = loop().catch((err) => {
+       if (this.refreshControllers.has(appId)) {
+         this.refreshControllers.delete(appId);
+         this.logger?.error?.(
+@@ -163,6 +179,8 @@ export class TokenManager {
+         );
+       }
+     });
++    this.refreshTasks.set(appId, task);
++    task.then(() => { if (this.refreshTasks.get(appId) === task) this.refreshTasks.delete(appId); });
+   }
+ 
+   stopBackgroundRefresh(appId?: string): void {
+@@ -243,7 +261,7 @@ export class TokenManager {
+     }
+ 
+     const expiresAt = Date.now() + (data.expires_in ?? 7200) * 1000;
+-    this.cache.set(appId, { token: data.access_token, expiresAt, appId });
++    if (!this.closed.has(appId)) this.cache.set(appId, { token: data.access_token, expiresAt, appId });
+     this.logger?.debug?.(
+       `[qqbot:token:${appId}] Cached, expires at: ${new Date(expiresAt).toISOString()}`,
+     );
+diff --git a/src/protocol/gateway/gateway-connection.ts b/src/protocol/gateway/gateway-connection.ts
+index 1759396..5f86e58 100644
+--- a/src/protocol/gateway/gateway-connection.ts
++++ b/src/protocol/gateway/gateway-connection.ts
+@@ -52,9 +52,9 @@ export interface GatewayConnectionOptions {
+   intents?: number;
+ 
+   // ---- Event handlers ----
+-  onReady?: (data: unknown) => void;
+-  onResumed?: (data: unknown) => void;
+-  onError?: (error: Error) => void;
++  onReady?: (data: unknown) => void | Promise<void>;
++  onResumed?: (data: unknown) => void | Promise<void>;
++  onError?: (error: Error) => void | Promise<void>;
+   onMessage: (msg: InboundMessage) => void | Promise<void>;
+   onInteraction?: (event: InteractionEvent) => void | Promise<void>;
+   onRawEvent?: (type: string, data: unknown) => void | Promise<void>;
+@@ -62,7 +62,34 @@ export interface GatewayConnectionOptions {
+ 
+ /** Pure-protocol gateway connection. */
+ export class GatewayConnection {
++  private tasks = new Set<Promise<void>>();
++  private sockets = new Set<WebSocket>();
++  private drainError: unknown = null;
+   private isAborted = false;
++
++  /** Maintained lifecycle ABI 1: no deadline is a completion receipt. */
++  async drain(): Promise<void> {
++    this.isAborted = true;
++    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
++    this.reconnectTimer = null;
++    this.cleanup();
++    while (this.tasks.size) await Promise.allSettled([...this.tasks]);
++    if (this.drainError) throw this.drainError;
++  }
++
++  private track(action: () => Promise<void>): Promise<void> {
++    const task = Promise.resolve().then(action);
++    this.tasks.add(task);
++    task.then(() => this.tasks.delete(task), error => {
++      this.drainError ??= error;
++      this.tasks.delete(task);
++    });
++    return task;
++  }
++
++  private aborted(): boolean {
++    return this.isAborted || this.opts.abortSignal.aborted;
++  }
+   private currentWs: WebSocket | null = null;
+   private heartbeatInterval: ReturnType<typeof setInterval> | null = null;
+   private sessionId: string | null = null;
+@@ -84,12 +111,17 @@ export class GatewayConnection {
+ 
+   /** Start the connection loop. Resolves when abortSignal fires. */
+   async start(): Promise<void> {
+-    this.restoreSession();
+     this.registerAbortHandler();
+-    await this.connect();
+-    return new Promise<void>((resolve) => {
+-      this.opts.abortSignal.addEventListener("abort", () => resolve());
++    if (!this.aborted()) {
++      this.restoreSession();
++      await this.connect();
++    }
++    await new Promise<void>((resolve) => {
++      const abort = () => { this.opts.abortSignal.removeEventListener("abort", abort); resolve(); };
++      this.opts.abortSignal.addEventListener("abort", abort, { once: true });
++      if (this.aborted()) abort();
+     });
++    await this.drain();
+   }
+ 
+   // ============ Session persistence ============
+@@ -118,14 +150,16 @@ export class GatewayConnection {
+   // ============ Abort + cleanup ============
+ 
+   private registerAbortHandler(): void {
+-    this.opts.abortSignal.addEventListener("abort", () => {
++    const abort = () => {
+       this.isAborted = true;
+       if (this.reconnectTimer) {
+         clearTimeout(this.reconnectTimer);
+         this.reconnectTimer = null;
+       }
+       this.cleanup();
+-    });
++    };
++    this.opts.abortSignal.addEventListener("abort", abort, { once: true });
++    if (this.opts.abortSignal.aborted) abort();
+   }
+ 
+   private cleanup(): void {
+@@ -133,12 +167,8 @@ export class GatewayConnection {
+       clearInterval(this.heartbeatInterval);
+       this.heartbeatInterval = null;
+     }
+-    if (
+-      this.currentWs &&
+-      (this.currentWs.readyState === WebSocket.OPEN ||
+-        this.currentWs.readyState === WebSocket.CONNECTING)
+-    ) {
+-      this.currentWs.close();
++    for (const ws of this.sockets) {
++      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) ws.close();
+     }
+     this.currentWs = null;
+   }
+@@ -167,9 +197,15 @@ export class GatewayConnection {
+ 
+   // ============ Connect ============
+ 
+-  private async connect(): Promise<void> {
++  private connect(): Promise<void> {
++    if (this.aborted()) return Promise.resolve();
++    return this.track(() => this.connectOnce());
++  }
++
++  private async connectOnce(): Promise<void> {
+     const { log, account } = this.opts;
+ 
++    if (this.aborted()) return;
+     if (this.isConnecting) {
+       log?.debug?.(`[${account.accountId}] Already connecting, skip`);
+       return;
+@@ -185,23 +221,33 @@ export class GatewayConnection {
+       }
+ 
+       const accessToken = await this.opts.getAccessToken();
++      if (this.aborted()) return;
+       log?.info(`[${account.accountId}] ✅ Access token obtained`);
+       const gatewayUrl = await this.opts.getGatewayUrl(accessToken);
++      if (this.aborted()) return;
+       log?.info(`[${account.accountId}] Connecting to ${gatewayUrl}`);
+ 
+       const ws = new WebSocket(gatewayUrl, {
+         headers: { "User-Agent": this.resolveUserAgent() },
+       });
+       this.currentWs = ws;
++      this.sockets.add(ws);
++      void this.track(() => new Promise<void>(resolve => ws.once("close", () => {
++        this.sockets.delete(ws); resolve();
++      })));
+ 
+       ws.on("open", () => {
++        if (this.aborted() || this.currentWs !== ws) { ws.close(); return; }
+         log?.info(`[${account.accountId}] WebSocket connected`);
+         this.isConnecting = false;
+         this.reconnect.onConnected();
+       });
+ 
+-      ws.on("message", async (data) => {
++      ws.on("message", (data) => {
++        if (this.aborted() || this.currentWs !== ws) return;
++        void this.track(async () => {
+         try {
++          if (this.aborted() || this.currentWs !== ws) return;
+           const rawData = decodeGatewayMessageData(data);
+           const payload = JSON.parse(rawData) as WSPayload;
+           const { op, d, s, t } = payload;
+@@ -224,22 +270,22 @@ export class GatewayConnection {
+               if (result.action === "ready") {
+                 this.sessionId = result.sessionId;
+                 this.saveCurrentSession();
+-                this.opts.onReady?.(result.data);
++                await this.opts.onReady?.(result.data);
+               } else if (result.action === "resumed") {
+-                (this.opts.onResumed ?? this.opts.onReady)?.(result.data);
++                await (this.opts.onResumed ?? this.opts.onReady)?.(result.data);
+                 this.saveCurrentSession();
+               } else if (result.action === "interaction") {
+                 // Interaction 有 handler → 调用；否则 fallback 到 rawEvent
+                 if (this.opts.onInteraction) {
+-                  void Promise.resolve(this.opts.onInteraction(result.event));
++                  await this.opts.onInteraction(result.event);
+                 } else if (this.opts.onRawEvent) {
+-                  void Promise.resolve(this.opts.onRawEvent(payload.t!, payload.d));
++                  await this.opts.onRawEvent(payload.t!, payload.d);
+                 }
+               } else if (result.action === "message") {
+-                void Promise.resolve(this.opts.onMessage(result.msg));
++                await this.opts.onMessage(result.msg);
+               } else if (result.action === "raw") {
+                 if (this.opts.onRawEvent) {
+-                  void Promise.resolve(this.opts.onRawEvent(result.type, result.data));
++                  await this.opts.onRawEvent(result.type, result.data);
+                 }
+               }
+               break;
+@@ -267,23 +313,26 @@ export class GatewayConnection {
+             }
+           }
+         } catch (err) {
+-          log?.error(
+-            `[${account.accountId}] Message parse error: ${err instanceof Error ? err.message : String(err)}`,
+-          );
++          log?.error(`[${account.accountId}] Gateway callback failed`);
++          throw err;
+         }
++        });
+       });
+ 
+       ws.on("close", (code, reason) => {
+         log?.info(`[${account.accountId}] WebSocket closed: ${code} ${reason.toString()}`);
++        if (this.currentWs !== ws || this.aborted()) return;
++        this.currentWs = null;
+         this.isConnecting = false;
+         this.handleClose(code);
+       });
+ 
+       ws.on("error", (err) => {
+         log?.error(`[${account.accountId}] WebSocket error: ${err.message}`);
+-        this.opts.onError?.(err);
++        if (!this.aborted()) void this.track(async () => { await this.opts.onError?.(err); });
+       });
+     } catch (err) {
++      if (this.aborted()) return;
+       this.isConnecting = false;
+       const errMsg = err instanceof Error ? err.message : String(err);
+       log?.error(`[${account.accountId}] Connection failed: ${errMsg}`);
+@@ -298,6 +347,7 @@ export class GatewayConnection {
+   // ============ Protocol handlers ============
+ 
+   private handleHello(ws: WebSocket, d: unknown, accessToken: string): void {
++    if (this.aborted() || this.currentWs !== ws) return;
+     const intents = this.opts.intents ?? FULL_INTENTS;
+     if (this.sessionId && this.lastSeq !== null) {
+       ws.send(
+@@ -328,7 +378,7 @@ export class GatewayConnection {
+       clearInterval(this.heartbeatInterval);
+     }
+     this.heartbeatInterval = setInterval(() => {
+-      if (ws.readyState === WebSocket.OPEN) {
++      if (!this.aborted() && this.currentWs === ws && ws.readyState === WebSocket.OPEN) {
+         ws.send(JSON.stringify({ op: GatewayOp.HEARTBEAT, d: this.lastSeq }));
+       }
+     }, interval);
