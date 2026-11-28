@@ -58,6 +58,7 @@ const required = [
   "core/board/index.js", "core/conversation/hash.js", "core/conversation/profile.js",
   "core/transaction/outcome.js", "core/transaction/write-proxy.js",
   "core/transaction/state.js", "core/transaction/process.js", "core/transaction/reply-proof.js",
+  "core/transaction/guard.js", "core/transaction/render.js", "core/transaction/botctl-exec.js",
   "bin/botctl-core.mjs", "bin/botctl-host.mjs", "bin/botctl-migrate.mjs",
   "bin/turn-reply.mjs", "bin/turn-receipt.mjs", "bin/turn-actor.mjs", "bin/turn-writers.mjs", "bin/turn-snapshot.mjs",
   "bin/turn-runtime-recovery.mjs", "bin/domain-maintenance.mjs",

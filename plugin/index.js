@@ -15,6 +15,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { MBotManagement } from './management.js'
 import { loadWorkspace, renderBootContext } from '../core/workspace/index.js'
 import { lintWorkspace } from '../core/workspace/lint.js'
+import { executeBotctlInProcess } from '../core/transaction/botctl-exec.js'
+import { HostWriteProxy } from '../core/transaction/write-proxy.js'
 import { readConversationView, inspectConversationView as inspectViewObject } from './conversation-view.js'
 
 export const name = 'mbot'
@@ -37,10 +39,12 @@ export class MBotService extends Service {
     this.initializing = Promise.resolve()
     this.active = new Set()
     this.leases = new Set()
+    this.writeProxy = new HostWriteProxy({ frameworkRoot: packageRoot })
     this.closed = false
     ctx.effect(() => async () => {
       this.closed = true
       await Promise.allSettled([...this.leases].map(lease => lease.cancel('MBot plugin disposed')))
+      await this.writeProxy.close()
       await this.initializing
       for (const child of this.active) child.terminate()
       await Promise.allSettled([...this.active].map(child => child.waitForExit()))
@@ -287,6 +291,22 @@ export class MBotService extends Service {
     options = { ...options }
     options.signal?.throwIfAborted()
     const workspace = this.workspace(options)
+    if (program === 'botctl' && workspace && !options.forceSubprocess) {
+      if (options.permit) {
+        if (typeof options.permit.runId !== 'string' || !/^[0-9A-Za-z-]+$/u.test(options.permit.runId)
+          || !/^[a-f0-9]{64}$/u.test(options.permit.token)) throw new Error('Invalid managed data permit')
+      }
+      const inProc = await executeBotctlInProcess({
+        workspace,
+        args,
+        input: options.input,
+        permit: options.permit ?? null,
+        signal: options.signal,
+        frameworkRoot: packageRoot,
+        env: { ...process.env, DSH_HOME: process.env.DSH_HOME, XDG_STATE_HOME: process.env.XDG_STATE_HOME, MBOT_STATE_DIR: process.env.MBOT_STATE_DIR },
+      })
+      if (inProc) return inProc
+    }
     const argv = [join(packageRoot, 'bin', program), ...(workspace ? ['-C', workspace] : []), ...args]
     // The provider scrubs ambient credentials/DSH identity. Forward only facts these scripts need.
     const env = { DSH_HOME: process.env.DSH_HOME, DSH_TELEMETRY_MODE: process.env.DSH_TELEMETRY_MODE,

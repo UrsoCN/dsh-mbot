@@ -1422,31 +1422,25 @@ test('actor boot stays at its assignment cut and a later owner/state change fenc
   assert.equal((await finish()).success, true)
 })
 
-test('actor close joins an executing CLI before revocation and finalization', async t => {
-  const release = join(root, `actor-release-${++seq}`)
-  t.after(() => writeFile(release, ''))
-  const { ctx, ws, tasks, lease, base, finish } = await actorTurn(t)
+test('actor close joins an executing data call before revocation and finalization', async t => {
+  const { ws, tasks, lease, base, finish } = await actorTurn(t)
   const actor = await lease.delegate({ sessionId: 'actor-late-write', role: 'coder', taskId: tasks[0] })
-  const wrapper = join(root, `actor-waiting-${++seq}`)
-  const started = wrapper + '.started'
-  await writeFile(wrapper, '#!/bin/sh\n: > "$MBOT_ACTOR_TEST_STARTED"\nwhile ! test -f "$MBOT_ACTOR_TEST_RELEASE"; do sleep 0.02; done\nexec "$@"\n', { mode: 0o700 })
-  const spawn = ctx.subprocess.spawn.bind(ctx.subprocess)
-  ctx.subprocess.spawn = spec => spec.argv[0].endsWith('/bin/botctl') && spec.argv.includes('remember')
-    ? spawn({ ...spec, argv: [wrapper, ...spec.argv], env: { ...spec.env, MBOT_ACTOR_TEST_STARTED: started, MBOT_ACTOR_TEST_RELEASE: release } }) : spawn(spec)
+  // Hold .mbot/botctl.lock externally so the in-process actor operation blocks until released.
+  const blocker = spawn('flock', [join(ws, '.mbot/botctl.lock'), 'sh', '-c', 'printf ready; cat'], { stdio: 'pipe' })
+  t.after(() => blocker.kill('SIGKILL'))
+  await new Promise(resolve => blocker.stdout.once('data', resolve))
   const pending = actor.execute('botctl', ['remember', 'joined actor cleanup'])
-  for (let i = 0; i < 500 && !await access(started).then(() => true, () => false); i++) await delay(10)
-  await access(started)
+  await delay(50)
   const closing = actor.close()
   let closed = false
   void closing.then(() => { closed = true })
-  await delay(30)
+  await delay(50)
   assert.equal(closed, false)
   await assert.rejects(lease.finish({ reason: { kind: 'completed' }, text: '' }), /drain and close/u)
   assert.equal(git(ws, 'rev-parse', 'HEAD'), base)
-  await writeFile(release, '')
+  blocker.stdin.end()
   assert.equal((await pending).exitCode, 0)
   await closing
-  ctx.subprocess.spawn = spawn
   assert.equal((await finish()).success, true)
 })
 

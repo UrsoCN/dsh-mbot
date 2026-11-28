@@ -16,6 +16,9 @@ import { createConversationProfile } from '../core/conversation/profile.js'
 import { applyRedactions, redactionSpans } from '../core/transaction/reply-proof.js'
 import { currentBootId, processStart, validBootId } from '../core/transaction/process.js'
 import { HostWriteProxy, sendProxyRequest } from '../core/transaction/write-proxy.js'
+import { snapshotIgnoredFiles, runGuard, recordViolation } from '../core/transaction/guard.js'
+import { captureSecrets, scrubValue, renderAudit } from '../core/transaction/render.js'
+import { executeBotctlInProcess } from '../core/transaction/botctl-exec.js'
 import { readManagedOutcome, createManagedOutcome } from '../core/transaction/outcome.js'
 import { computeExecutionFault, computeManagedOutcome, createManagedMeta } from '../plugin/dsh-adapter/turn-outcome.js'
 import { probeHostCapabilities, VERIFIED_DSH_VERSIONS } from '../plugin/dsh-adapter/compat.js'
@@ -343,6 +346,86 @@ test('conversation profile, git batch reader, reply redaction spans, process ide
   assert.equal(caps.agents, true)
   assert.equal(caps.tools, true)
   assert.equal(caps.coldWakeApi, false)
+})
+
+test('Node guard, render, and in-process botctl enforce memory protection, HEAD rollback, symlink safety, and redaction', async t => {
+  const dir = await mkdtemp('/tmp/mbot-guard-render.')
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const ws = join(dir, 'ws')
+  const scratch = join(dir, 'scratch')
+  const { mkdir } = await import('node:fs/promises')
+  await mkdir(scratch, { recursive: true, mode: 0o700 })
+  const env = { ...process.env, DSH_HOME: join(dir, 'dsh'), XDG_CONFIG_HOME: join(dir, 'xdg'),
+    GIT_AUTHOR_NAME: 'guard tests', GIT_AUTHOR_EMAIL: 'guard@example.invalid',
+    GIT_COMMITTER_NAME: 'guard tests', GIT_COMMITTER_EMAIL: 'guard@example.invalid' }
+  for (const key of [...Object.keys(workspaceDefaults), 'MBOT_WS', 'MBOT_RUN_ID']) delete env[key]
+  initWorkspace(ws, { templateDir: join(root, 'templates/workspace'), frameworkRoot: root, env })
+
+  // 1. In-process botctl executes mutations under flock and creates human commits
+  const addRes = await executeBotctlInProcess({ workspace: ws, args: ['board', 'add', 'in-process task', '--owner', 'coder'], frameworkRoot: root, env })
+  assert.equal(addRes.exitCode, 0, addRes.stderr)
+  assert.equal(addRes.stdout.trim(), '001')
+  const showRes = await executeBotctlInProcess({ workspace: ws, args: ['board', 'show'], frameworkRoot: root, env })
+  assert.equal(showRes.exitCode, 0)
+  assert.match(showRes.stdout, /in-process task/u)
+
+  // 2. Node guard snapshots ignored files, catches forbidden MEMORY.md edit + forbidden new file + HEAD move, and restores cleanly
+  await writeFile(join(ws, '.mbot/lock'), '')
+  await writeFile(join(ws, '.mbot/botctl.lock'), '')
+  await writeFile(join(ws, '.env'), 'TEST_SECRET=guard-secret-987654321\n')
+  const baseHead = execFileSync('git', ['-C', ws, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+  const baseRef = execFileSync('git', ['-C', ws, 'symbolic-ref', '-q', 'HEAD'], { encoding: 'utf8' }).trim()
+  const lockInode = snapshotIgnoredFiles(ws, scratch)
+  await writeFile(join(scratch, 'violations.jsonl'), '')
+  await writeFile(join(scratch, 'stderr'), '')
+
+  const origMemory = await readFile(join(ws, 'MEMORY.md'), 'utf8')
+  await writeFile(join(ws, 'MEMORY.md'), 'FORBIDDEN MEMORY WRITE\n')
+  await writeFile(join(ws, 'stray-file.txt'), 'not allowed\n')
+  await writeFile(join(ws, '.env'), 'TEST_SECRET=tampered\n')
+  const { observedHead } = runGuard({
+    workspace: ws,
+    scratch,
+    baseHead,
+    baseRef,
+    lockInode,
+    boardMaxLines: 80,
+    mode: 'run',
+  })
+  assert.equal(observedHead, baseHead)
+  assert.equal(await readFile(join(ws, 'MEMORY.md'), 'utf8'), origMemory)
+  assert.equal(await readFile(join(ws, '.env'), 'utf8'), 'TEST_SECRET=guard-secret-987654321\n')
+  const violations = (await readFile(join(scratch, 'violations.jsonl'), 'utf8')).trim().split('\n').map(l => JSON.parse(l))
+  assert.ok(violations.some(v => v.path === 'MEMORY.md' && v.reason === 'forbidden_change_or_nonappend'))
+  assert.ok(violations.some(v => v.path === 'stray-file.txt' && v.reason === 'forbidden_new_file'))
+  assert.ok(violations.some(v => v.path === '.env' && v.reason === 'ignored_file_changed'))
+
+  // 3. Node render scrubs secrets from events, request, meta, and transcript
+  const secrets = captureSecrets(ws, env)
+  assert.ok(secrets.includes('guard-secret-987654321'))
+  assert.equal(scrubValue({ msg: 'leak guard-secret-987654321 and sk-abcdefghijklmno' }, secrets).msg, 'leak [REDACTED] and [REDACTED]')
+  await writeFile(join(scratch, 'raw.jsonl'),
+    JSON.stringify({ type: 'status', phase: 'step_end', usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 } }) + '\n'
+    + JSON.stringify({ type: 'final', text: 'done guard-secret-987654321', reason: { kind: 'completed' }, sessionId: 'sess-1' }) + '\n')
+  const rendered = renderAudit({
+    workspace: ws,
+    scratch,
+    runId: '20261129T000000Z-turn-0123456789abcdef',
+    bot: 'chief',
+    request: 'handle guard-secret-987654321',
+    elapsed: 123,
+    rc: 0,
+    baseHead,
+    observedHead,
+    startedAt: '2026-11-29T00:00:00Z',
+    secrets,
+    recordViolation,
+  })
+  assert.equal(rendered.meta.success, false) // had violations
+  assert.equal(rendered.meta.usage.total_tokens, 20)
+  assert.ok(!JSON.stringify(rendered.meta).includes('guard-secret-987654321'))
+  assert.ok(!rendered.transcript.includes('guard-secret-987654321'))
+  assert.match(rendered.transcript, /\[REDACTED\]/u)
 })
 
 test('core remains independent of the Host and SDK', async () => {
