@@ -12,6 +12,7 @@ import { removeBot } from './removal.js'
 import { recoverSelected } from './runtime-recovery.js'
 import { conversationAccess, conversationKey, reserveConversationRecord, authorizeConversationSource, conversationForSession, botSessionIds } from './conversations.js'
 import { isDeepStrictEqual } from 'node:util'
+import { MBotManagement } from './management.js'
 
 export const name = 'mbot'
 export const inject = ['subprocess']
@@ -238,9 +239,15 @@ export class MBotService extends Service {
       const { editor, entry } = this.configurationEntry()
       const before = this.config.workspace.get()
       const selection = this.registry().selectedBotId
+      // Reject stale panels before creating data, then check again at persistence.
+      if (options.revision !== undefined) await editor.edit(entry, current => {
+        options.signal?.throwIfAborted()
+        if (BotRegistry(current.registry ?? emptyRegistry).revision !== options.revision) throw new Error('Bot registry changed; reload before creating')
+        return current
+      })
       const result = await this.execute('mbot', ['init', ...(directory === undefined ? [] : [directory])], directory === undefined ? options : { ...options, workspace: directory })
       if (result.exitCode) return result
-      let created
+      let created, createdRevision
       try {
         options.signal?.throwIfAborted()
         if (this.closed) throw new Error('mbot plugin is disposed')
@@ -250,11 +257,14 @@ export class MBotService extends Service {
           options.signal?.throwIfAborted()
           if (this.closed) throw new Error('mbot plugin is disposed')
           const registry = BotRegistry(current.registry ?? emptyRegistry)
+          if (options.revision !== undefined && registry.revision !== options.revision) throw new Error('Bot registry changed; initialized data retained for import')
           if ((current.workspace ?? '') !== before || registry.selectedBotId !== selection) throw new Error('Workspace selection changed during initialization; newer selection retained')
           if (registry.bots.some(bot => bot.workspacePath === result.workspace)) throw new Error('Initialized directory is already registered; inspect its Bot binding')
           const bot = uniqueName(registry, candidate)
           created = bot
-          return { ...current, workspace: result.workspace, registry: revise(registry, { bots: [...registry.bots, bot], selectedBotId: bot.botId }) }
+          const next = revise(registry, { bots: [...registry.bots, bot], selectedBotId: bot.botId })
+          createdRevision = next.revision
+          return { ...current, workspace: result.workspace, registry: next }
         })
       } catch (error) {
         return { ...result, exitCode: 1, stderr: `${result.stderr}Repository initialized, but selection was not saved: ${error.message}\nSet the MBot workspace in the plugin configuration to use this repository.\n` }
@@ -262,7 +272,7 @@ export class MBotService extends Service {
       let binding = 'Native main Session is unavailable in this Host. Use /mbot repair in a full DSH profile.\n'
       if (nativeBindingAvailable(this)) {
         try {
-          created = await provisionBinding(this, created.botId, options)
+          created = await provisionBinding(this, created.botId, { ...options, revision: createdRevision })
           binding = sessionResult(created, true)
         } catch (error) {
           return { ...result, exitCode: 1, stderr: await redact(`${result.stderr}Bot data and identity saved, but main Session setup failed: ${error.message}\n`, result.workspace) }
@@ -349,4 +359,5 @@ export function apply(ctx, config) {
     return input
   })
   ctx.plugin(MBotService, config)
+  ctx.inject(['mbot', 'typert'], scope => { scope.plugin(MBotManagement) })
 }

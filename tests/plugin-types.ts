@@ -16,6 +16,11 @@ ctx.plugin(tools)
 ctx.plugin(commands)
 const result: Promise<plugin.ExecuteResult> = ctx.mbot.execute('botctl', ['lint'], { signal: new AbortController().signal })
 void result
+ctx.mbot.initialize('/tmp/mbot-types', { revision: 0 })
+ctx.mbotManagement.snapshot()
+ctx.mbotManagement.execute({ action: 'select', revision: 1, botId: 'bot-example' })
+// @ts-expect-error Remote mutations require a captured registry revision.
+ctx.mbotManagement.execute({ action: 'remove', botId: 'bot-example' })
 tools.toolCommand({ action: 'board_add', text: 'typed command' })
 commands.commandArgs('status')
 const registry: plugin.BotRegistrySnapshot = ctx.mbot.registry()

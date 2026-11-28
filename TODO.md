@@ -24,10 +24,9 @@
 
 ## P2：完整管理与配置编辑
 
-- [ ] 扩展现有 Plugins 最小面板，接通创建/导入/选择/修复/注销操作和缺失实体主动诊断；复用已有 overview/退役列表/打开主 Session 能力。
-- [ ] 在 Host 统一插件 Config、Bot `.mbot/config` 和 DSH 实体的编辑入口，支持预算、超时、grants、备份及多模型凭据引用；数据配置保存形成 human commit。
+- [ ] 在 Host 统一插件 Config、Bot `.mbot/config` 和 DSH 实体的编辑入口，支持预算、超时、grants、备份及多模型凭据引用；先统一配置解析与来源标注，校准 overview 摘要预算和实际 Runtime 生效值；数据配置保存形成 human commit。
 - [ ] 用 ConfigEditor/form revision 验证原子保存、并发冲突、无效值和部分失败，确保有效配置不被失败操作改变。
-- [ ] 实际安装后验收“创建 → 主 Session → 编辑 → 重启 → A/B 切换”，以及多标签页、重连、开关、卸载；保留 CLI/headless 独立入口。
+- [ ] 在已交付的 [实例管理面板](docs/management.md) 上补完整编辑流程验收：“创建 → 主 Session → 编辑 → 重启 → A/B 切换”，覆盖配置编辑期间多标签页、重连、开关与卸载；现有实例管理流程已验收，CLI/headless 独立入口继续保留。
 
 ## 发布与配套交付
 

@@ -2045,3 +2045,81 @@ test('plugin does not initialize repositories on load and rejects invalid config
 })
 
 test.after(async () => { await rm(root, { recursive: true, force: true }) })
+
+test('management owner service serializes revisioned writes and rejects stale or untrusted requests', async t => {
+  const { default: Typert } = await import('@deepseek-ai/dsh-typert-registry')
+  const { ctx, ws, owner } = await app(t)
+  const editor = await configEditor(ctx, owner, ws)
+  await ctx.plugin(Typert)
+  await ctx.inject(['mbotManagement'], () => {})
+  const service = ctx.get('mbotManagement')
+  assert.ok(service)
+  const snapshot = await service.snapshot()
+  assert.equal(snapshot.registry.revision, 0)
+  const directory = join(root, 'panel creation')
+  const created = await service.execute({ action: 'init', revision: 0, directory })
+  assert.equal(created.ok, true, created.text)
+  const bot = ctx.mbot.registry().bots[0]
+  assert.equal(bot.workspacePath, directory)
+  const next = await service.snapshot()
+  assert.ok(next.diagnostics[0].issues.some(issue => issue.code === 'native-unavailable'))
+  const staleDirectory = join(root, 'panel stale creation')
+  const stale = await service.execute({ action: 'init', revision: 0, directory: staleDirectory })
+  assert.equal(stale.ok, false)
+  assert.match(stale.text, /registry changed/)
+  await assert.rejects(access(staleDirectory), { code: 'ENOENT' })
+  const foreign = ctx.extend({ invocation: { peer: { principal: { kind: 'foreign' } } } }).get('mbotManagement')
+  await assert.rejects(foreign.snapshot(), /Host owner/)
+  await assert.rejects(foreign.execute({ action: 'remove', revision: next.registry.revision, botId: bot.botId }), /Host owner/)
+  await assert.rejects(service.execute({ action: 'select', revision: next.registry.revision, botId: bot.name }), /Invalid/)
+  await assert.rejects(service.execute({ action: 'select', revision: next.registry.revision, botId: bot.botId, workspace: ws }), /Invalid/)
+  const selected = await Promise.all([1, 2].map(() => service.execute({ action: 'select', revision: next.registry.revision, botId: bot.botId })))
+  assert.equal(selected.filter(item => item.ok).length, 1)
+  assert.equal(selected.filter(item => !item.ok).length, 1)
+  editor.fail()
+  const failed = await service.execute({ action: 'select', revision: ctx.mbot.registry().revision, botId: bot.botId })
+  assert.equal(failed.ok, false)
+  assert.match(failed.text, /disk write failed/)
+  assert.equal(ctx.mbot.registry().selectedBotId, bot.botId)
+})
+
+test('management diagnostics observe missing, archived and mismatched native entities without resolving Agents', async t => {
+  const { inspectBot } = await import('../plugin/management.js')
+  const { ctx, ws } = await app(t)
+  const bot = { botId: 'bot-a', workspacePath: ws, workspaceId: 'workspace-a', mainSessionId: 'session-a', binding: { state: 'ready' } }
+  let header = { id: bot.mainSessionId, cwd: ws }, archived = [], workspace = { path: ws, sessionIds: [bot.mainSessionId] }
+  const services = { workspaceController: {}, sessionController: { resolveAgent() { throw new Error('must not resolve') } },
+    workspaceRegistry: { get: () => workspace, get archivedSessionIds() { return archived } }, sessions: {}, mbotRuntime: {},
+    sessionPersistence: { stat: async () => header ? { header } : undefined } }
+  const host = { ctx: { get: key => services[key] } }
+  assert.equal((await inspectBot(host, bot)).status, 'ready')
+  header = undefined
+  assert.ok((await inspectBot(host, bot)).issues.some(item => item.code === 'session-missing'))
+  header = { id: bot.mainSessionId, cwd: '/wrong' }
+  archived = [bot.mainSessionId]
+  workspace = undefined
+  const codes = (await inspectBot(host, bot)).issues.map(item => item.code)
+  assert.deepEqual(codes.sort(), ['session-archived', 'session-mismatch', 'workspace-missing'])
+  await rename(ws, `${ws}.offline`)
+  assert.ok((await inspectBot(host, bot)).issues.some(item => item.code === 'data-missing'))
+  const controller = new AbortController(); controller.abort(new Error('cancel diagnostic'))
+  await assert.rejects(inspectBot(host, bot, controller.signal), /cancel diagnostic/)
+})
+
+test('init revision fence retains initialized data when another client changes the registry before save', async t => {
+  const { ctx, ws, owner } = await app(t)
+  const editor = await configEditor(ctx, owner, ws)
+  const original = ctx.mbot.execute.bind(ctx.mbot)
+  ctx.mbot.execute = async (...args) => {
+    const result = await original(...args)
+    await editor.edit(current => ({ ...current, registry: { ...ctx.mbot.registry(), revision: 1 } }))
+    return result
+  }
+  const directory = join(root, 'panel concurrent initialization')
+  const result = await ctx.mbot.initialize(directory, { revision: 0 })
+  assert.equal(result.exitCode, 1)
+  assert.match(result.stderr, /registry changed/)
+  assert.equal(ctx.mbot.registry().bots.length, 0)
+  assert.equal(ctx.mbot.workspace(), ws)
+  assert.equal(git(directory, 'log', '-1', '--format=%s'), 'human: init')
+})

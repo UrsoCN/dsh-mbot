@@ -38,7 +38,7 @@
   - 活跃 Bot 实例列表、选中标记、数据目录、默认角色、主 Session ID、绑定健康/错误状态及一键「打开主会话」按钮（经 `uiWorkspace.openSession` 导航）；
   - Runtime 当前配置（`workers`、`compactMaxBytes`）与控制命令提示（`/mbot overview`、`/mbot sleep`、`/mbot wake`、`/mbot repair`、`/mbot recover`）；
   - 独立的已退役 Bot 列表。
-- 完整的可编辑配置表单、跨层（Plugin Config / `.mbot/config` / DSH 实体）原子保存、并发编辑冲突与卸载全流程验收仍归属 P2。
+- 以上为 rc.1 最小面板基线。开发分支已增加实例创建/导入/选择/修复/注销、主动实体诊断和对应 GUI 生命周期验收，见 [管理面板](management.md)。完整可编辑配置表单与跨层（Plugin Config / `.mbot/config` / DSH 实体）原子保存、并发编辑冲突仍归属 P2。
 
 ## 多对话 cutoff 与唤醒基础
 

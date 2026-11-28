@@ -116,7 +116,7 @@ outbox 复用已核验 replyId/replyRoute，区分投递确认与不确定；原
 
 ### 完整管理与配置
 
-复用现有 `dsh.client`、lazy-CJS factory、Plugins 槽位与只读 overview/effectiveConfig，扩展创建/导入/选择/打开/修复/注销和独立退役列表。主动诊断缺失实体，显示角色、预算、PAUSED、错误及报告；SOUL/MEMORY 初期展示，写者规则不变。
+开发分支已复用 `dsh.client`、lazy-CJS factory、Plugins 槽位与 ConfigForms 接通实例创建/导入/选择/打开/修复/注销、独立退役列表和主动实体诊断。owner-only Typert 管理接口独立于 Session，写操作携带稳定身份和 registry revision，复用原绑定/退役屏障；诊断只读原生元数据。详见 [管理面板](docs/management.md)。后续在现有 overview/effectiveConfig 基础上补预算、PAUSED、报告及配置编辑；SOUL/MEMORY 初期展示，写者规则不变。
 
 插件默认项走 ConfigEditor/form revision；Bot `.mbot/config` 走静态校验、人类 Git 事务；DSH 实体仍由官方服务持有。凭据只存引用，不重复维护同一有效值，无效/并发/保存失败保留旧有效配置。Provider 透传策略应从硬编码 DeepSeek key 推广为受控多模型凭据引用。完整 GUI 的保存/重启/多标签页/开关/卸载必须实测，CLI/headless 继续独立可用。
 

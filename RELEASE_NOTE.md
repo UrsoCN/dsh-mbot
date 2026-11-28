@@ -2,7 +2,7 @@
 
 按实际版本记录交付；规划以 [DESIGN](DESIGN.md) 为准，未完成事项见 [TODO](TODO.md)。`0.1.1` 之后原先标记为“dev/未发布”的已交付阶段均归并到 `0.2.0-rc.1`，具体契约由模块文档维护。
 
-## 待发布：0.2.0 准备（2026-11-28）
+## 待发布：0.2.0 准备（2026-11-28 起）
 
 - 将 DESIGN、PLUGIN、RELEASE_NOTE 迁至根目录，更新所有引用及包资源；README 按 rc.1 能力更新，TODO 仅保留未完成事务，架构评审/P3 规划迁入 DESIGN。
 - M0、M2–M5、P0 和早期插件验收合并为历史档案，当前说明整理为 headless、记忆、运维模块；新增 docs 索引，将 Runtime 架构文档改为稳定名称，纠正各模块过时的发布/生命周期描述。
@@ -119,6 +119,12 @@
 - `ops/release-package.mjs` 拒绝版本/lock/tag/HEAD 不一致、脏工作树、缺失入口、无执行权限、私有/生成文件与已有输出目录，使用实际包字节生成并验证 hash。`test:release` 纳入串行 `npm test`，真实 npm pack 的正反向验收通过（`/tmp/dsh-mbot-release-artifact-test-final.log`）；当前完整包在独立 Git/tag 夹具打包并通过 `sha256sum -c`（`/tmp/mbot-release-smoke.1xmcf83v`），夹具 tag/commit 不是本仓库发布证明。
 - 另核对睡眠的 SDK 依赖：rc.5 及候选 alpha.2 的公开 Agent API 尚无独立唤醒已有 Inbox 的入口；完整冷唤醒仍保留待办与 reserved 边界，见 [原生生命周期依赖](docs/sleep-wake.md#原生生命周期依赖)。
 - 四类实际安装全部通过（`/tmp/mbot-plugin-install.RyQ3nJ`、`/tmp/dsh-mbot-release-artifact-install.log`）；类型、actionlint、工作流/随包模板一致性、文档与包链接、Node 语法和 `git diff --check` 通过。此阶段未修改 Runtime/GUI，不重复完整业务或浏览器回归；新产物 job 的远端验收需等待获授权的新 tag，R5 继续暂缓。
+
+### 实例管理面板（2026-11-29）
+
+- Plugins → MBot 接通创建/导入/选择/打开/修复/注销和退役列表；独立 owner-only Typert Remote 复用 MBotService、ConfigEditor 与既有绑定/退役流程，空 profile 或损坏主 Session 不需要额外管理会话。严格请求携带稳定 Bot ID/revision，创建在初始化前和登记保存时双重核验；部分成功保留数据与身份供导入/修复。
+- 主动诊断规范数据路径、原生工作区/成员、归档/缺失 Session 与格式/身份冲突，仅调用官方 stat，不激活 Agent。前端先 mount 再 inject Remote namespace，打开仅导航发起窗口；修正摘要预算默认展示值为实际 262144 字节。完整跨层配置编辑仍在 P2，详见 [管理面板](docs/management.md)。
+- 真实 tarball Chromium 已通过创建/导入去重、A/B 选择与绑定导航、修复保留主 Session、双窗口同步、刷新/Host 重启、缺失数据诊断与失败后新建、注销、开关和卸载，且无模型回合。实际实例/缺失数据截图已检查。Node 24.9.0 完整回归通过：322 项 Node 测试、1 项真实 API 跳过、64 组 Bash（`/tmp/dsh-mbot-management-full.log`）；source/tarball/Git/Web tarball 四类安装通过（`/tmp/mbot-plugin-install.UBxIpQ`、`/tmp/dsh-mbot-management-install.log`）。最终 GUI 另覆盖断网禁写与重连恢复（`/tmp/mbot-gui-management.6dOcoK`、`/tmp/dsh-mbot-management-gui-final.log`）；本阶段未运行 R5 或真实模型 API。
 
 ## 0.2.0-rc.1（2026-11-28）
 

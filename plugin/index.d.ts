@@ -1,6 +1,7 @@
 import { Context, Service, type Volatile } from '@deepseek-ai/cordis'
 import type z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-subprocess'
+import type {} from './management.js'
 import type { BotRegistration, BotRegistrySnapshot, BotRegistryInput, RetiredBot } from './instances.js'
 import type { ConversationSource, ConversationAccess, ConversationRegistration, ConversationAttestation } from './conversations.js'
 import type { ConversationViewInspection } from './conversation-view.js'
@@ -50,7 +51,7 @@ export declare class MBotService extends Service {
   describeBots(): Promise<string>
   beginTurn(options: BeginTurnOptions): Promise<TurnLease>
   recoverTurn(options?: BotSelection & { signal?: AbortSignal }): Promise<RecoverTurnResult>
-  initialize(directory?: string, options?: ExecuteOptions): Promise<ExecuteResult>
+  initialize(directory?: string, options?: ExecuteOptions & ManagementOptions): Promise<ExecuteResult>
   execute(program: 'mbot' | 'botctl', args: string[], options?: ExecuteOptions): Promise<ExecuteResult>
 }
 export declare function apply(ctx: Context, config: Config): void

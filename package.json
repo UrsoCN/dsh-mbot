@@ -61,6 +61,7 @@
     "test": "npm run check:types && node --test --test-concurrency=1 tests/plugin.test.js tests/runtime.test.js tests/release-package.test.js && bash tests/run.sh",
     "test:plugin": "node --test tests/plugin.test.js",
     "test:gui": "node tests/gui-plugin.mjs",
+    "test:gui-management": "node tests/gui-management.mjs",
     "check:types": "tsc --noEmit --skipLibCheck --module NodeNext --moduleResolution NodeNext --target ES2022 tests/plugin-types.ts",
     "test:install": "bash tests/install-plugin.sh",
     "test:release": "node --test tests/release-package.test.js",
@@ -97,6 +98,7 @@
     "@deepseek-ai/dsh-system-prompt": "0.2.2-rc.5",
     "@deepseek-ai/dsh-tool-bash": "0.2.2-rc.5",
     "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-typert-protocol": "0.2.2-rc.5",
     "react": "^18.2.0"
   },
   "dependencies": {
@@ -129,6 +131,8 @@
     "@deepseek-ai/dsh-tool-bash": "0.2.2-rc.5",
     "@deepseek-ai/dsh-tool-executor-native": "0.2.2-rc.5",
     "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-typert-protocol": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-typert-registry": "0.2.2-rc.5",
     "@deepseek-ai/dsh-working-directory": "0.2.2-rc.5",
     "@types/node": "^22.20.7",
     "typescript": "^5.9.3"

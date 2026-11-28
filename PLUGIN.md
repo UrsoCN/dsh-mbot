@@ -41,7 +41,7 @@ Host 通过官方 ConfigEditor 保存 profile 配置，操作开始时固定 Bot
 
 普通原生工具通过 sandboxPolicy/approval 获得配置数据目录的操作许可；模型不能指定任意宿主目录或命令。受管理主 Session 直接使用本轮 lease，Worker 只持任务派生 token。结构化工具不重入 owner IPC/FIFO，`run/tick/dream` 继续有嵌套防护。服务 argv 不经 shell，取消和卸载等待自己的子进程；凭据与许可在返回 Session 前脱敏。
 
-client 复用 DSH 命令事件和聊天视图，在主 Session 展示独立审计/控制卡片；结果默认不进入模型 role content。Plugins 页面已有最小管理面板与打开主 Session 的入口，完整可编辑面板仍在 P2。注册、订阅、重连、开关/卸载和真实渲染须联合验证，见 [反馈](docs/runtime-feedback.md) 与 [管理面板](docs/sleep-wake.md)。
+client 复用 DSH 命令事件和聊天视图，在主 Session 展示独立审计/控制卡片；结果默认不进入模型 role content。开发分支的 Plugins 面板已接通 Bot 实例管理与只读实体诊断，使用 owner-only Typert Remote、ConfigEditor revision 和已有绑定/退役流程；不要求预先存在管理 Session，完整配置编辑仍在 P2。注册、订阅、重连、开关/卸载和真实渲染须联合验证，见 [反馈](docs/runtime-feedback.md) 与 [管理面板](docs/management.md)。
 
 Runtime 不可用时 Agent-owned 闸门继续阻止业务执行；同 Agent 的共享 registry/driver 按 ABI 接管，关闭先等待写者、Git 审计和消息/reply flush。中断恢复使用原生 writer/closers 与持久证据，未知契约拒绝，见 [模块交接](docs/runtime-handoff.md) 与 [恢复](docs/runtime-recovery.md)。
 
@@ -78,6 +78,7 @@ npm run test:gui
 | 专项 | 验证内容 |
 |---|---|
 | `test:gui` | tarball 安装、命令反馈、目录保存、多窗口/刷新/重启、无业务模型调用 |
+| `test:gui-management` | 实际 Plugins 面板创建/导入/选择/修复/注销、实体诊断、双窗口、刷新/重启、开关和卸载 |
 | `test:gui-runtime` | 主 Session、审计/停止、队列、晚到写者及 Worker 崩溃恢复 |
 | `test:gui-conversations` | tarball 安装、域 mailbox 收信/重试、预留拒绝、双窗口、刷新/Host 重启、私人主 Session 续聊 |
 | `test:gui-compaction` | 原生摘要、Git checkpoint、刷新和维护闸门 |

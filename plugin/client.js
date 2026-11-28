@@ -2,7 +2,7 @@
 // No build step or platform dependencies are needed for this small contribution.
 window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
   const { jsx, jsxs } = require('react/jsx-runtime')
-  const { useState, useSyncExternalStore } = require('react')
+  const { useState, useSyncExternalStore, useEffect, useRef } = require('react')
   const { DisclosureRow, TextShimmer, IconApiOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives')
   const target = 'mbot-command-activity'
   const commandKind = 'mbot-command-result'
@@ -52,63 +52,115 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
         children: expanded && expandable ? jsx('pre', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: '6px 0' }, children: text }) : null,
       }) })
   }
-  function MBotPanel({ t, mbotForm, runtimeForm, onOpenSession }) {
+  // Host validates this input again before any management side effect.
+  const managementDescriptors = ['snapshot', 'execute'].map(method => ({
+    id: `dsh-mbot/management/${method}/1`, service: 'mbotManagement', namespace: 'mbotManagement', method,
+    invocation: { kind: 'direct' }, parameters: method === 'snapshot' ? [] : [{ name: 'request', wire: 'request', source: 'json',
+      codec: { mode: 'strict', typeSymbol: 'dsh-mbot#ManagementRequest', create: () => ({ parse: value => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid management request')
+        const { action, revision } = value, directoryAction = ['init', 'import'].includes(action)
+        const field = directoryAction ? 'directory' : 'botId'
+        if (!directoryAction && !['select', 'repair', 'remove', 'open'].includes(action)
+          || Object.keys(value).length !== 3 || Object.keys(value).some(key => !['action', 'revision', field].includes(key)) || !Object.hasOwn(value, field)
+          || !Number.isSafeInteger(revision) || revision < 0 || typeof value[field] !== 'string'
+          || !value[field].trim() || value[field].length > 4096 || /[\0\r\n]/u.test(value[field])
+          || !directoryAction && !/^bot-[0-9a-f-]+$/u.test(value[field])) throw new Error('Invalid management request')
+        return { action, revision, [field]: value[field] }
+      } }) } }], cancellation: { parameter: 'signal' }, result: { mode: 'src-json' },
+  }))
+  function MBotPanel({ t, mbotForm, runtimeForm, management, onOpenSession }) {
     const snap = useSyncExternalStore(mbotForm.subscribe.bind(mbotForm), () => mbotForm.getSnapshot())
     const rtSnap = useSyncExternalStore(runtimeForm.subscribe.bind(runtimeForm), () => runtimeForm.getSnapshot())
-    const registry = snap.value?.registry
-    const bots = Array.isArray(registry?.bots) ? registry.bots : []
-    const retired = Array.isArray(registry?.retiredBots) ? registry.retiredBots : []
-    const selectedId = registry?.selectedBotId ?? null
+    const [view, setView] = useState(null), [directory, setDirectory] = useState('')
+    const [notice, setNotice] = useState(null), [readError, setReadError] = useState('')
+    const [busy, setBusy] = useState(false), [removing, setRemoving] = useState(null)
+    const active = useRef(true), pending = useRef(false), reading = useRef(false)
+    const refresh = async () => {
+      if (reading.current) return
+      reading.current = true
+      try {
+        const result = await management.snapshot()
+        if (!result.ok) throw new Error(result.error?.message || t('panelUnavailable'))
+        if (active.current) { setView(result.value); setReadError('') }
+      } catch (error) { if (active.current) setReadError(error.message) }
+      finally { reading.current = false }
+    }
+    useEffect(() => {
+      active.current = true
+      void refresh()
+      const poll = () => { if (!pending.current) void refresh() }
+      const timer = setInterval(poll, 15000)
+      window.addEventListener('focus', poll)
+      return () => { active.current = false; clearInterval(timer); window.removeEventListener('focus', poll) }
+    }, [management])
+    useEffect(() => { if (!pending.current) void refresh() }, [snap.value?.registry?.revision])
+    const registry = view?.registry
+    const bots = registry?.bots ?? [], retired = registry?.retiredBots ?? []
     const runtimeCfg = rtSnap.value ?? {}
-    return jsxs('section', { 'data-mbot-panel': 'true', style: { display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13 }, children: [
-      jsxs('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }, children: [
-        jsx('strong', { children: t('panelTitle') }),
-        jsxs('span', { style: { opacity: 0.75 }, children: [
-          t('panelSummary', { active: bots.length, retired: retired.length, rev: registry?.revision ?? 0 }),
-        ] }),
+    const execute = async (action, botId) => {
+      if (pending.current || !registry) return
+      pending.current = true; setBusy(true); setNotice(null); setRemoving(null)
+      try {
+        const result = await management.execute({ action, revision: registry.revision,
+          ...(botId ? { botId } : { directory }) })
+        if (!result.ok) throw new Error(result.error?.message || t('panelUnavailable'))
+        if (active.current) {
+          setNotice(result.value)
+          if (result.value.ok && action === 'open') onOpenSession(result.value.sessionId)
+        }
+      } catch (error) { if (active.current) setNotice({ ok: false, text: error.message }) }
+      finally {
+        pending.current = false
+        if (active.current) { setBusy(false); await refresh() }
+      }
+    }
+    const button = (action, botId, disabled = false) => jsx('button', { type: 'button',
+      [`data-mbot-${action}`]: botId ?? 'true', disabled: busy || !registry || !!readError || disabled,
+      onClick: () => action === 'remove' ? setRemoving(botId) : void execute(action, botId),
+      style: { padding: '5px 10px', borderRadius: 6, border: '1px solid currentColor', background: 'transparent', cursor: 'pointer' },
+      children: t(`manage_${action}`) })
+    return jsxs('section', { 'data-mbot-panel': 'true', 'data-mbot-revision': registry?.revision, 'aria-busy': busy,
+      style: { display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13 }, children: [
+      jsxs('div', { style: { display: 'flex', justifyContent: 'space-between', gap: 8 }, children: [
+        jsx('strong', { children: t('panelTitle') }), jsx('span', { children: t('panelSummary', { active: bots.length, retired: retired.length, rev: registry?.revision ?? 0 }) }),
+        jsx('button', { type: 'button', 'data-mbot-refresh': 'true', disabled: busy, onClick: () => void refresh(), children: t('refresh') }),
       ] }),
-      jsxs('div', { style: { padding: '8px 10px', borderRadius: 8, border: '1px solid rgba(127,127,127,0.25)' }, children: [
-        jsx('div', { style: { fontWeight: 600, marginBottom: 4 }, children: t('runtimeSection') }),
-        jsxs('div', { children: [
-          t('workersLabel'), ': ', jsx('code', { children: String(runtimeCfg.workers !== false) }),
-          ' · ', t('compactMaxBytesLabel'), ': ', jsx('code', { children: String(runtimeCfg.compactMaxBytes ?? 64000) }),
-        ] }),
-        jsx('div', { style: { opacity: 0.75, marginTop: 4 }, children: t('controlsHint') }),
+      jsxs('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8 }, children: [
+        jsx('input', { 'data-mbot-directory': 'true', 'aria-label': t('workspaceLabel'), placeholder: t('directoryHint'),
+          value: directory, disabled: busy, onChange: event => setDirectory(event.target.value), style: { flex: 1, minWidth: 160, padding: 6 } }),
+        button('init', null, !directory.trim()), button('import', null, !directory.trim()),
       ] }),
-      bots.length === 0
-        ? jsx('div', { style: { opacity: 0.75 }, children: t('noBots') })
-        : jsx('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 }, children: bots.map(bot => {
-          const isSelected = bot.botId === selectedId
-          const bindingState = bot.binding?.state ?? 'unbound'
-          const healthy = bindingState === 'ready'
-          return jsxs('article', { key: bot.botId, 'data-mbot-bot': bot.botId, 'data-binding': bindingState,
-            style: { padding: '10px 12px', borderRadius: 8, border: `1px solid ${healthy ? 'rgba(127,127,127,0.3)' : '#dc2626'}` },
-            children: [
-              jsxs('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }, children: [
-                jsxs('span', { children: [
-                  jsx('strong', { children: bot.name }), ' ',
-                  jsx('code', { children: bot.botId }),
-                  isSelected ? jsx('span', { style: { marginLeft: 6, fontWeight: 600 }, children: `[${t('selected')}]` }) : null,
-                ] }),
-                bot.mainSessionId && onOpenSession ? jsx('button', { type: 'button', 'data-mbot-open': bot.botId,
-                  onClick: () => onOpenSession(bot.mainSessionId),
-                  style: { padding: '3px 8px', borderRadius: 6, border: '1px solid currentColor', background: 'transparent', cursor: 'pointer', fontSize: 12 },
-                  children: t('openSession') }) : null,
-              ] }),
-              jsxs('div', { style: { marginTop: 4, opacity: 0.85 }, children: [t('workspaceLabel'), ': ', jsx('code', { children: bot.workspacePath })] }),
-              jsxs('div', { style: { marginTop: 2, opacity: 0.85 }, children: [
-                t('roleLabel'), ': ', jsx('code', { children: bot.defaultRole }),
-                ' · ', t('bindingLabel'), ': ', jsx('code', { style: { color: healthy ? 'inherit' : '#dc2626' }, children: bindingState }),
-                bot.mainSessionId ? jsxs('span', { children: [' · ', t('sessionLabel'), ': ', jsx('code', { children: bot.mainSessionId })] }) : null,
-              ] }),
-              bot.binding?.error ? jsx('div', { style: { marginTop: 4, color: '#dc2626' }, children: bot.binding.error }) : null,
-            ] })
-        }) }),
-      retired.length > 0 ? jsxs('div', { 'data-mbot-retired': String(retired.length), style: { padding: '8px 10px', borderRadius: 8, border: '1px solid rgba(127,127,127,0.2)' }, children: [
-        jsx('div', { style: { fontWeight: 600, marginBottom: 4 }, children: t('retiredTitle', { count: retired.length }) }),
-        retired.map(entry => jsxs('div', { key: entry.bot.botId, style: { opacity: 0.8, marginTop: 2 }, children: [
-          entry.bot.name, ' (', jsx('code', { children: entry.bot.botId }), ') · ', entry.bot.workspacePath,
-        ] })),
+      notice ? jsx('pre', { 'data-mbot-result': notice.ok ? 'ok' : 'error', role: notice.ok ? 'status' : 'alert',
+        style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', color: notice.ok ? 'inherit' : '#dc2626' }, children: notice.text }) : null,
+      readError ? jsx('div', { role: 'alert', children: readError }) : null,
+      jsx('div', { style: { opacity: 0.8 }, children: t('diagnosticHint') }),
+      jsxs('div', { children: [t('workersLabel'), ': ', String(runtimeCfg.workers !== false), ' · ',
+        t('compactMaxBytesLabel'), ': ', String(runtimeCfg.compactMaxBytes ?? 262144)] }),
+      jsx('div', { style: { opacity: 0.75 }, children: t('controlsHint') }),
+      !bots.length ? jsx('div', { children: t('noBots') }) : bots.map(bot => {
+        const diagnostic = view.diagnostics.find(item => item.botId === bot.botId)
+        return jsxs('article', { key: bot.botId, 'data-mbot-bot': bot.botId, 'data-binding': bot.binding?.state ?? 'unbound',
+          'data-diagnostic': diagnostic?.status ?? 'unknown',
+          style: { padding: 12, borderRadius: 8, border: '1px solid rgba(127,127,127,0.4)', overflowWrap: 'anywhere' }, children: [
+          jsxs('div', { children: [jsx('strong', { children: bot.name }), bot.botId === registry.selectedBotId ? ` [${t('selected')}]` : '',
+            ' · ', jsx('code', { children: bot.botId })] }),
+          jsxs('div', { children: [t('workspaceLabel'), ': ', bot.workspacePath] }),
+          jsxs('div', { children: [t('roleLabel'), ': ', bot.defaultRole, ' · ', t('bindingLabel'), ': ', bot.binding?.state ?? 'unbound'] }),
+          bot.mainSessionId ? jsx('div', { children: `${t('sessionLabel')}: ${bot.mainSessionId}` }) : null,
+          diagnostic?.issues.map(issue => jsx('div', { key: issue.code, 'data-mbot-issue': issue.code, style: { color: '#dc2626' }, children: issue.message })),
+          jsxs('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }, children: [
+            button('open', bot.botId), button('select', bot.botId, bot.botId === registry.selectedBotId), button('repair', bot.botId), button('remove', bot.botId),
+          ] }),
+          removing === bot.botId ? jsxs('div', { role: 'group', 'aria-label': t('confirmRemove'), style: { marginTop: 8 }, children: [
+            jsx('p', { children: t('removeHint', { name: bot.name }) }),
+            jsx('button', { type: 'button', 'data-mbot-confirm-remove': bot.botId, onClick: () => void execute('remove', bot.botId), children: t('confirmRemove') }),
+            jsx('button', { type: 'button', onClick: () => setRemoving(null), children: t('cancel') }),
+          ] }) : null,
+        ] })
+      }),
+      retired.length ? jsxs('div', { 'data-mbot-retired': String(retired.length), children: [
+        jsx('strong', { children: t('retiredTitle', { count: retired.length }) }),
+        retired.map(entry => jsx('div', { key: entry.bot.botId, children: `${entry.bot.name} (${entry.bot.botId}) · ${entry.bot.workspacePath}` })),
       ] }) : null,
     ] })
   }
@@ -153,7 +205,11 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
           panelTitle: 'MBot 实例与运行时', panelSummary: '活跃 {active} · 已退役 {retired} · 修订 {rev}',
           runtimeSection: 'Runtime 配置', workersLabel: '原生 Worker', compactMaxBytesLabel: '摘要上限字节',
           controlsHint: '状态/睡眠/唤醒/修复命令：/mbot overview · /mbot sleep · /mbot wake · /mbot repair · /mbot recover',
-          noBots: '尚未登记 Bot。在聊天区运行 /mbot init <目录> 或 /mbot import <目录>。',
+          noBots: '尚未登记 Bot。填写数据目录以创建或导入。',
+          manage_init: '创建 Bot', manage_import: '导入已有数据', manage_select: '设为当前', manage_repair: '修复绑定', manage_remove: '注销', manage_open: '打开主会话',
+          refresh: '刷新诊断', directoryHint: '数据目录的绝对路径', panelUnavailable: '管理服务暂不可用，请刷新后检查操作结果。',
+          diagnosticHint: '自动检查数据目录和原生实体。诊断不会启动会话；修复需显式执行。',
+          confirmRemove: '确认注销', cancel: '取消', removeHint: '注销 {name}？数据与历史保留，旧会话停止业务执行。',
           selected: '当前', openSession: '打开主会话', workspaceLabel: '目录', roleLabel: '默认角色',
           bindingLabel: '绑定状态', sessionLabel: '主会话', retiredTitle: '已退役 Bot（{count}）' },
         en: { active: 'MBot is working', auditing: 'MBot is validating', committed: 'MBot validation completed', rejected: 'MBot turn did not pass validation',
@@ -163,7 +219,11 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
           panelTitle: 'MBot Instances & Runtime', panelSummary: 'Active {active} · Retired {retired} · Revision {rev}',
           runtimeSection: 'Runtime Configuration', workersLabel: 'Native Workers', compactMaxBytesLabel: 'Compaction max bytes',
           controlsHint: 'Controls: /mbot overview · /mbot sleep · /mbot wake · /mbot repair · /mbot recover',
-          noBots: 'No registered Bots yet. Run /mbot init <directory> or /mbot import <directory> in chat.',
+          noBots: 'No registered Bots. Enter a data directory to create or import one.',
+          manage_init: 'Create Bot', manage_import: 'Import data', manage_select: 'Select', manage_repair: 'Repair binding', manage_remove: 'Remove', manage_open: 'Open main Session',
+          refresh: 'Refresh diagnostics', directoryHint: 'Absolute data directory', panelUnavailable: 'Management is unavailable; refresh to inspect the operation outcome.',
+          diagnosticHint: 'Data and native entities are checked automatically without starting Sessions. Repair requires an explicit action.',
+          confirmRemove: 'Confirm removal', cancel: 'Cancel', removeHint: 'Remove {name}? Data and history are retained; old Sessions stop business execution.',
           selected: 'selected', openSession: 'Open main Session', workspaceLabel: 'Directory', roleLabel: 'Default role',
           bindingLabel: 'Binding', sessionLabel: 'Main Session', retiredTitle: 'Retired Bots ({count})' },
       }))
@@ -172,14 +232,19 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
       // The native command node can belong to a closed Turn's folded process.
       // Render its same native lifecycle once at Session level instead.
       scope.slots.inject('conversation.chat.commandview', () => scope.slots.register({ name: 'conversation.chat.commandview', key: 'mbot' }, () => null))
-      scope.inject(['configForms'], panelScope => {
-        const mbotForm = panelScope.configForms.get('mbot')
-        const runtimeForm = panelScope.configForms.get('mbot-runtime')
-        const openSession = id => { panelScope.get('uiWorkspace')?.openSession(id) }
-        panelScope.slots.inject('plugins.bundle.config', () => panelScope.slots.register(
-          { name: 'plugins.bundle.config', key: 'dsh-mbot', locale: NS, inject: () => ({ mbotForm, runtimeForm, onOpenSession: openSession }) },
-          MBotPanel,
-        ))
+      scope.inject(['configForms', 'remote'], async panelScope => {
+        const unmount = await panelScope.remote.$mount({ package: 'dsh-mbot', descriptors: managementDescriptors })
+        panelScope.effect(() => unmount)
+        panelScope.inject(['remote.mbotManagement', 'uiWorkspace'], ready => {
+          const mbotForm = ready.configForms.get('mbot')
+          const runtimeForm = ready.configForms.get('mbot-runtime')
+          const management = ready.remote.mbotManagement
+          const openSession = id => { ready.uiWorkspace.openSession(id) }
+          ready.slots.inject('plugins.bundle.config', () => ready.slots.register(
+            { name: 'plugins.bundle.config', key: 'dsh-mbot', locale: NS, inject: () => ({ mbotForm, runtimeForm, management, onOpenSession: openSession }) },
+            MBotPanel,
+          ))
+        })
       })
     })
     // DSH deliberately excludes generic commands from Chat's activity predicate.

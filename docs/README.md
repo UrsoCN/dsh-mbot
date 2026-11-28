@@ -17,6 +17,7 @@
 | 文档 | 范围 |
 |---|---|
 | [Bot 实例](bot-instances.md) | profile 登记、身份/revision、目录选择与导入 |
+| [管理面板](management.md) | Plugins 实例创建/导入/选择/修复/注销、只读实体诊断、owner Remote 与并发 revision |
 | [主 Session](main-session.md) | 官方实体、预留、创建/修复、导航及多窗口 |
 | [conversation 身份与来源权限](conversations.md) | 开发分支 registry v3、域预留、显式资料视图、内部 v4 只读/v5 候选/v6 摘要事务、域 mailbox、原生上下文与执行拒绝边界 |
 | [注销与退役](bot-removal.md) | 活动登记/退役快照、旧 Session 闸门与数据保留 |
