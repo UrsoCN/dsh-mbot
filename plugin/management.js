@@ -4,13 +4,25 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { nativeBindingAvailable } from './binding.js'
 import { redact } from './redact.js'
+import { updateWorkspaceConfig } from '../core/maintenance/index.js'
 
 /** Wire input is intentionally smaller than the trusted Host service surface. */
 export function managementRequest(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid management request')
   const { action, revision } = value
   const directoryAction = ['init', 'import'].includes(action)
-  if (!directoryAction && !['select', 'repair', 'remove', 'open'].includes(action)) throw new Error('Unknown management action')
+  const configAction = action === 'config'
+  if (!directoryAction && !configAction && !['select', 'repair', 'remove', 'open'].includes(action)) throw new Error('Unknown management action')
+  if (configAction) {
+    const keys = Object.keys(value)
+    if (keys.length !== 4 || keys.some(key => !['action', 'revision', 'botId', 'updates'].includes(key))
+      || !Number.isSafeInteger(revision) || revision < 0
+      || typeof value.botId !== 'string' || !/^bot-[0-9a-f-]+$/u.test(value.botId)
+      || !value.updates || typeof value.updates !== 'object' || Array.isArray(value.updates)) {
+      throw new Error('Invalid management request')
+    }
+    return { action, revision, botId: value.botId, updates: { ...value.updates } }
+  }
   const field = directoryAction ? 'directory' : 'botId'
   if (Object.keys(value).length !== 3 || Object.keys(value).some(key => !['action', 'revision', field].includes(key)) || !Object.hasOwn(value, field)
     || !Number.isSafeInteger(revision) || revision < 0
@@ -93,12 +105,25 @@ export class MBotManagement extends TypertRemoteService {
     ownerOnly(this.ctx)
     const request = managementRequest(input)
     signal?.throwIfAborted()
-    const host = this.ctx.mbot, { action, revision, botId, directory } = request
+    const host = this.ctx.mbot, { action, revision, botId, directory, updates } = request
     let workspace = botId ? host.bot({ botId }).workspacePath : host.workspace({ workspace: directory })
     try {
       if (action === 'init') {
         const result = await host.initialize(directory, { revision, signal })
         return { ok: result.exitCode === 0, text: `${result.stdout}${result.stderr}` }
+      }
+      if (action === 'config') {
+        const current = host.registry()
+        if (current.revision !== revision) throw new Error('Bot registry changed; reload before saving')
+        const target = host.bot({ botId })
+        const updated = await host.manage(() => updateWorkspaceConfig(target.workspacePath, updates, { signal }))
+        return {
+          ok: true,
+          text: updated.changed ? `config: ${target.name} (${updated.commit.slice(0, 12)})` : `config: ${target.name} unchanged`,
+          botId: target.botId,
+          commit: updated.commit,
+          effective: updated.effective,
+        }
       }
       let bot
       if (action === 'import') {

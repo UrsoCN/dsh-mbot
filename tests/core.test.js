@@ -19,6 +19,7 @@ import { HostWriteProxy, sendProxyRequest } from '../core/transaction/write-prox
 import { snapshotIgnoredFiles, runGuard, recordViolation } from '../core/transaction/guard.js'
 import { captureSecrets, scrubValue, renderAudit } from '../core/transaction/render.js'
 import { executeBotctlInProcess } from '../core/transaction/botctl-exec.js'
+import { archiveTranscripts, runRepoGc, updateWorkspaceConfig } from '../core/maintenance/index.js'
 import { readManagedOutcome, createManagedOutcome } from '../core/transaction/outcome.js'
 import { computeExecutionFault, computeManagedOutcome, createManagedMeta } from '../plugin/dsh-adapter/turn-outcome.js'
 import { probeHostCapabilities, VERIFIED_DSH_VERSIONS } from '../plugin/dsh-adapter/compat.js'
@@ -426,6 +427,71 @@ test('Node guard, render, and in-process botctl enforce memory protection, HEAD 
   assert.ok(!JSON.stringify(rendered.meta).includes('guard-secret-987654321'))
   assert.ok(!rendered.transcript.includes('guard-secret-987654321'))
   assert.match(rendered.transcript, /\[REDACTED\]/u)
+})
+
+test('core maintenance handles transcript monthly archiving, git gc, and atomic .mbot/config human commits', async t => {
+  const dir = await mkdtemp('/tmp/mbot-maint-core.')
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const ws = join(dir, 'ws')
+  const { mkdir, access } = await import('node:fs/promises')
+  const env = { ...process.env, DSH_HOME: join(dir, 'dsh'), XDG_CONFIG_HOME: join(dir, 'xdg'),
+    GIT_AUTHOR_NAME: 'maint tests', GIT_AUTHOR_EMAIL: 'maint@example.invalid',
+    GIT_COMMITTER_NAME: 'maint tests', GIT_COMMITTER_EMAIL: 'maint@example.invalid' }
+  for (const key of [...Object.keys(workspaceDefaults), 'MBOT_WS', 'MBOT_RUN_ID']) delete env[key]
+  initWorkspace(ws, { templateDir: join(root, 'templates/workspace'), frameworkRoot: root, env })
+
+  // 1. Seed two older daily transcript dirs and one current-month dir
+  await mkdir(join(ws, 'transcripts/2026-09-15'), { recursive: true })
+  await mkdir(join(ws, 'transcripts/2026-10-02'), { recursive: true })
+  await mkdir(join(ws, 'transcripts/2026-11-29'), { recursive: true })
+  await writeFile(join(ws, 'transcripts/2026-09-15/r1.md'), '# r1\n')
+  await writeFile(join(ws, 'transcripts/2026-10-02/r2.md'), '# r2\n')
+  await writeFile(join(ws, 'transcripts/2026-11-29/r3.md'), '# r3\n')
+  execFileSync('git', ['-C', ws, 'add', 'transcripts'], { env })
+  execFileSync('git', ['-C', ws, 'commit', '-qm', 'fixture: seed transcripts'], { env })
+
+  const dry = await archiveTranscripts(ws, { beforeMonth: '2026-11', dryRun: true, env })
+  assert.deepEqual(dry.archivedMonths, ['2026-09', '2026-10'])
+  assert.equal(dry.commit, null)
+
+  const archived = await archiveTranscripts(ws, { beforeMonth: '2026-11', env })
+  assert.deepEqual(archived.movedDays, ['2026-09-15', '2026-10-02'])
+  assert.ok(archived.commit)
+  await access(join(ws, 'transcripts/archive/2026-09/15/r1.md'))
+  await access(join(ws, 'transcripts/archive/2026-10/02/r2.md'))
+  await access(join(ws, 'transcripts/2026-11-29/r3.md'))
+  await assert.rejects(access(join(ws, 'transcripts/2026-09-15')))
+  assert.match(execFileSync('git', ['-C', ws, 'log', '-1', '--format=%s'], { encoding: 'utf8' }), /^chore\(archive\):/u)
+  assert.equal(execFileSync('git', ['-C', ws, 'status', '--porcelain'], { encoding: 'utf8' }), '')
+
+  // Second run is a clean no-op
+  const again = await archiveTranscripts(ws, { beforeMonth: '2026-11', env })
+  assert.equal(again.movedDays.length, 0)
+  assert.equal(again.commit, null)
+
+  // 2. git gc runs cleanly under repo lock
+  const gc = await runRepoGc(ws, { auto: false, env })
+  assert.equal(gc.ok, true)
+  assert.match(gc.countObjects, /count:/u)
+
+  // 3. Atomic .mbot/config editing validates values, creates human commit, and keeps old config on invalid input
+  const headBefore = execFileSync('git', ['-C', ws, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+  await assert.rejects(updateWorkspaceConfig(ws, { MBOT_TIMEOUT: '0' }, { env }), /1..86400|positive|integer/iu)
+  await assert.rejects(updateWorkspaceConfig(ws, { UNKNOWN_KEY: '1' }, { env }), /unknown workspace config key/u)
+  assert.equal(execFileSync('git', ['-C', ws, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), headBefore)
+
+  const updated = await updateWorkspaceConfig(ws, { MBOT_TIMEOUT: 180, MBOT_BOARD_MAX_LINES: 120 }, { env })
+  assert.equal(updated.changed, true)
+  assert.equal(updated.effective.MBOT_TIMEOUT.value, 180)
+  assert.equal(updated.effective.MBOT_BOARD_MAX_LINES.value, 120)
+  assert.match(execFileSync('git', ['-C', ws, 'log', '-1', '--format=%s'], { encoding: 'utf8' }), /^human: update config/u)
+  assert.equal(execFileSync('git', ['-C', ws, 'status', '--porcelain'], { encoding: 'utf8' }), '')
+
+  // Resetting a key to null removes override and falls back to default
+  const reset = await updateWorkspaceConfig(ws, { MBOT_TIMEOUT: null }, { env })
+  assert.equal(reset.changed, true)
+  assert.equal(reset.effective.MBOT_TIMEOUT.value, 300)
+  assert.equal(reset.effective.MBOT_TIMEOUT.source, 'default')
 })
 
 test('core remains independent of the Host and SDK', async () => {

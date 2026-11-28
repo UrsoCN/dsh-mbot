@@ -2075,6 +2075,17 @@ test('management owner service serializes revisioned writes and rejects stale or
   assert.equal(failed.ok, false)
   assert.match(failed.text, /disk write failed/)
   assert.equal(ctx.mbot.registry().selectedBotId, bot.botId)
+  // P2 config edit via management service: validates revision, rejects invalid values, commits human config change
+  const rev = ctx.mbot.registry().revision
+  const badRev = await service.execute({ action: 'config', revision: rev + 99, botId: bot.botId, updates: { MBOT_TIMEOUT: 240 } })
+  assert.equal(badRev.ok, false)
+  assert.match(badRev.text, /registry changed/u)
+  const badVal = await service.execute({ action: 'config', revision: rev, botId: bot.botId, updates: { MBOT_TIMEOUT: 0 } })
+  assert.equal(badVal.ok, false)
+  const goodCfg = await service.execute({ action: 'config', revision: rev, botId: bot.botId, updates: { MBOT_TIMEOUT: 240 } })
+  assert.equal(goodCfg.ok, true, goodCfg.text)
+  assert.equal(goodCfg.effective.MBOT_TIMEOUT.value, 240)
+  assert.match(git(directory, 'log', '-1', '--format=%s'), /^human: update config/u)
 })
 
 test('management diagnostics observe missing, archived and mismatched native entities without resolving Agents', async t => {
