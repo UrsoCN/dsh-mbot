@@ -8,7 +8,7 @@
 
 1. **Bot 级维护屏障**：通过 `BotCoordinator.acquireBarrier(botId, 'sleep')` 核实当前前台回合与受管写者已静止，再阻止新回合执行模型或打开事务；当前遇到活动回合会返回 busy，应先 stop/等待收尾。若存在未结算 turn journal 或 `.mbot/PAUSED`，拒绝进入睡眠并要求先修复/恢复。
 2. **固定历史 cutoff（不阻断原生收信）**：刷新（flush）主 Session 并在阶段 journal 中记录 `cutoffHead`（当前 Git `HEAD`）、`beforeKnowledgeVersion` 与各 conversation 的 `throughSeq`；在此期间与整个睡眠期间，DSH 原生 Inbox 继续接收外部与多窗口消息（不会丢失或伪造第二套队列）。
-3. **持久阶段 journal**：写入 `<stateRoot>/maintenance/<workspaceHash>/current.json`（`0600`、原子替换 + `fsync`、绑定 `ownerPid`/`ownerStart`/`bootId`），`kind: 'sleep'`，阶段依次推进 `dreaming` → `checkpointing` → `sleeping`。
+3. **持久阶段 journal**：写入 `<stateRoot>/maintenance/<workspaceHash>/current.json`（`0600`、原子替换 + `fsync`、绑定 `ownerPid`/`ownerStart`/`bootId`），新记录采用 schema 3、`kind: 'sleep'`（保留 schema 1 reader），阶段依次推进 `dreaming` → `checkpointing` → `sleeping`。
 4. **独立 Dreaming**：除非显式传入 `skipDream: true`（测试/离线模式），否则在维护屏障下执行 `mbot dream`（由 `mbot dream` 持自身 Bot 数据锁完成候选整理与 Git 提交）。若 Dreaming 失败，不推进知识 epoch、不进入 `sleeping`，保留失败审计并清理阶段 journal。
 5. **可选 compact 与 checkpoint 刷新**：若传入 `compact: true` 且该 Session 已装配原生 `compaction`，在 Bot 数据锁与维护许可下执行受管摘要并 flush；随后调用 `restoreContext` 对齐最新 `knowledgeVersion`。
 6. **发布持久睡眠态**：将维护 journal 原子推进至 `phase: 'sleeping'` 并在 `BotCoordinator` 标记 `sleeping`。此时 `runtime.status(agent).state === 'sleeping'`；新到达的原生消息停留在 Inbox，不会被模型消费。Host 重启或 Runtime 重新附加该 Bot 时，会从持久 journal 恢复 `sleeping` 状态，不会意外唤醒。
@@ -18,9 +18,10 @@
 - **Wake（`runtime.wake(botId)` / `/mbot wake` / `botctl wake`）**：
   - 若存在未完成（`phase !== 'sleeping'`）的维护 journal，拒绝唤醒并要求先执行 `/mbot recover`。
   - 清除 `sleeping` 持久标记与内存阻断态，**严格沿用原 `mainSessionId`**（通过 `sessionController.resolveAgent` 解析已有 Agent，绝不新建替代 Session），刷新 context checkpoint 并返回当前 `head`、`knowledgeVersion` 与保留在原生 Inbox 中的 `queued` 数量。
+  - 当前 wake 恢复准入并保留排队输入，后续真实输入驱动原生队列继续执行；不合成唤醒消息。睡眠期间 Web 的原生 followup 会尝试回合并被闸门拒绝，输入留在原 Inbox；多域完整维护仍须接通原生暂停/唤醒生命周期，避免产生未审计的拒绝回合。
 - **冷恢复（`recoverSleepMaintenance`，集成于 `/mbot recover` / `coordinateRecovery`）**：
   - 当睡眠在 `dreaming` 或 `checkpointing` 阶段中断且原 Host 已退出（通过 `bootId` + PID 出生身份核验）时，获取维护屏障与 Bot 数据锁；
-  - 检查 `currentHead` 是否已包含 `dreamCommit` 或已从 `cutoffHead` 前进（`dreamAlreadyCommitted`）；**Git 提交已落地时绝不重复执行 Dreaming**，仅完成原生 Session flush 与 `restoreContext` 同步并清理维护 journal。
+  - 检查已记录的 `dreamCommit` 是否可达（`dreamAlreadyCommitted`），普通 HEAD 前进不作为 Dreaming 已完成证明；**Git 提交已落地时绝不重复执行 Dreaming**，仅完成原生 Session flush 与 `restoreContext` 同步并清理维护 journal。
 
 ## 3. 只读 Overview 与 EffectiveConfig
 
@@ -38,3 +39,11 @@
   - Runtime 当前配置（`workers`、`compactMaxBytes`）与控制命令提示（`/mbot overview`、`/mbot sleep`、`/mbot wake`、`/mbot repair`、`/mbot recover`）；
   - 独立的已退役 Bot 列表。
 - 完整的可编辑配置表单、跨层（Plugin Config / `.mbot/config` / DSH 实体）原子保存、并发编辑冲突与卸载全流程验收仍归属 P2。
+
+## 多对话 cutoff 与唤醒基础
+
+开发分支的睡眠 journal schema 3 固定整个 Bot 的 conversation 成员、私人主 Session、每域 scope/访问权限、角色及同一 Git HEAD。每个已物化 Session 记录完整原生前缀的 seq/hash、已验证 context snapshot 和知识版本；域前缀重用原生/Git 严格核验，存在未审计回合时拒绝。hash 仅作一致性校验，wake/recover 会重新读取原生前缀与可达 Git，不凭 hash 本身信任来源。
+
+尚未物化的 reserved 身份通过原生 persistence 确认不存在，记录 absent；不为睡眠创建 Session。已物化的冷 Session 通过原生 Controller resolve，缺失旧实体、私人身份不明确、归属/权限变化或睡眠后新物化的域均拒绝。所有 Session 校验与 checkpoint 恢复完成后，wake 才在 Bot 屏障和数据锁内清除持久睡眠状态，返回全部队列的合计数量。失败保留睡眠标记；Runtime 附着遇到损坏维护记录时也不继续开放。原有 schema 1 记录继续按其原恢复边界读取。
+
+这一基础支持显式 `skipDream: true` 且不 compact 的多域睡眠/唤醒、Runtime 交接和真实 Host 重启后的同 Session/Inbox 恢复。**完整多域记忆维护仍未交付**：已物化域存在时，默认 sleep 和带 compact 的 sleep 暂时拒绝；公开域仍 reserved。下一步串联私人及逐域 Dreaming、域摘要、各阶段持久证明及联合恢复，之后再验收所有者命令与公开域激活，不能将当前离线跳过模式当成完整默认流程。

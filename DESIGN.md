@@ -108,6 +108,8 @@ sleep 固定 cutoff，独立 Dreaming 后按需 compact/checkpoint，再持久�
 
 可信 Host 的独立域 `runtime.compact(agent)` 已接通原生 `compactNow`：通过公开 ManualCompactAgentContext 将原生维护生命周期覆盖到 Git 审计和回执 flush，Bot 屏障及双数据锁贯穿整个操作。它与域 Dreaming 共用持久阶段写集事务，使用独立 `domain-compact` journal、来源 cut 和知识版本；每次原生尝试的结果封存到域内不可变报告，后续恢复/回复/Dreaming 按可达 Git 与原生日志重验。失败摘要也保留审计，恢复不重调模型；未闭合原生括号仅在源与写者证明通过后补齐。公开域命令仍未开放，详见 [独立域手动维护](docs/managed-compaction.md#独立域手动维护)。
 
+多对话睡眠必须固定全 Bot 成员与各原生 Session 的来源前缀，不用第一个非 Worker Session 代替私人主 Session。开发分支已提供 schema 3 的成员/cutoff 证明和全员唤醒前校验；未物化的预留身份保持 absent，冷实体只 resolve，失败保留睡眠态。当前多域仅支持显式跳过 Dreaming 且不 compact 的离线流程，完整默认维护仍待交付。后续以持久父阶段记录串联私人/逐域 Dreaming 和逐域 compact，子事务保留自己的 Git/原生证明与写者锁；父阶段收据丢失时从确切子事务恢复，不能凭 HEAD 前进猜测已完成，也不能在阶段间开放业务准入。详见 [多对话睡眠](docs/sleep-wake.md#多对话-cutoff-与唤醒基础)。
+
 outbox 复用已核验 replyId/replyRoute，区分投递确认与不确定；原生 confirmed 只证明 flush，ended 不证明 Git 成功。独立 Bot 用异步信封与目标授权，A 不持锁等待 B，树内 send_message 仅用于本轮 Worker。外部副作用不承诺跨系统 exactly-once，设计细节见 [Session Runtime](docs/session-runtime.md)。
 
 ### 完整管理与配置

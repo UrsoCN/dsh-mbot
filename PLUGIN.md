@@ -55,7 +55,7 @@ npm run test:install
 npm run bench:runtime
 ```
 
-`npm test` 执行公开类型、串行 Host/Runtime 和 Bash 回归，普通模型请求用本地 scripted adapter。`test:install` 默认遍历四种模式，也可用 `npm run test:install -- source`（或 `tarball`、`git`、`web-tarball`）单独复跑。它先检查 node/npm/dsh/pnpm 和系统工具，再使用真实 DSH installer，在 `/tmp` 隔离 source、tarball、无开发依赖 Git fixture 与 Web tarball，验证元数据、服务/工具/命令、主 Session、事务/恢复/checkpoint、内部域 v4 只读/v5 候选事务、v6 原生域摘要、独立手动域 compact 的 Git 审计与回复历史证明、域 mailbox 收信去重与公开模型拒绝、bin/资源及卸载；不使用真实用户 profile。域摘要安装夹具显式关闭全局 agent-instructions，公开激活仍须解决默认 profile 的每域贡献者配置；私人目录指令当前会被域闸门拒绝。安装、启动或卸载失败时输出对应日志末尾并保留原退出码，完整日志仍留在产物目录。
+`npm test` 执行公开类型、串行 Host/Runtime 和 Bash 回归，普通模型请求用本地 scripted adapter。`test:install` 默认遍历四种模式，也可用 `npm run test:install -- source`（或 `tarball`、`git`、`web-tarball`）单独复跑。它先检查 node/npm/dsh/pnpm 和系统工具，再使用真实 DSH installer，在 `/tmp` 隔离 source、tarball、无开发依赖 Git fixture 与 Web tarball，验证元数据、服务/工具/命令、主 Session、事务/恢复/checkpoint、内部域 v4 只读/v5 候选事务、v6 原生域摘要、独立手动域 compact 的 Git 审计与回复历史证明、域 mailbox 收信去重与公开模型拒绝、全 Bot 睡眠 cutoff/唤醒及未物化预留保持、bin/资源及卸载；不使用真实用户 profile。域摘要安装夹具显式关闭全局 agent-instructions，公开激活仍须解决默认 profile 的每域贡献者配置；私人目录指令当前会被域闸门拒绝。安装、启动或卸载失败时输出对应日志末尾并保留原退出码，完整日志仍留在产物目录。
 
 域模型测试覆盖固定视图、多轮知识更新、Runtime 重载、提交失败恢复、私人 canary、迟到 required context、scope-local 冲突、准备阶段改写、未审计历史、额外工具和审批拒绝。安装矩阵另核对域工具的实际 schema 及私人工具不可见；GUI 继续验证公开 reserved 拒绝路径。
 
@@ -81,6 +81,7 @@ npm run test:gui
 | `test:gui-runtime` | 主 Session、审计/停止、队列、晚到写者及 Worker 崩溃恢复 |
 | `test:gui-conversations` | tarball 安装、域 mailbox 收信/重试、预留拒绝、双窗口、刷新/Host 重启、私人主 Session 续聊 |
 | `test:gui-compaction` | 原生摘要、Git checkpoint、刷新和维护闸门 |
+| `test:gui-sleep` | tarball 睡眠/唤醒卡片、原生 Inbox、刷新与 Host SIGKILL 后同 Session 续聊；通过 CLI 显式跳过 Dreaming，不调用真实模型 |
 | `test:gui-handoff` | 实际 Runtime 模块替换、原主 Session 与故障证明保留 |
 | `test:gui-migration` | 隔离旧安装包、只读旧回合迁移及同 Session 后续对话 |
 

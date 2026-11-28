@@ -73,7 +73,32 @@ class Model extends LlmAdapter {
 }
 ctx.llm.registerAdapter(['cold-dream', 'runtime-test'], new Model())
 const agentOptions = { provider: 'cold-dream', model: 'scripted' }
-if (mode === 'create') {
+if (config.maintenance === 'sleep') {
+  const bot = config.registry.bots.find(bot => bot.botId === record.botId)
+  const ids = [bot.mainSessionId, record.sessionId]
+  if (mode === 'create') {
+    await ctx.agents.create({ agentOptions, sessionId: bot.mainSessionId, meta: { cwd: config.workspace, isSeeded: false }, seed: config.privateSeed })
+    const { agent } = await ctx.agents.create({ agentOptions, sessionId: record.sessionId, meta: { cwd: config.workspace, isSeeded: false }, seed: config.seed })
+    const result = await ctx.mbotRuntime.sleep(bot.botId, { skipDream: true })
+    const late = createUserMessage({ content: [{ type: 'text', text: 'Persisted sleeping Inbox' }], source: { kind: 'user' } })
+    agent.inbox.splice('next-turn', 0, 0, [late]); await ctx.sessions.flush(agent.session)
+    process.stdout.write('DREAM_READY ' + JSON.stringify({ result, requests, pendingId: late.id }) + '\n')
+  } else {
+    class SleepController extends Service {
+      constructor(ctx) { super(ctx, 'sessionController') }
+      async resolveAgent(id) {
+        if (!ids.includes(id)) throw new Error('Sleep wake changed its native Session identity')
+        return ctx.agents.resume({ agentOptions, resumeSessionId: id })
+      }
+    }
+    await ctx.plugin(SleepController)
+    const result = await ctx.mbotRuntime.wake(bot.botId)
+    const agent = ctx.agents.get(record.sessionId)
+    process.stdout.write('DREAM_READY ' + JSON.stringify({ result, requests, sessionId: agent.id,
+      pendingIds: agent.inbox.nextTurn.map(message => message.id), states: await Promise.all(ids.map(id => ctx.mbotRuntime.status(ctx.agents.get(id)))) }) + '\n')
+  }
+  setInterval(() => {}, 1000)
+} else if (mode === 'create') {
   const { agent } = await ctx.agents.create({ agentOptions, sessionId: record.sessionId,
     meta: { cwd: config.workspace, isSeeded: false }, seed: config.seed })
   const spawn = ctx.subprocess.spawn.bind(ctx.subprocess)

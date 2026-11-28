@@ -11,12 +11,14 @@ import { execFileSync } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { lstat, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { readMaintenanceJournal, writeMaintenanceJournal, clearMaintenanceJournal, isMaintenanceOwnerLive } from './maintenance-journal.js'
 import { readJournal } from './recovery-proof.js'
 import { readKnowledge } from './context-audit.js'
 import { restoreContext } from './context-checkpoint.js'
 import { runManualCompaction } from './compaction.js'
 import { runtimeCells as cells } from './runtime-cells.js'
+import { resolveSleepCohort, captureSleepCohort } from './sleep-cohort.js'
 
 const gitHash = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u
 
@@ -86,6 +88,10 @@ export async function sleepBot(runtime, botId, options = {}) {
     }
     throw new Error(`Bot has an unfinished ${existing.record.kind} maintenance journal (${existing.record.phase}); run /mbot recover first`)
   }
+  const cohort = await resolveSleepCohort(runtime, bot)
+  if (cohort.entries.some(entry => entry.kind === 'domain' && !entry.absent) && (options.skipDream !== true || options.compact === true)) {
+    throw new Error('Multi-conversation Dreaming and compaction need the staged sleep workflow; use skipDream without compact until it is available')
+  }
   const barrier = await runtime.coordinator.acquireBarrier(bot.botId, 'sleep', { signal })
   try {
     const turnJournal = await readJournal(bot.workspacePath)
@@ -96,38 +102,39 @@ export async function sleepBot(runtime, botId, options = {}) {
     })
     if (paused) throw new Error('Workspace is PAUSED; inspect status and /mbot resume before sleep')
 
-    const states = barrier.states
-    const mainState = states.find(state => !state.worker)
+    const mainState = cohort.entries.find(entry => entry.kind === 'private')?.state
+    let cutoff, cutoffHead, beforeKnowledge
     const sessionId = mainState?.agent.id ?? bot.mainSessionId ?? null
     const sessionCutoffs = {}
-    for (const state of states) {
-      if (state.worker) continue
-      await runtime.ctx.sessions.flush(state.agent.session)
-      const log = await runtime.ctx.sessionQuery.readSession(state.agent.id)
-      sessionCutoffs[state.agent.id] = {
-        throughSeq: log.events.at(-1)?.seq ?? -1,
-        queuedNextTurn: state.agent.inbox.nextTurn.length,
-        queuedNextStep: state.agent.inbox.nextStep.length,
-      }
-    }
-    const cutoffHead = gitHead(bot.workspacePath)
-    const beforeKnowledge = readKnowledge(bot.workspacePath, cutoffHead, bot.defaultRole)
     const maintenanceId = `sleep-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`
     const skipDream = options.skipDream === true
 
-    await writeMaintenanceJournal(bot.workspacePath, {
-      kind: 'sleep',
-      phase: skipDream ? 'post-dream' : 'dreaming',
-      maintenanceId,
-      botId: bot.botId,
-      sessionId,
-      cutoffHead,
-      beforeKnowledgeVersion: beforeKnowledge.version,
-      knowledgeVersion: beforeKnowledge.version,
-      sessionCutoffs,
-      dreamSkipped: skipDream,
-      dreamCommit: null,
-      compacted: false,
+    await withBotLock(runtime, bot.workspacePath, signal, async () => {
+      cutoff = await captureSleepCohort(runtime, cohort)
+      cutoffHead = cutoff.head
+      beforeKnowledge = readKnowledge(bot.workspacePath, cutoffHead, bot.defaultRole)
+      for (const entry of cutoff.entries) if (!entry.absent) {
+        const agent = cohort.entries.find(member => member.sessionId === entry.sessionId).agent
+        sessionCutoffs[entry.sessionId] = { throughSeq: entry.cut.throughSeq,
+          queuedNextTurn: agent.inbox.nextTurn.length, queuedNextStep: agent.inbox.nextStep.length }
+      }
+      signal.throwIfAborted()
+      await writeMaintenanceJournal(bot.workspacePath, {
+        schemaVersion: 3,
+        kind: 'sleep',
+        phase: skipDream ? 'post-dream' : 'dreaming',
+        maintenanceId,
+        botId: bot.botId,
+        sessionId,
+        cutoffHead,
+        beforeKnowledgeVersion: beforeKnowledge.version,
+        knowledgeVersion: beforeKnowledge.version,
+        sessionCutoffs,
+        cohort: cutoff,
+        dreamSkipped: skipDream,
+        dreamCommit: null,
+        compacted: false,
+      })
     })
 
     // Stage 1: Dreaming runs under mbot dream's own Bot lock (no active turn can enter because barrier is held).
@@ -152,6 +159,7 @@ export async function sleepBot(runtime, botId, options = {}) {
     const postDreamHead = gitHead(bot.workspacePath)
     const afterKnowledge = readKnowledge(bot.workspacePath, postDreamHead, bot.defaultRole)
     await writeMaintenanceJournal(bot.workspacePath, {
+      schemaVersion: 3,
       kind: 'sleep',
       phase: 'checkpointing',
       maintenanceId,
@@ -161,6 +169,7 @@ export async function sleepBot(runtime, botId, options = {}) {
       beforeKnowledgeVersion: beforeKnowledge.version,
       knowledgeVersion: afterKnowledge.version,
       sessionCutoffs,
+      cohort: cutoff,
       dreamSkipped: skipDream,
       dreamCommit,
       compacted: false,
@@ -192,13 +201,12 @@ export async function sleepBot(runtime, botId, options = {}) {
       }
     }
 
-    if (mainState) {
-      await restoreContext(mainState)
-    }
+    for (const entry of cohort.entries) if (entry.state) await restoreContext(entry.state)
 
     // Stage 3: Publish durable sleeping state. The Bot stays blocked from business turns
     // until explicit wake(); native Inbox continues accepting new messages.
     await writeMaintenanceJournal(bot.workspacePath, {
+      schemaVersion: 3,
       kind: 'sleep',
       phase: 'sleeping',
       maintenanceId,
@@ -208,6 +216,7 @@ export async function sleepBot(runtime, botId, options = {}) {
       beforeKnowledgeVersion: beforeKnowledge.version,
       knowledgeVersion: afterKnowledge.version,
       sessionCutoffs,
+      cohort: cutoff,
       dreamSkipped: skipDream,
       dreamCommit,
       compacted,
@@ -253,35 +262,29 @@ export async function wakeBot(runtime, botId, options = {}) {
   if (existing && (existing.record.kind !== 'sleep' || existing.record.phase !== 'sleeping')) {
     throw new Error(`Bot has an unfinished ${existing.record.kind} maintenance journal (${existing.record.phase}); run /mbot recover first`)
   }
-  const wasSleeping = Boolean(existing || runtime.coordinator.isSleeping(bot.botId))
-  if (existing) await clearMaintenanceJournal(bot.workspacePath)
-  runtime.coordinator.clearSleeping(bot.botId)
-
-  let agent = bot.mainSessionId ? runtime.ctx.agents.get(bot.mainSessionId) : undefined
-  if (!agent) {
-    agent = [...runtime.states.values()].find(state => state.botId === bot.botId && !state.worker)?.agent
-  }
-  if (!agent && bot.mainSessionId && runtime.ctx.get('sessionController')) {
-    const resolved = await runtime.ctx.get('sessionController').resolveAgent(bot.mainSessionId)
-    if ('error' in resolved) throw resolved.error
-    agent = resolved.agent
-    if (!runtime.managed(agent)) await runtime.attach(agent, { botId: bot.botId })
-  }
-  const state = agent ? runtime.states.get(agent) : undefined
-  if (state) {
-    await restoreContext(state)
-  }
-  const head = gitHead(bot.workspacePath)
-  const knowledge = readKnowledge(bot.workspacePath, head, bot.defaultRole)
-  return {
-    kind: 'woken',
-    wasSleeping,
-    botId: bot.botId,
-    sessionId: agent?.id ?? bot.mainSessionId ?? null,
-    head,
-    knowledgeVersion: knowledge.version,
-    queued: agent ? { nextTurn: agent.inbox.nextTurn.length, nextStep: agent.inbox.nextStep.length } : { nextTurn: 0, nextStep: 0 },
-  }
+  const cohort = await resolveSleepCohort(runtime, bot, existing?.record.cohort)
+  const barrier = await runtime.coordinator.acquireBarrier(bot.botId, 'wake', { signal })
+  try {
+    return await withBotLock(runtime, bot.workspacePath, signal, async () => {
+      if (!isDeepStrictEqual((await readMaintenanceJournal(bot.workspacePath))?.record, existing?.record)) throw new Error('Sleep journal changed during wake')
+      const wasSleeping = Boolean(existing || runtime.coordinator.isSleeping(bot.botId))
+      if (existing?.record.cohort) await captureSleepCohort(runtime, cohort, { saved: existing.record.cohort })
+      for (const entry of cohort.entries) if (entry.state) await restoreContext(entry.state)
+      signal.throwIfAborted()
+      const head = gitHead(bot.workspacePath)
+      const knowledge = readKnowledge(bot.workspacePath, head, bot.defaultRole)
+      // Keep all admission closed until every original Session has been resolved
+      // and verified. A failed wake retains the durable sleeping record.
+      if (existing) await clearMaintenanceJournal(bot.workspacePath)
+      runtime.coordinator.clearSleeping(bot.botId)
+      const main = cohort.entries.find(entry => entry.kind === 'private')
+      const queues = cohort.entries.filter(entry => entry.agent).map(entry => ({ sessionId: entry.sessionId,
+        nextTurn: entry.agent.inbox.nextTurn.length, nextStep: entry.agent.inbox.nextStep.length }))
+      return { kind: 'woken', wasSleeping, botId: bot.botId,
+        sessionId: main?.sessionId ?? bot.mainSessionId ?? null, head, knowledgeVersion: knowledge.version,
+        queued: { nextTurn: queues.reduce((sum, entry) => sum + entry.nextTurn, 0), nextStep: queues.reduce((sum, entry) => sum + entry.nextStep, 0) } }
+    })
+  } finally { barrier.release() }
 }
 
 /**
@@ -295,13 +298,15 @@ export async function recoverSleepMaintenance(runtime, bot, options = {}) {
   if (!existing || existing.record.kind !== 'sleep' || existing.record.phase === 'sleeping') return null
   const record = existing.record
   if (await isMaintenanceOwnerLive(record)) throw new Error('Sleep maintenance owner is still alive; wait for it to finish')
+  const cohort = record.cohort ? await resolveSleepCohort(runtime, bot, record.cohort) : null
   const barrier = await runtime.coordinator.acquireBarrier(bot.botId, 'sleep-recover', options)
   try {
     return await withBotLock(runtime, bot.workspacePath, options.signal, async () => {
+      if (!isDeepStrictEqual((await readMaintenanceJournal(bot.workspacePath))?.record, record)) throw new Error('Sleep journal changed during recovery')
+      if (cohort) await captureSleepCohort(runtime, cohort, { saved: record.cohort })
       const currentHead = gitHead(bot.workspacePath)
-      const dreamAlreadyCommitted = Boolean(record.dreamCommit && gitHash.test(record.dreamCommit)
+      const dreamAlreadyCommitted = record.dreamSkipped !== true && Boolean(record.dreamCommit && gitHash.test(record.dreamCommit)
         && gitIsAncestor(bot.workspacePath, record.dreamCommit, currentHead))
-        || (record.cutoffHead && currentHead !== record.cutoffHead && gitIsAncestor(bot.workspacePath, record.cutoffHead, currentHead))
       let agent = record.sessionId ? runtime.ctx.agents.get(record.sessionId) : undefined
       if (!agent && record.sessionId && runtime.ctx.get('sessionController')) {
         const resolved = await runtime.ctx.get('sessionController').resolveAgent(record.sessionId)
@@ -309,9 +314,9 @@ export async function recoverSleepMaintenance(runtime, bot, options = {}) {
         agent = resolved.agent
       }
       const state = agent ? runtime.states.get(agent) : undefined
-      if (state) {
-        await runtime.ctx.sessions.flush(state.agent.session)
-        await restoreContext(state)
+      for (const current of cohort ? cohort.entries.map(entry => entry.state).filter(Boolean) : state ? [state] : []) {
+        await runtime.ctx.sessions.flush(current.agent.session)
+        await restoreContext(current)
       }
       await clearMaintenanceJournal(bot.workspacePath)
       runtime.coordinator.clearSleeping(bot.botId)

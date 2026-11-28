@@ -104,6 +104,15 @@
 - 64 组 Bash 回归全部通过（`/tmp/dsh-mbot-domain-manual-bash.log`）；公开类型、374 条本地文档链接、包资源、Node/Bash 语法和 `git diff --check` 通过。本阶段没有新增公开 GUI 流程，未运行 Chromium、真实 API 或 R5；域 sleep/wake、所有者域维护命令及公开激活继续列入 TODO。
 - 新验证覆盖多轮复用、知识更新退役、无效模型输出/取消、晚到 Inbox、Runtime 替换、计划/提交/回执丢失、Git SIGKILL、整个 Host 在模型/计划阶段 SIGKILL，以及原生/审计篡改。详细契约见 [独立域手动维护](docs/managed-compaction.md#独立域手动维护)。域 sleep/wake、公开命令及实体准入仍在 TODO；R5 暂缓。
 
+### 全 Bot 睡眠 cutoff 与唤醒基础
+
+- 新睡眠 journal schema 3 固定私人主 Session、所有域成员/权限、角色、原生前缀与 Git 知识版本。冷实体只 resolve，原生确认未物化的 reserved 身份保持 absent；wake 在 Bot 屏障/数据锁内重新验证全部参与者后才清除睡眠状态，失败保留。恢复不再把普通 Git HEAD 前进作为 Dreaming 完成证明，旧 schema 1 保留读取。
+- 多域默认 Dreaming/compact 串联及各阶段联合恢复继续待办；当前多域仅提供显式 skipDream 且不 compact 的睡眠/唤醒基础，域仍 reserved。契约见 [睡眠模块](docs/sleep-wake.md#多对话-cutoff-与唤醒基础)。
+- Node 24.9.0 完整回归通过：317 项 Host/Runtime、1 项真实 API 跳过、64 组 Bash（`/tmp/dsh-mbot-sleep-cohort-full.log`）。最后补齐损坏记录拒绝后，4 项睡眠专项通过（`/tmp/dsh-mbot-sleep-cohort-final-scope.log`），覆盖私人/域/absent 成员、原生前缀篡改、降级/权限变化拒绝、Runtime 替换、真实 Host SIGKILL/冷唤醒及普通 human 提交不冒充 Dreaming。早期篡改测试直接调用了严格 journal reader 而未重算 hash，修正测试后复验；保留 `scope2.log` 失败证据。
+- 最终源码/tarball/Git/Web tarball 四类安装全部通过，实际核验预留域保持 absent 的睡眠 cutoff 与原主 Session 唤醒（`/tmp/mbot-plugin-install.uaArq2`、`/tmp/dsh-mbot-sleep-cohort-install-final.log`）。
+- 新增 `test:gui-sleep`，tarball Chromium 验证睡眠/唤醒控制卡片、原 Inbox 字节与 MessageId、刷新、Host SIGKILL 后同 Session 恢复、零睡眠模型调用和醒后单次消费/审计（`/tmp/mbot-gui-sleep.dNEKDs`、`/tmp/dsh-mbot-sleep-cohort-gui3.log`）；实际截图已检查。前两轮修正夹具对 Controller 附着时序及原生逐条取信的假设，失败证据保留 `/tmp/mbot-gui-sleep.TXrbSe`、`/tmp/mbot-gui-sleep.UN64kD`。现阶段 wake 仅恢复准入，后续真实输入驱动原队列，睡眠 Web 输入会产生被闸门拒绝的回合；原生暂停/自动唤醒与完整多域维护仍列待办。
+- 共用 GUI 模型夹具的原生摘要回归通过（`/tmp/mbot-gui-compaction.T7DZzl`、`/tmp/dsh-mbot-sleep-cohort-gui-compaction.log`）。类型、377 条本地文档链接、包资源、语法与 `git diff --check` 通过；未运行真实 API 或 R5，不更改版本/标签。
+
 ## 0.2.0-rc.1（2026-11-28）
 
 标签 `v0.2.0-rc.1`，单实例持久运行预发布里程碑，包含 R1–R4 和 R5 首批热点优化。

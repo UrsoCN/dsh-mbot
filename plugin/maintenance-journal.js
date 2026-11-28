@@ -5,6 +5,7 @@ import { lstat, mkdir, readFile, realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { atomicWriteSync, resolveStateRoot, syncDir, workspaceKey } from './turn-state.js'
 import { currentBootId, processStart, validBootId } from './recovery.js'
+import { contextHash } from './context-hash.js'
 
 export const maintenanceSchemaVersion = 1
 
@@ -45,7 +46,9 @@ export async function readMaintenanceJournal(workspace, env = process.env) {
   }
   const parsed = JSON.parse(await readFile(file, 'utf8'))
   const domain = parsed?.schemaVersion === 2 && ['domain-dream', 'domain-compact'].includes(parsed.kind)
-  if (!parsed || (!domain && parsed.schemaVersion !== maintenanceSchemaVersion) || parsed.workspace !== workspace
+  const sleep = parsed?.schemaVersion === 3 && parsed.kind === 'sleep'
+  if (!sleep && parsed?.cohort !== undefined) throw new Error('Sleep cohort journal cannot be downgraded')
+  if (!parsed || (!domain && !sleep && parsed.schemaVersion !== maintenanceSchemaVersion) || parsed.workspace !== workspace
     || !(domain || ['compact', 'sleep'].includes(parsed.kind))
     || (parsed.bootId !== undefined && !validBootId(parsed.bootId))) {
     throw new Error('Invalid maintenance journal record')
@@ -58,6 +61,16 @@ export async function readMaintenanceJournal(workspace, env = process.env) {
     || !Number.isSafeInteger(parsed.ownerPid) || parsed.ownerPid < 1 || !/^[0-9]+$/u.test(parsed.ownerStart ?? '') || !validBootId(parsed.bootId)
     || !Number.isSafeInteger(parsed.host?.pid) || parsed.host.pid < 1 || !/^[0-9]+$/u.test(parsed.host.start ?? '') || !validBootId(parsed.host.bootId))) {
     throw new Error('Invalid domain maintenance journal record')
+  }
+  if (sleep) {
+    const { hash, ...cutoff } = parsed.cohort ?? {}
+    if (cutoff.schemaVersion !== 1 || hash !== contextHash(cutoff)
+      || !Number.isSafeInteger(parsed.ownerPid) || parsed.ownerPid < 1 || !/^[0-9]+$/u.test(parsed.ownerStart ?? '') || !validBootId(parsed.bootId)
+      || cutoff.identity?.botId !== parsed.botId || cutoff.identity.workspace !== workspace
+      || cutoff.identity.privateSessionId !== parsed.sessionId || cutoff.head !== parsed.cutoffHead
+      || !Array.isArray(cutoff.entries) || !Array.isArray(cutoff.identity.domains)
+      || !['dreaming', 'checkpointing', 'sleeping', 'post-dream'].includes(parsed.phase)
+      || typeof parsed.dreamSkipped !== 'boolean' || typeof parsed.compacted !== 'boolean') throw new Error('Invalid sleep cohort journal')
   }
   return { file, record: parsed }
 }

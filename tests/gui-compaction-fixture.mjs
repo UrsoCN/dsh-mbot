@@ -3,7 +3,7 @@ import { appendFile, writeFile } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
-export const inject = ['llm', 'mbotRuntime', 'commands', 'sessionQuery']
+export const inject = ['llm', 'mbotRuntime', 'commands', 'sessionQuery', 'sessions']
 export function apply(ctx) {
   const root = process.env.MBOT_GUI_COMPACTION_ROOT
   void setup(ctx, root).catch(error => writeFile(join(root, 'fixture-error'), error.stack ?? String(error)))
@@ -43,7 +43,8 @@ async function setup(ctx, root) {
         const seed = request.messages.some(message => message.role === 'user' && message.content.some(block => block.text === 'compaction seed'))
           && !(request.messages.some(message => message.role === 'assistant'))
         text = seed ? 'model report '.repeat(15000) : 'GUI conversation continues'
-        await appendFile(join(root, 'requests.jsonl'), JSON.stringify({ sessionId: request.sessionId }) + '\n')
+        await appendFile(join(root, 'requests.jsonl'), JSON.stringify({ sessionId: request.sessionId,
+          inputs: request.messages.filter(message => message.role === 'user').flatMap(message => message.content.filter(block => block.type === 'text').map(block => block.text)) }) + '\n')
       }
       yield { type: 'block-start', index: 0, blockType: 'text' }
       yield { type: 'block-end', index: 0, block: { type: 'text', text } }
@@ -53,6 +54,11 @@ async function setup(ctx, root) {
   ctx.llm.registerAdapter(['mbot-compaction-fixture'], new Local())
   ctx.commands.register({ name: 'mbot_fixture_checkpoint', recordInput: false, description: 'Inspect this disposable Bot checkpoint.',
     async handler(invocation) { return { kind: 'success', text: JSON.stringify(await ctx.mbotRuntime.checkpoint(invocation.agent)) } } })
+  ctx.commands.register({ name: 'mbot_fixture_inbox', recordInput: false, description: 'Flush and inspect this disposable Session Inbox.',
+    async handler({ agent }) {
+      await ctx.sessions.flush(agent.session)
+      return { kind: 'success', text: JSON.stringify({ sessionId: agent.id, nextTurn: agent.inbox.nextTurn, nextStep: agent.inbox.nextStep }) }
+    } })
   let logging = Promise.resolve()
   ctx.on('session/event', (session, event) => {
     const line = JSON.stringify({ sessionId: session.id, event }) + '\n'

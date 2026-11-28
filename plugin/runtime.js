@@ -197,12 +197,10 @@ export class MBotRuntime extends Service {
     try {
       await state.initialize()
       // Restore persisted sleeping state across Host restart / Runtime reload.
-      try {
-        const maint = await readMaintenanceJournal(bot.workspacePath)
-        if (maint?.record.kind === 'sleep' && maint.record.phase === 'sleeping') {
-          this.coordinator.setSleeping(botId, maint.record)
-        }
-      } catch {}
+      const maint = await readMaintenanceJournal(bot.workspacePath)
+      if (maint?.record.kind === 'sleep' && maint.record.phase === 'sleeping') {
+        this.coordinator.setSleeping(botId, maint.record)
+      }
       if (cell.handoff) for (const key of ['lastReceipt', 'error', 'failedAuditRunId', 'failedAuditRecord']) state[key] = cell.handoff[key]
       if (!conversation && !cell.bashInstalled && this.ctx.tools.get('bash', agent)) {
         // The official foreground-only composition kills and joins commands

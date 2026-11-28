@@ -5450,6 +5450,108 @@ test('managed manual compact runs under barrier, lock and durable maintenance jo
   assert.equal((await ctx.mbotRuntime.status(agent)).lastReceipt.phase, 'committed')
 })
 
+test('sleep cohort freezes private and domain cutoffs, preserves late Inbox and rejects changed ownership', { timeout: 60000 }, async t => {
+  const f = await domainCompactFixture(t), { ctx, ws, bot, agent } = f
+  const absent = await ctx.mbot.reserveConversation(bot.botId, conversationAccess('never-materialized'))
+  const slept = await ctx.mbotRuntime.sleep(bot.botId, { skipDream: true })
+  assert.equal(slept.sessionId, ctx.mbot.bot({ botId: bot.botId }).mainSessionId)
+  const journal = await readMaintenanceJournal(ws), cutoff = journal.record.cohort
+  assert.equal(cutoff.entries.length, 3)
+  assert.equal(cutoff.entries.find(item => item.sessionId === absent.sessionId).absent, true)
+  const domainCut = cutoff.entries.find(item => item.sessionId === agent.id)
+  assert.equal(domainCut.kind, 'domain'); assert.equal(domainCut.scope.conversationId, f.scope.conversationId)
+  assert.ok(domainCut.knowledgeVersion); assert.equal(domainCut.snapshots.length, 2)
+  await writeFile(journal.file, JSON.stringify({ ...journal.record, schemaVersion: 1 }))
+  await assert.rejects(ctx.mbotRuntime.wake(bot.botId), /cannot be downgraded/u)
+  await writeFile(journal.file, JSON.stringify(journal.record))
+  const calls = f.requests.length, late = message('late domain Inbox')
+  agent.inbox.splice('next-turn', 0, 0, [late]); await ctx.sessions.flush(agent.session)
+  await f.owner.dispose(); await ctx.plugin(await replacementRuntime(), { workers: false })
+  assert.equal((await ctx.mbotRuntime.status(agent)).state, 'sleeping')
+  const copy = structuredClone(journal.record); copy.cohort.entries.find(item => item.kind === 'domain' && !item.absent).cut.eventsHash = '0'.repeat(64)
+  const { hash, ...forgedCutoff } = copy.cohort; copy.cohort.hash = contextHash(forgedCutoff)
+  await writeFile(journal.file, JSON.stringify(copy))
+  await assert.rejects(ctx.mbotRuntime.wake(bot.botId), /cutoff differs/u)
+  assert.ok(await readMaintenanceJournal(ws)); assert.equal((await ctx.mbotRuntime.status(agent)).state, 'sleeping')
+  await writeFile(journal.file, JSON.stringify(journal.record))
+  const woken = await ctx.mbotRuntime.wake(bot.botId)
+  assert.equal(woken.queued.nextTurn, 1); assert.equal(woken.sessionId, slept.sessionId)
+  assert.deepEqual(agent.inbox.nextTurn, [late]); assert.equal(f.requests.length, calls)
+  assert.equal(ctx.agents.get(absent.sessionId), undefined)
+  assert.equal((await ctx.mbotRuntime.status(agent)).state, 'reserved')
+  assert.equal(await readMaintenanceJournal(ws), null)
+  // The same checksum cannot authorize another registration/role.
+  await assert.rejects(ctx.mbotRuntime.sleep(bot.botId), /staged sleep workflow/u)
+  assert.equal(await readMaintenanceJournal(ws), null)
+  const registry = ctx.mbot.registry.bind(ctx.mbot)
+  await ctx.mbotRuntime.sleep(bot.botId, { skipDream: true })
+  ctx.mbot.registry = () => { const value = structuredClone(registry()); value.conversations.find(item => item.sessionId === agent.id).replyRoute = 'changed-route'; return value }
+  await assert.rejects(ctx.mbotRuntime.wake(bot.botId), /membership or permissions changed/u)
+  ctx.mbot.registry = registry
+  assert.equal((await ctx.mbotRuntime.status(agent)).state, 'sleeping')
+  const interrupted = await readMaintenanceJournal(ws)
+  await writeFile(interrupted.file, JSON.stringify({ ...interrupted.record, phase: 'checkpointing', ownerPid: 999999,
+    bootId: '00000000-0000-4000-8000-000000000009' }))
+  await writeFile(join(ws, 'MEMORY.md'), 'Unrelated human memory update.\n')
+  git(ws, 'add', 'MEMORY.md'); git(ws, 'commit', '-m', 'human: unrelated update during offline sleep')
+  const recovered = await ctx.mbot.recoverTurn({ botId: bot.botId })
+  assert.equal(recovered.sleepRecovered, true); assert.equal(await readMaintenanceJournal(ws), null)
+  assert.equal(recovered.dreamAlreadyCommitted, false)
+  assert.deepEqual(agent.inbox.nextTurn, [late]); assert.equal(f.requests.length, calls)
+})
+
+test('sleep cohort cold wake resolves all original Sessions after real Host SIGKILL', { timeout: 60000 }, async t => {
+  const f = await domainCompactFixture(t), registry = f.ctx.mbot.registry()
+  const config = join(root, `sleep-cold-${++sequence}.json`), storage = join(root, `sleep-native-${sequence}`)
+  await writeFile(config, JSON.stringify({ maintenance: 'sleep', workspace: f.ws, registry,
+    privateSeed: (await f.ctx.sessionQuery.readSession(registry.bots[0].mainSessionId)).events,
+    seed: (await f.ctx.sessionQuery.readSession(f.agent.id)).events }))
+  const run = mode => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [fileURLToPath(new URL('./domain-dream-host.mjs', import.meta.url)), mode, config, storage], { stdio: ['ignore', 'pipe', 'pipe'] })
+    let stdout = '', stderr = '', ready
+    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`Cold sleep Host timed out: ${stderr}`)) }, 15000)
+    t.after(() => { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') })
+    child.stderr.on('data', data => { stderr += data })
+    child.stdout.on('data', data => {
+      stdout += data
+      const line = stdout.split('\n').find(line => line.startsWith('DREAM_READY '))
+      if (!ready && line && stdout.includes(line + '\n')) { ready = JSON.parse(line.slice(12)); child.kill('SIGKILL') }
+    })
+    child.on('error', reject)
+    child.on('exit', (code, signal) => {
+      clearTimeout(timer)
+      if (signal !== 'SIGKILL' || !ready) reject(new Error(`Cold sleep Host exited ${code}/${signal}: ${stderr}`))
+      else resolve(ready)
+    })
+  })
+  const first = await run('create'), second = await run('resume')
+  assert.equal(first.requests, 0); assert.equal(second.requests, 0)
+  assert.equal(second.result.wasSleeping, true)
+  assert.equal(second.result.sessionId, registry.bots[0].mainSessionId)
+  assert.equal(second.sessionId, f.agent.id)
+  assert.deepEqual(second.pendingIds, [first.pendingId])
+  assert.deepEqual(second.states.map(state => state.state), ['idle', 'reserved'])
+  assert.equal(await readMaintenanceJournal(f.ws), null)
+})
+
+test('sleep cohort invalid persistent evidence keeps the Runtime attachment gate closed', { timeout: 30000 }, async t => {
+  const { ctx, ws, bot, agent, owner, requests } = await app(t, () => response('must remain asleep'), { main: true, persistence: true })
+  await ctx.mbotRuntime.sleep(bot.botId, { skipDream: true })
+  const saved = await readMaintenanceJournal(ws)
+  await owner.dispose()
+  await writeFile(saved.file, JSON.stringify({ ...saved.record, cohort: null }))
+  const replacement = ctx.plugin(await replacementRuntime(), { workers: false })
+  await assert.rejects(Promise.resolve(replacement), /Invalid sleep cohort/u)
+  agent.followup(message('input after failed sleep restore')); await agent.whenIdle()
+  assert.equal(requests.length, 0); assert.equal(agent.inbox.nextTurn.length, 1)
+  assert.equal(JSON.parse(await readFile(saved.file, 'utf8')).cohort, null)
+  await replacement.dispose()
+  await writeFile(saved.file, JSON.stringify(saved.record))
+  await ctx.plugin(await replacementRuntime(), { workers: false })
+  assert.equal((await ctx.mbotRuntime.status(agent)).state, 'sleeping')
+  assert.equal((await ctx.mbotRuntime.wake(bot.botId)).queued.nextTurn, 1)
+})
+
 test('sleep/wake blocks turns while retaining native Inbox, persists across journal, recovers interrupted Dreaming, and reports overview', { timeout: 30000 }, async t => {
   const { ctx, ws, bot, agent, requests } = await app(t, () => response('awake reply'), { main: true, persistence: true })
   const originalSessionId = agent.id
