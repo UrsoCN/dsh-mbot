@@ -1,7 +1,9 @@
 import { appendPluginRecord } from '@deepseek-ai/dsh-session'
 import { BlockAssembler, isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
-import { compactInputType, compactOutputType, summaryPurpose, summaryPolicy, summarySources, summaryRequest,
-  validateSummaryItems, renderSummary, sealCompactionAudit, verifyCompactionSources } from './compaction-data.js'
+import { compactInputType, compactOutputType, summaryPurpose, summarySources, summaryRequest,
+  validateSummaryItems, renderSummary, sealCompactionAudit, verifyCompactionSources, summaryPolicyFor } from './compaction-data.js'
+import { validateDomainRequest } from './domain-context.js'
+import { turnContext } from './context.js'
 import { contextHash, freezeContext } from './context-state.js'
 import { redactionSpans } from './reply-proof.js'
 import { redact } from './redact.js'
@@ -54,12 +56,20 @@ export async function verifyManagedCompactions(state, record, { open = false } =
   const pending = starts.filter(event => !slice.some(item => item.type === 'compaction/end' && item.data.compactionId === event.data.compactionId))
   const selected = open ? slice.filter(event => !pending.some(start => event.data?.compactionId === start.data.compactionId)) : slice
   const meta = { run_id: record.lease.identity.runId, base_head: record.lease.snapshot.head,
-    runtime: { bot_id: state.botId, session_id: state.agent.id, turn: record.turn, context: record.context } }
+    runtime: { bot_id: state.botId, session_id: state.agent.id, turn: record.turn, context: record.context,
+      ...(state.domainScope ? { conversation: state.domainScope, journal_schema_version: 6, compaction_policy_version: record.lease.compactionPolicyVersion } : {}) } }
   const proofs = sealCompactionAudit(meta, selected) ?? []
   const trusted = new Map(state.compactionCatalog)
-  for (const proof of proofs) { verifyCompactionSources(proof, log.events, trusted); trusted.set(proof.compactionId, proof) }
+  const authorized = domainAuthority(state, log.events, record)
+  for (const proof of proofs) { verifyCompactionSources(proof, log.events, trusted, authorized); trusted.set(proof.compactionId, proof) }
   record.compactions = proofs
   return proofs
+}
+
+function domainAuthority(state, events, record) {
+  if (!state.domainScope) return
+  return new Map([...state.domainVerifiedEvents ?? [], ...events.filter(event => record?.domainEvents?.has(event.seq))
+    .map(event => [event.seq, contextHash(event)])])
 }
 
 export async function* managedCompaction(state, cell, options, next) {
@@ -69,9 +79,13 @@ export async function* managedCompaction(state, cell, options, next) {
   }
   if (options.purpose !== 'compaction') {
     if (isAgentLoopRequest(options) && state.current?.lease) await verifyManagedCompactions(state, state.current)
+    if (state.domainScope) validateDomainRequest(options, state, turnContext(state.current))
     yield* next(); return
   }
   if (state.worker) throw new Error('Worker compaction needs its own managed lifetime contract')
+  if (state.domainScope && (cell.activeMaintenanceCompaction || state.current?.lease?.compactionPolicyVersion !== 2)) {
+    throw new Error('Domain compaction requires its versioned active turn contract')
+  }
   const maintenance = cell.activeMaintenanceCompaction
   const record = state.current
   if (maintenance) {
@@ -109,30 +123,50 @@ async function* runManagedCompactionBody(state, cell, options, scope) {
   const log = await state.runtime.ctx.sessionQuery.readSession(state.agent.id)
   const start = log.events.findLast(event => event.type === 'compaction/start' && event.data.turn === scope.turn)
   if (!start || log.events.some(event => event.type === 'compaction/end' && event.data.compactionId === start.data.compactionId)) throw new Error('Native compaction is not active in this turn')
-  input = { schemaVersion: 1, mode: 'rejected', policyHash: contextHash(summaryPolicy), botId: state.botId, sessionId: state.agent.id,
+  input = { schemaVersion: state.domainScope ? 2 : 1, mode: 'rejected',
+    ...(state.domainScope ? { conversation: state.domainScope } : {}), botId: state.botId, sessionId: state.agent.id,
     turn: scope.turn, ...(scope.standalone ? { maintenance: true } : {}), runId: scope.runId, memoryCommit: scope.memoryCommit,
     knowledgeVersion: scope.knowledgeVersion, compactionId: start.data.compactionId, nativeStartSeq: start.seq }
+  input.policyHash = contextHash(summaryPolicyFor(input))
   try {
     const surface = await state.runtime.ctx.sessionQuery.readSurface(state.agent.id)
     const region = nativeRegion(state.agent, surface, options)
     const prior = scope.standalone ? [] : await verifyManagedCompactions(state, scope.record, { open: true })
     const trusted = new Map([...state.compactionCatalog, ...prior.map(proof => [proof.compactionId, proof])])
-    const data = summarySources(log.events, region.sourceSpan, trusted, input.knowledgeVersion)
+    const data = summarySources(log.events, region.sourceSpan, trusted, input.knowledgeVersion, state.domainScope, domainAuthority(state, log.events, scope.record))
+    if (state.domainScope) {
+      // Attribution is an exact identity, not editable summary prose. Refuse
+      // credential-shaped identities rather than publish them in rendered output
+      // or silently change their meaning through redaction.
+      const identities = JSON.stringify({ conversation: state.domainScope,
+        senders: data.sources.map(source => source.sender ?? source.senders ?? null) })
+      if (await scope.redactText(identities) !== identities) throw new Error('Domain compaction attribution contains sensitive data')
+    }
     const sourceText = JSON.stringify(data.sources), clean = await scope.redactText(sourceText)
     if (Buffer.byteLength(clean, 'utf8') > state.runtime.compactMaxBytes) throw new Error('Compaction sources exceed the configured byte budget')
-    input = { ...input, mode: 'accepted', throughSeq: log.events.at(-1).seq, ...region, sourceRefs: data.refs, reusedSummaries: data.reused,
+    const accepted = { ...input, mode: 'accepted', throughSeq: log.events.at(-1).seq, ...region, sourceRefs: data.refs, reusedSummaries: data.reused,
       redactions: redactionSpans(sourceText, clean), options: { provider: options.provider, model: options.model,
         ...(options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens }) } }
-    const request = summaryRequest(input, clean)
-    input.requestHash = contextHash(request)
+    const request = summaryRequest(accepted, clean)
+    if (Buffer.byteLength(request.messages[1].content[0].text) > state.runtime.compactMaxBytes) throw new Error('Compaction sources exceed the configured byte budget')
+    input = { ...accepted, requestHash: contextHash(request) }
     appendPluginRecord(state.agent.session, compactInputType, input)
     assembler = new BlockAssembler()
     cell.compactionRequests ??= new WeakSet()
     const inner = Object.freeze({ ...request, messages: freezeContext(request.messages), signal: options.signal })
     cell.compactionRequests.add(inner)
-    for await (const chunk of state.runtime.ctx.llm.stream(inner)) { assembler.push(chunk); if (chunk.type === 'finish') sawFinish = true }
+    try {
+      let bytes = 0
+      for await (const chunk of state.agent.ctx.llm.stream(inner)) {
+        options.signal.throwIfAborted()
+        bytes += Buffer.byteLength(JSON.stringify(chunk))
+        if (bytes > 2 * 1024 * 1024) throw new Error('Compaction response exceeds its stream budget')
+        assembler.push(chunk); if (chunk.type === 'finish') sawFinish = true
+      }
+    } finally { cell.compactionRequests.delete(inner) }
+    options.signal.throwIfAborted()
     const blocks = assembler.blocks()
-    output = { schemaVersion: 1, mode: 'failed', compactionId: input.compactionId, rawOutputHash: contextHash(blocks),
+    output = { schemaVersion: input.schemaVersion, mode: 'failed', compactionId: input.compactionId, rawOutputHash: contextHash(blocks),
       ...(assembler.usage ? { usage: assembler.usage } : {}) }
     if (!sawFinish || assembler.finish.kind !== 'stop' || blocks.some(block => !['text', 'reasoning'].includes(block.type))) throw new Error('Compaction model did not complete a text-only summary')
     const raw = JSON.parse(blocks.filter(block => block.type === 'text').map(block => block.text).join(''))
@@ -142,6 +176,7 @@ async function* runManagedCompactionBody(state, cell, options, scope) {
       ? await Promise.all(validated.map(async item => ({ ...item, text: await scope.redactText(item.text) })))
       : await scope.record.lease.redactResult(validated)
     const rendered = renderSummary(input, items, log.events)
+    if (state.domainScope && await scope.redactText(rendered) !== rendered) throw new Error('Domain compaction attribution contains sensitive data')
     output = { ...output, mode: 'completed', items, rendered }
     appendPluginRecord(state.agent.session, compactOutputType, output)
     yield { type: 'block-start', index: 0, blockType: 'text' }
@@ -151,7 +186,7 @@ async function* runManagedCompactionBody(state, cell, options, scope) {
   } catch (error) {
     if (input.mode === 'rejected') appendPluginRecord(state.agent.session, compactInputType, input)
     else if (output?.mode !== 'completed') appendPluginRecord(state.agent.session, compactOutputType, output ?? {
-      schemaVersion: 1, mode: 'failed', compactionId: input.compactionId, rawOutputHash: contextHash(assembler?.blocks() ?? []),
+      schemaVersion: input.schemaVersion, mode: 'failed', compactionId: input.compactionId, rawOutputHash: contextHash(assembler?.blocks() ?? []),
       ...(assembler?.usage ? { usage: assembler.usage } : {}) })
     if (options.signal.aborted) throw options.signal.reason
     throw new Error(await scope.redactText(error.message ?? String(error)))

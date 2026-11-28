@@ -3,7 +3,7 @@ import { appendPluginRecord, foldSurface } from '@deepseek-ai/dsh-session'
 import { packageRoot } from './index.js'
 import { contextSnapshotType, contextHash, contextReferences, verifyContextCut, validateKnowledge } from './context-state.js'
 import { verifyWorkerAudit } from './worker-recovery-proof.js'
-import { verifyCompactionSources, sealCompactionAudit, compactInputType, compactOutputType } from './compaction-data.js'
+import { verifyCompactionSources, sealCompactionAudit, compactInputType, compactOutputType, domainHistoryAuthority } from './compaction-data.js'
 import { isDeepStrictEqual } from 'node:util'
 import { conversationForSession } from './conversations.js'
 import { conversationViewScope } from './conversation-view.js'
@@ -20,8 +20,9 @@ function contextEvidence(restored, log, botId) {
     verifyContextCut(event.data, log.events, foldSurface(prefix).nodes)
   }
   const compactions = new Map()
+  const authority = restored.domainTurns ? domainHistoryAuthority(log.events, restored.domainTurns) : undefined
   for (const proof of restored.compactions ?? []) {
-    verifyCompactionSources(proof, log.events, compactions)
+    verifyCompactionSources(proof, log.events, compactions, authority)
     compactions.set(proof.compactionId, proof)
   }
   // Also restore verified standalone maintenance compactions (turn === null) from native log.
@@ -40,6 +41,7 @@ function contextEvidence(restored, log, botId) {
       })
       .map(start => start.data.compactionId))
     if (ownedIds.size) {
+      if (restored.domainTurns) throw new Error('Standalone domain compaction has no supported maintenance proof')
       const standaloneEvents = log.events.filter(event =>
         (event.type === 'compaction/start' && ownedIds.has(event.data.compactionId))
         || (event.type === 'compaction/end' && ownedIds.has(event.data.compactionId))
@@ -58,7 +60,7 @@ function contextEvidence(restored, log, botId) {
 }
 
 /** Recovery may inspect a retired Bot without making it an active Runtime state. */
-export async function recoverCompactionCatalog(runtime, bot, agent, log) {
+export async function recoverCompactionCatalog(runtime, bot, agent, log, { withAuthority = false } = {}) {
   if (!runtime.recoveries.has(bot.botId) || runtime.closed || log.session.id !== agent.id || log.session.cwd !== bot.workspacePath) throw new Error('Detached compaction evidence requires its held recovery owner')
   const child = runtime.ctx.subprocess.spawn({ argv: [process.execPath, join(packageRoot, 'bin/context-checkpoint.mjs'), '--restore', bot.workspacePath],
     cwd: packageRoot, graceMs: 5000, stdio: { stdin: { data: JSON.stringify({ botId: bot.botId, log,
@@ -77,7 +79,7 @@ export async function recoverCompactionCatalog(runtime, bot, agent, log) {
       verifyWorkerAudit(checkpoint.actors, workers, { workspace: bot.workspacePath, sessionId: agent.id,
         runId: checkpoint.snapshot.runId, memoryCommit: checkpoint.snapshot.memoryCommit })
     }
-    return catalog
+    return withAuthority ? { catalog, authority: restored.domainTurns ? domainHistoryAuthority(log.events, restored.domainTurns) : undefined } : catalog
   } finally { child.terminate(); await child.waitForExit(); runtime.ctx.mbot.active.delete(child) }
 }
 

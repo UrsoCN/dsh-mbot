@@ -5,6 +5,7 @@ import { domainSchema } from './domain-tools.js'
 import { contextHash } from './context-hash.js'
 import { isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import { deriveEventMessage } from '@deepseek-ai/dsh-session'
+import { validateDomainSummary } from './compaction-data.js'
 
 const data = value => JSON.stringify(value).replaceAll('<', '\\u003c')
 
@@ -105,6 +106,12 @@ export function validateDomainSurface(surface, state, record, turnText) {
       continue
     }
     if (['developer/message', 'compaction/summary'].includes(event.type)) throw new Error('Domain history contains an unsupported context source')
+    if (event.type === 'user/message' && event.data.source?.kind === 'compact-checkpoint') {
+      const catalog = new Map([...state.compactionCatalog, ...(record.compactions ?? []).map(proof => [proof.compactionId, proof])])
+      validateDomainSummary(event, state.domainScope, record.lease.snapshot.knowledge.version, catalog)
+      if (state.domainVerifiedEvents?.get(event.seq) !== contextHash(event) && !record.domainEvents?.has(event.seq)) throw new Error('Domain summary replacement has no audited turn authority')
+      continue
+    }
     if (event.type === 'user/message') validateDomainMessage(event.data, state.domainScope)
     if (['user/message', 'assistant/message', 'tool/result'].includes(event.type)) {
       if (state.domainVerifiedEvents?.get(event.seq) === contextHash(event)) continue

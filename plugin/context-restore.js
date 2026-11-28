@@ -5,6 +5,7 @@ import { contextGit, createGitBatchReader, sealContextAudit } from './context-au
 import { verifyRecoveryAudit } from './recovery-audit.js'
 import { readJournal } from './recovery-proof.js'
 import { validateDomainScope } from './domain-contract.js'
+import { domainHistoryAuthority, verifyCompactionSources } from './compaction-data.js'
 
 export async function readContextEvidence(workspace, { botId, log, conversation }, { head = 'HEAD', requireSettled = false, includeAudits = false } = {}) {
   if (head !== 'HEAD' && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(head)) throw new Error('Context restore requires an exact Git commit')
@@ -14,7 +15,7 @@ export async function readContextEvidence(workspace, { botId, log, conversation 
   }
   const journal = await readJournal(workspace)
   if (requireSettled && journal) throw new Error('Dreaming requires every data turn to be settled')
-  if (journal && (![1, 2, 3, 4, 5].includes(journal.schemaVersion) || typeof journal.runId !== 'string')) throw new Error('Unknown turn journal while restoring context')
+  if (journal && (![1, 2, 3, 4, 5, 6].includes(journal.schemaVersion) || typeof journal.runId !== 'string')) throw new Error('Unknown turn journal while restoring context')
   // Single-pass index of native events by turn to eliminate O(T * E) scans.
   const snapshots = new Map()
   const turnStarts = new Map()
@@ -120,9 +121,18 @@ export async function readContextEvidence(workspace, { botId, log, conversation 
     if (!isDeepStrictEqual(proof.snapshot.previous, previous)) throw new Error('Context checkpoint chain changed or is incomplete')
     checkpoint = proof
   }
+  const domainTurns = conversation ? proofs.map(proof => ({ turn: proof.turn, startSeq: turnStarts.get(proof.turn).seq,
+    endSeq: turnEnds.get(proof.turn).seq, commit: proof.commit })) : undefined
+  if (conversation) {
+    const authority = domainHistoryAuthority(log.events, domainTurns), trusted = new Map()
+    for (const proof of proofs.flatMap(proof => proof.compactions ?? [])) {
+      if (!isDeepStrictEqual(proof.input.conversation, conversation)) throw new Error('Restored summary changed its conversation scope')
+      verifyCompactionSources(proof, log.events, trusted, authority)
+      trusted.set(proof.compactionId, proof)
+    }
+  }
   return { checkpoint, snapshots: proofs.map(proof => ({ seq: proof.snapshotSeq, hash: proof.snapshotHash })),
     compactions: proofs.flatMap(proof => proof.compactions ?? []),
-    ...(conversation ? { domainTurns: proofs.map(proof => ({ turn: proof.turn, startSeq: turnStarts.get(proof.turn).seq,
-      endSeq: turnEnds.get(proof.turn).seq, commit: proof.commit })) } : {}),
+    ...(conversation ? { domainTurns } : {}),
     ...(includeAudits ? { audits: audits.sort((a, b) => a.meta.runtime.turn - b.meta.runtime.turn) } : {}) }
 }

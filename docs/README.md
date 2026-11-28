@@ -18,7 +18,7 @@
 |---|---|
 | [Bot 实例](bot-instances.md) | profile 登记、身份/revision、目录选择与导入 |
 | [主 Session](main-session.md) | 官方实体、预留、创建/修复、导航及多窗口 |
-| [conversation 身份与来源权限](conversations.md) | 开发分支 registry v3、域预留、显式资料视图、内部 v4 只读/v5 候选事务、域 mailbox、原生上下文与执行拒绝边界 |
+| [conversation 身份与来源权限](conversations.md) | 开发分支 registry v3、域预留、显式资料视图、内部 v4 只读/v5 候选/v6 摘要事务、域 mailbox、原生上下文与执行拒绝边界 |
 | [注销与退役](bot-removal.md) | 活动登记/退役快照、旧 Session 闸门与数据保留 |
 | [Session Runtime 设计](session-runtime.md) | conversation、可见域和统一入口的详细目标契约，区分现状与规划 |
 | [Runtime 架构与基准](runtime-architecture.md) | 四层模块、维护屏障及 R2/R5 性能记录 |
@@ -34,7 +34,7 @@
 | [turn 事务](turn-transactions.md) | 基准/锁、lease/permit、guard 与数据恢复范围 |
 | [反馈与停止](runtime-feedback.md)、[outcome](turn-outcomes.md) | 控制/审计卡片、捕获回合停止、故障计数 |
 | [context checkpoint](context-checkpoints.md) | 知识版本/epoch、来源 cut、封存和发布 |
-| [自动与手动摘要](managed-compaction.md) | 原生 compaction、旧摘要退役、手动维护与恢复 |
+| [自动与手动摘要](managed-compaction.md) | 私人原生 compaction、活动域回合摘要、旧摘要退役与维护恢复 |
 | [sleep/wake 与最小面板](sleep-wake.md) | cutoff/Dreaming/睡眠、同 Session 唤醒、overview/effectiveConfig |
 
 ## Worker 与恢复

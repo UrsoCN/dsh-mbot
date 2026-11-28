@@ -1,4 +1,4 @@
-# 主 Session 的受管理自动与手动摘要
+# 受管理对话摘要
 
 当前基线 `0.2.0-rc.1`。本模块接管 DSH 原生自动/手动 compaction 的摘要策略，与 [turn checkpoint](context-checkpoints.md) 一起审计和恢复；普通 turn 旧摘要退役、手动维护与 [sleep/wake](sleep-wake.md) 已交付。目标契约见 [Session Runtime](session-runtime.md)。
 
@@ -45,7 +45,19 @@ Agent 的共享 gate ABI 升为 2。已关闭且带共享 registry 的 ABI 1 Run
 ## 尚未完成
 
 - Worker 自动摘要、原生日志丢失及其他 Writer 契约未接齐；不能凭展示记录推定它们已静止或已完成。
-- 单私人主 Session 的 sleep/wake 已交付，见 [睡眠维护](sleep-wake.md)；额外 conversation 的可见域与逐域维护仍按 [DESIGN](../DESIGN.md#后续路线) 扩展。
+- 单私人主 Session 的 sleep/wake 已交付，见 [睡眠维护](sleep-wake.md)；额外域的独立手动 compact、sleep/wake、所有者命令和公开激活仍按 [DESIGN](../DESIGN.md#后续路线) 扩展。
+
+## 活动域回合摘要
+
+开发分支在内部原生域流程中支持活动回合摘要，包括 DSH 自动压力触发。它使用 journal v6/runtimeOwnership v5（`domain-compaction`）、`compactionPolicyVersion:2` 和摘要 envelope/proof schema 2；私人摘要仍使用 policy 1/schema 1。域 context snapshot 仍为 schema 2，必须同时声明 candidateVersion 1 与 compactionPolicyVersion 2。旧 v4 只读、v5 候选历史与恢复保留。
+
+原生范围内的实际素材必须在已验证 Git/context 回合或当前活动回合中有精确事件 hash。每条 user 输入重新校验域信封；工具限于 scoped botctl，关联原生 tool/call。`boot` 与 `view` 的文档正文排除，防止旧知识经摘要重新进入模型；私人/其他域、未审计历史和无证明旧摘要均拒绝。辅助请求只带摘要协议与 `{conversation, sources}`，其中 conversation 为完整固定 scope；来源和渲染摘要保留 adapter、senderId、requestId 与原事件位置；这些精确身份若包含现行凭据，整次摘要拒绝，不把脱敏后的身份当作原身份发布。
+
+同域同知识版本的已审计摘要可以复用；知识更新后，普通回合先通过原生 replacement 退役旧摘要，后续摘要沿原始来源重建。退役 envelope 和原 replacement 的位置关系也须核验，不能借伪造摘要扩大历史可见域。来源预算包含域包装后的完整 user JSON；模型流最多 2 MiB，输出格式、引用、项数和字数继续受校验。空 items 合法；无效输出不生成 replacement。若原生 pre-step 在领取消息前失败，消息仍留在 Inbox 等待重试，失败审计不等于该消息已经派发。
+
+原生输入/输出、策略/请求 hash、范围、replacement、知识版本和候选随本次 Git 审计封存，只有 journal 结算和 flush 后才发布 checkpoint。v6 恢复使用 `recorded-domain-compaction-v1`，不能沿用候选或只读证明；提交失败、提交后结算中断或 flush 失败仅补缺失阶段，不重复模型/summary/Git。域回复查询重新读取可达历史审计，使用官方 `foldSurface` 验证来源 cut/Inbox，再发布终态；独立 helper 复用已验证的 DSH SDK 定位器，不读取用户 profile。
+
+公开 registry 仍为 reserved，公开 beginTurn 仍拒绝域执行。目前真实 Agent/安装测试只在夹具内接通该 v6 许可；安装夹具显式关闭全局 agent-instructions，默认 profile 的私人目录指令注入仍被域闸门拒绝，需要在公开激活阶段提供每域原生配置；独立手动域 compact、sleep/wake、域维护命令和公开实体准入不属于此阶段交付。
 
 ## 验证
 

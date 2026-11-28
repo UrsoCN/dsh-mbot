@@ -36,7 +36,7 @@ export interface ContextCheckpoint {
   compactions?: CompactionProof[]
   snapshot: ({ schemaVersion: 1; visibility: 'owner-private'; knowledge: import('./turn.js').ContextKnowledge; compactionPolicyVersion?: 1 }
     | { schemaVersion: 2; candidateVersion?: 1; visibility: import('./conversation-view.js').ConversationViewScope['visibility'];
-        knowledge: import('./conversation-view.js').ConversationKnowledge; compactionPolicyVersion?: never }) & {
+        knowledge: import('./conversation-view.js').ConversationKnowledge; compactionPolicyVersion?: 2 }) & {
     kind: 'turn-input'; botId: string; sessionId: string; conversationId: string
     turn: number; runId: string; role: string; memoryCommit: string; contextEpoch: number
     sourceCut: { throughSeq: number; events: { seq: number; type: string; hash: string }[] }
@@ -45,7 +45,7 @@ export interface ContextCheckpoint {
   }
 }
 export interface CompactionProof {
-  schemaVersion: 1; compactionId: string; status: 'completed' | 'failed' | 'interrupted'; inputSeq: number
+  schemaVersion: 1 | 2; compactionId: string; status: 'completed' | 'failed' | 'interrupted'; inputSeq: number
   input: Record<string, unknown>; outputSeq?: number; output?: Record<string, unknown>
   native: { startSeq: number; endSeq: number | null; summarySeq: number | null; replacementSeq: number | null; shadowedSeqs: number[] | null }
 }

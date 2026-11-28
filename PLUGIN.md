@@ -55,11 +55,11 @@ npm run test:install
 npm run bench:runtime
 ```
 
-`npm test` 执行公开类型、串行 Host/Runtime 和 Bash 回归，普通模型请求用本地 scripted adapter。`test:install` 默认遍历四种模式，也可用 `npm run test:install -- source`（或 `tarball`、`git`、`web-tarball`）单独复跑。它先检查 node/npm/dsh/pnpm 和系统工具，再使用真实 DSH installer，在 `/tmp` 隔离 source、tarball、无开发依赖 Git fixture 与 Web tarball，验证元数据、服务/工具/命令、主 Session、事务/恢复/checkpoint、内部域 v4 只读与 v5 候选事务、域 mailbox 收信去重与模型拒绝、bin/资源及卸载；不使用真实用户 profile。安装、启动或卸载失败时输出对应日志末尾并保留原退出码，完整日志仍留在产物目录。
+`npm test` 执行公开类型、串行 Host/Runtime 和 Bash 回归，普通模型请求用本地 scripted adapter。`test:install` 默认遍历四种模式，也可用 `npm run test:install -- source`（或 `tarball`、`git`、`web-tarball`）单独复跑。它先检查 node/npm/dsh/pnpm 和系统工具，再使用真实 DSH installer，在 `/tmp` 隔离 source、tarball、无开发依赖 Git fixture 与 Web tarball，验证元数据、服务/工具/命令、主 Session、事务/恢复/checkpoint、内部域 v4 只读/v5 候选事务、v6 原生域摘要与回复历史证明、域 mailbox 收信去重与公开模型拒绝、bin/资源及卸载；不使用真实用户 profile。域摘要安装夹具显式关闭全局 agent-instructions，公开激活仍须解决默认 profile 的每域贡献者配置；私人目录指令当前会被域闸门拒绝。安装、启动或卸载失败时输出对应日志末尾并保留原退出码，完整日志仍留在产物目录。
 
 域模型测试覆盖固定视图、多轮知识更新、Runtime 重载、提交失败恢复、私人 canary、迟到 required context、scope-local 冲突、准备阶段改写、未审计历史、额外工具和审批拒绝。安装矩阵另核对域工具的实际 schema 及私人工具不可见；GUI 继续验证公开 reserved 拒绝路径。
 
-域 Dreaming 使用真实原生 Agent/内部候选桥夹具；可信 Host `ctx.mbotRuntime.dream(agent)` 执行独立模型请求、持锁 helper 写集与消费审计，`/mbot recover` 复用持久计划或结算既有提交。覆盖取消、Runtime 卸载、Git/Host SIGKILL、原生 flush、部分写入、孤立 Git 写者和篡改拒绝；安装矩阵实际调用包内服务并验证幂等。公开域准入、所有者域命令、摘要和 sleep/wake 仍待接线。契约见 [独立域 Dreaming](docs/domain-dreaming.md)。
+域 Dreaming 使用真实原生 Agent/内部候选桥夹具；可信 Host `ctx.mbotRuntime.dream(agent)` 执行独立模型请求、持锁 helper 写集与消费审计，`/mbot recover` 复用持久计划或结算既有提交。覆盖取消、Runtime 卸载、Git/Host SIGKILL、原生 flush、部分写入、孤立 Git 写者和篡改拒绝；安装矩阵实际调用包内服务并验证幂等。公开域准入、所有者域命令、独立手动 compact 和 sleep/wake 仍待接线；活动回合内摘要的 v6/policy 2 来源、恢复与测试范围见 [受管理摘要](docs/managed-compaction.md#活动域回合摘要)。契约见 [独立域 Dreaming](docs/domain-dreaming.md)。
 
 `bench:runtime` 测量 100/300/1000 轮恢复、Worker 事件与 ignored 快照；`--quick` 供 CI 冒烟。数据及局限见 [Runtime 架构与基准](docs/runtime-architecture.md)。仓库已配置 `.github/workflows/ci.yml`：Node 24.9.0 / 24 各执行串行回归与四种安装模式，安装任务显式准备 DSH `0.2.2-rc.5` 和 pnpm `12.23.0`，失败保留日志。随包镜像见 [ops/ci.yml.example](ops/ci.yml.example)，兼容范围与发布核对见 [发布检查](docs/plugin-standard-review.md)。R5 基准暂缓，不纳入本次 CI。
 

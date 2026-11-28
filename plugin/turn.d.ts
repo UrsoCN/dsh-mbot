@@ -29,6 +29,7 @@ export type RuntimeOwnership = { schemaVersion: 1; mode: 'foreground-only'; work
   | { schemaVersion: 2; mode: 'foreground-workers'; workerDepth: 1; maxWorkers: 2; tools: readonly string[]; workerTools: readonly string[] }
   | { schemaVersion: 3; mode: 'domain-foreground'; workerDepth: 0; tools: readonly ['botctl'] }
   | { schemaVersion: 4; mode: 'domain-candidates'; workerDepth: 0; tools: readonly ['botctl']; candidateVersion: 1 }
+  | { schemaVersion: 5; mode: 'domain-compaction'; workerDepth: 0; tools: readonly ['botctl']; candidateVersion: 1; compactionPolicyVersion: 2 }
 export interface ActorIdentity { readonly botId: string; readonly runId: string; readonly parentSessionId: string; readonly parentTurn: number; readonly sessionId: string; readonly role: string; readonly taskId: string; readonly actorId: string }
 export interface ActorSnapshot extends ContextSnapshot { readonly taskId: string; readonly task: string }
 export interface NativeWorkerProof {
@@ -53,12 +54,12 @@ export declare class ActorLease {
   /** Data calls drain here; the caller must also join its native Agent/tools. */
   close(): Promise<void>
 }
-export interface BeginTurnOptions { compactionPolicyVersion?: 1; runtimeOwnership?: RuntimeOwnership; botId?: string; sessionId: string; turn: number; request: string; requestIds?: string[]; /** Native claimed input, required to seal agent-runtime replies. */ messages?: readonly import('@deepseek-ai/dsh-llm').UserMessage[]; /** Admission cancellation; published work uses cancel(). */ signal?: AbortSignal; finalizationTimeoutMs?: number; writerScope?: 'data-subprocesses' | 'agent-runtime'; /** Required for agent-runtime: cancel and join the model/tools before settlement. */ onExpiry?: () => Promise<void>; onCancel?: (message: string) => Promise<void> }
+export interface BeginTurnOptions { compactionPolicyVersion?: 1 | 2; runtimeOwnership?: RuntimeOwnership; botId?: string; sessionId: string; turn: number; request: string; requestIds?: string[]; /** Native claimed input, required to seal agent-runtime replies. */ messages?: readonly import('@deepseek-ai/dsh-llm').UserMessage[]; /** Admission cancellation; published work uses cancel(). */ signal?: AbortSignal; finalizationTimeoutMs?: number; writerScope?: 'data-subprocesses' | 'agent-runtime'; /** Required for agent-runtime: cancel and join the model/tools before settlement. */ onExpiry?: () => Promise<void>; onCancel?: (message: string) => Promise<void> }
 export declare class TurnLease {
   readonly identity: TurnIdentity
   readonly snapshot: ContextSnapshot
   readonly runtimeOwnership?: Readonly<RuntimeOwnership>
-  readonly compactionPolicyVersion?: 1
+  readonly compactionPolicyVersion?: 1 | 2
   readonly transportEnded: boolean
   readonly expiresAt: number
   /** Host-only environment; private token must be redacted from tool results. */

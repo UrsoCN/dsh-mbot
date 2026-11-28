@@ -7,8 +7,10 @@ const digest = /^[a-f0-9]{64}$/u
 const gitHash = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u
 export const domainOwnership = Object.freeze({ schemaVersion: 3, mode: 'domain-foreground', workerDepth: 0, tools: Object.freeze(['botctl']) })
 export const domainCandidateOwnership = Object.freeze({ schemaVersion: 4, mode: 'domain-candidates', workerDepth: 0, tools: Object.freeze(['botctl']), candidateVersion: 1 })
+export const domainCompactionOwnership = Object.freeze({ schemaVersion: 5, mode: 'domain-compaction', workerDepth: 0,
+  tools: Object.freeze(['botctl']), candidateVersion: 1, compactionPolicyVersion: 2 })
 
-export const domainJournalVersion = ownership => validateDomainOwnership(ownership).schemaVersion === 4 ? 5 : 4
+export const domainJournalVersion = ownership => validateDomainOwnership(ownership).schemaVersion + 1
 
 export function validateDomainScope(scope) {
   if (!scope || typeof scope !== 'object' || Array.isArray(scope)
@@ -22,7 +24,8 @@ export function validateDomainScope(scope) {
 }
 
 export function validateDomainOwnership(value) {
-  if (!isDeepStrictEqual(value, domainOwnership) && !isDeepStrictEqual(value, domainCandidateOwnership)) throw new Error('Unsupported domain writer ownership contract')
+  if (!isDeepStrictEqual(value, domainOwnership) && !isDeepStrictEqual(value, domainCandidateOwnership)
+    && !isDeepStrictEqual(value, domainCompactionOwnership)) throw new Error('Unsupported domain writer ownership contract')
   return value
 }
 
@@ -30,7 +33,7 @@ export function validateDomainHeader(header) {
   const scope = validateDomainScope(header.conversation)
   validateDomainOwnership(header.runtimeOwnership)
   if (header.botId !== scope.botId || header.sessionId !== scope.sessionId || header.writerScope !== 'agent-runtime'
-    || header.compactionPolicyVersion !== undefined) throw new Error('Domain turn identity or maintenance contract is unsupported')
+    || header.compactionPolicyVersion !== header.runtimeOwnership.compactionPolicyVersion) throw new Error('Domain turn identity or maintenance contract is unsupported')
   return scope
 }
 

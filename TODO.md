@@ -12,8 +12,8 @@
 
 ## P1：对话域、消息与写者扩展
 
-- [ ] 在 [原生域上下文](docs/conversations.md#原生提示读工具与历史隔离) 基础上接通域信封的公开回合准入及实体激活；复用 conversationMailbox 和域回复证明，将当前内部模型夹具改为公开完整流程，覆盖不同用户/群/线程、跨域拒绝、重载与中断；与域维护一起验收后才开放 reserved 闸门。
-- [ ] 接通域摘要、sleep/wake、所有者域维护命令与联合恢复，验证私人任务/历史/摘要不串域，复用已实现的 [域 Dreaming 维护服务](docs/domain-dreaming.md)，完整验收后才开放额外域。
+- [ ] 在 [原生域上下文](docs/conversations.md#原生提示读工具与历史隔离) 基础上接通域信封的公开回合准入及实体激活；复用 conversationMailbox 和域回复证明，为实际 DSH profile 的 agent-instructions 等前置贡献者提供每域隔离配置（当前内部安装夹具显式关闭该全局贡献者），将当前内部模型夹具改为公开完整流程，覆盖不同用户/群/线程、跨域拒绝、重载与中断；与域维护一起验收后才开放 reserved 闸门。
+- [ ] 在已实现的 [活动域回合摘要](docs/managed-compaction.md#活动域回合摘要) 上接通独立手动域 compact、sleep/wake、所有者域维护命令与联合恢复；复用 [域 Dreaming 维护服务](docs/domain-dreaming.md)，验证 cutoff、记忆更新、睡眠收信、原 Session 唤醒及各阶段崩溃，完整验收后才开放额外域。
 - [ ] 接入真实 IM 适配器：所有者专用私聊可绑定主 Session，群/其他用户隔离；验证 QQ `@alias`、附件/路由恢复和回复不串域。
 - [ ] 实现按已验证 replyRoute 的 outbox、ack 与投递不确定状态；覆盖 IM 重试、断连和提交前/后崩溃。
 - [ ] 接入独立 Bot 的异步 peer 信封、目标权限、correlation/causation 与 hops/TTL；验证 A/B 互相请求不持锁等待。

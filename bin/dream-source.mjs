@@ -16,8 +16,8 @@ try {
     const read = at => JSON.parse(git('show', `${at}:${metaPath}`))
     const original = read(added[0]), current = read(commit)
     const domain = meta => {
-      if (meta.runtime?.journal_schema_version !== undefined && ![1, 2, 3, 4, 5].includes(meta.runtime.journal_schema_version)) throw new Error('Unknown transcript writer contract')
-      return meta.runtime?.conversation !== undefined || [4, 5].includes(meta.runtime?.journal_schema_version)
+      if (meta.runtime?.journal_schema_version !== undefined && ![1, 2, 3, 4, 5, 6].includes(meta.runtime.journal_schema_version)) throw new Error('Unknown transcript writer contract')
+      return meta.runtime?.conversation !== undefined || [4, 5, 6].includes(meta.runtime?.journal_schema_version)
         || meta.runtime?.context?.snapshot?.schemaVersion === 2 || meta.runtime?.candidates !== undefined
     }
     if (original.run_id !== path.split('/').at(-1).slice(0, -3) || current.run_id !== original.run_id) throw new Error('Managed transcript identity changed')

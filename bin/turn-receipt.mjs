@@ -15,6 +15,8 @@ import { validateDomainJournal, validateDomainScope } from '../plugin/domain-con
 import { validateDomainMessage } from '../plugin/domain-message.js'
 import { verifyCandidateAudit } from '../plugin/domain-candidates.js'
 import { nativeReply } from '../plugin/native-reply.js'
+import { readContextEvidence } from '../plugin/context-restore.js'
+import { verifyNativeContextCuts } from '../plugin/native-context.js'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const digest = value => createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(value)).digest('hex')
@@ -39,13 +41,13 @@ async function prove(input) {
     const stat = await lstat(journalPath)
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 32768) throw new Error('Unsafe turn journal')
     journal = JSON.parse(await readFile(journalPath, 'utf8'))
-    if (![1, 2, 3, 4, 5].includes(journal.schemaVersion) || journal.workspace !== workspace || typeof journal.runId !== 'string'
+    if (![1, 2, 3, 4, 5, 6].includes(journal.schemaVersion) || journal.workspace !== workspace || typeof journal.runId !== 'string'
       || !/^\d{8}T\d{6}Z-turn-[a-f0-9]{16}$/u.test(journal.runId) || !Number.isSafeInteger(journal.turn) || journal.turn < 1
       || typeof journal.botId !== 'string' || typeof journal.sessionId !== 'string' || !['data-subprocesses', 'agent-runtime'].includes(journal.writerScope)
       || !Number.isSafeInteger(journal.pid) || journal.pid < 1 || !/^\d+$/u.test(journal.pidStart)
       || !Number.isSafeInteger(journal.ownerPid) || journal.ownerPid < 0) throw new Error('Invalid turn journal')
-    if ([4, 5].includes(journal.schemaVersion)) validateDomainJournal(journal)
-    else if (journal.conversation || journal.contextHash || [3, 4].includes(journal.runtimeOwnership?.schemaVersion)) throw new Error('Domain journal cannot be downgraded')
+    if ([4, 5, 6].includes(journal.schemaVersion)) validateDomainJournal(journal)
+    else if (journal.conversation || journal.contextHash || [3, 4, 5].includes(journal.runtimeOwnership?.schemaVersion)) throw new Error('Domain journal cannot be downgraded')
     if (journal.botId === botId && journal.sessionId === sessionId && journal.turn === record.turn) {
       if (!isDeepStrictEqual(journal.conversation, conversation)) throw new Error('Domain journal ownership changed')
       let live = false
@@ -75,9 +77,9 @@ async function prove(input) {
       || !Array.isArray(meta.runtime.request_ids) || !meta.runtime.request_ids.includes(record.rpcId)) continue
     if (!meta.runtime.reply) { legacy = true; continue }
     try {
-      if (!isDeepStrictEqual(meta.runtime.conversation, conversation) || ([4, 5].includes(meta.runtime.journal_schema_version)) !== !!conversation) throw new Error('Domain audit ownership changed')
+      if (!isDeepStrictEqual(meta.runtime.conversation, conversation) || ([4, 5, 6].includes(meta.runtime.journal_schema_version)) !== !!conversation) throw new Error('Domain audit ownership changed')
       if ((conversation || meta.runtime.context) && !isDeepStrictEqual(meta.runtime.context, sealContextAudit(meta, events, workspace))) throw new Error('Request context proof contradicts native evidence')
-      if ((meta.runtime.compaction_policy_version === 1 || events.some(event => [compactInputType, compactOutputType].includes(event.type)))
+      if (([1, 2].includes(meta.runtime.compaction_policy_version) || events.some(event => [compactInputType, compactOutputType].includes(event.type)))
         && !isDeepStrictEqual(meta.runtime.compactions, sealCompactionAudit(meta, events))) throw new Error('Request compaction proof contradicts native evidence')
       verifyCandidateAudit(workspace, candidate.commit, meta, events)
       const reply = meta.runtime.reply
@@ -91,7 +93,7 @@ async function prove(input) {
         if (!isDeepStrictEqual(reply.targets?.find(item => item.rpcId === record.rpcId), native.targets.find(item => item.rpcId === record.rpcId))) throw new Error('Domain reply source changed')
       }
       if (meta.runtime.kind !== 'managed-turn' || meta.runtime.schemaVersion !== 1 || meta.runtime.writer_scope !== 'agent-runtime'
-        || ![2, 3, 4, 5].includes(meta.runtime.journal_schema_version) || meta.run_id !== metaPattern.exec(candidate.path)[1] || meta.session_id !== sessionId
+        || ![2, 3, 4, 5, 6].includes(meta.runtime.journal_schema_version) || meta.run_id !== metaPattern.exec(candidate.path)[1] || meta.session_id !== sessionId
         || meta.mode !== 'run' || typeof meta.bot !== 'string' || meta.bot === 'human' || !/^[a-z][a-z0-9_-]{0,31}$/u.test(meta.bot)
         || typeof meta.summary !== 'string' || !hashPattern.test(meta.base_head)
         || git('show', '-s', '--format=%P', candidate.commit).trim() !== meta.base_head
@@ -115,6 +117,16 @@ async function prove(input) {
   if (journalStatus === 'unverified') return pending('unverified', 'Turn journal cannot confirm settlement', audit)
   if (journal?.runId === meta.run_id) return pending(journalStatus ?? 'recovering', 'Git commit exists; turn settlement is not yet confirmed', audit)
   if (confirmation !== 'confirmed') return pending('unverified', 'Native request and ending are not durably confirmed', audit)
+  if (meta.runtime.journal_schema_version === 6) {
+    if (input.log?.session.id !== sessionId || input.log?.session.cwd !== workspace || input.log.inheritedEventCount !== 0
+      || !isDeepStrictEqual(input.log.events.filter(event => event.seq >= turn.startSeq && event.seq <= turn.endSeq
+        && (!event.ignorable || ['plugin:mbot/context-snapshot', compactInputType, compactOutputType].includes(event.type))), events)) {
+      throw new Error('Domain summary reply requires its original native history')
+    }
+    const history = await readContextEvidence(workspace, { botId, log: input.log, conversation }, { head: observedHead })
+    await verifyNativeContextCuts(input.log, history.snapshots)
+    if (!history.domainTurns.some(item => item.turn === record.turn && item.commit === candidate.commit)) throw new Error('Domain summary reply lacks its settled source audit')
+  }
   const reply = { schemaVersion: conversation ? 2 : 1, botId, sessionId, requestId: target.requestId, rpcId: record.rpcId, messageId: target.messageId,
     conversationKey: target.conversationKey, replyRoute: target.replyRoute, adapterId: target.adapterId,
     ...(conversation ? { conversationId: conversation.conversationId, visibility: conversation.visibility, accessHash: conversation.accessHash, senderId: target.senderId } : { ownerId: target.ownerId }),

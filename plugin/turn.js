@@ -232,7 +232,7 @@ export async function openTurn(mbot, root, bot, options) {
     || !Number.isSafeInteger(header.turn) || header.turn < 1 || typeof header.request !== 'string' || header.request.includes('\0')
     || header.requestIds.some(id => typeof id !== 'string' || !id || /[\0\r\n]/u.test(id))
     || !['data-subprocesses', 'agent-runtime'].includes(header.writerScope)
-    || header.compactionPolicyVersion !== undefined && (header.compactionPolicyVersion !== 1 || header.writerScope !== 'agent-runtime')
+    || header.compactionPolicyVersion !== undefined && (header.compactionPolicyVersion !== (header.conversation ? 2 : 1) || header.writerScope !== 'agent-runtime')
     || (options.onExpiry !== undefined && typeof options.onExpiry !== 'function')
     || (options.onCancel !== undefined && typeof options.onCancel !== 'function')
     || (header.writerScope === 'agent-runtime' && (!options.onExpiry || !options.onCancel))
@@ -274,7 +274,7 @@ export async function openTurn(mbot, root, bot, options) {
         || !isDeepStrictEqual(ready.snapshot?.conversation, header.conversation)) throw new Error('Installed bridge cannot preserve domain ownership')
       validateDomainKnowledge(ready.snapshot.knowledge, bot.defaultRole)
     }
-    if (header.compactionPolicyVersion === 1 && ready.compactionPolicyVersion !== 1) throw new Error('Installed turn bridge cannot seal managed compaction')
+    if (header.compactionPolicyVersion !== undefined && ready.compactionPolicyVersion !== header.compactionPolicyVersion) throw new Error('Installed turn bridge cannot seal managed compaction')
     if (header.runtimeOwnership?.schemaVersion === 2 && ready.journalSchemaVersion !== 3) throw new Error('Installed turn bridge cannot manage delegated actor permissions')
     if (ready.kind !== 'ready' || !/^[a-f0-9]{64}$/u.test(ready.token) || ready.snapshot?.workspace !== bot.workspacePath
       || !Number.isSafeInteger(ready.expiresAt) || ready.expiresAt <= Date.now()) throw new Error('Invalid managed turn admission')

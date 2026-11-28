@@ -4,7 +4,7 @@ import { botSections, reconcileContext, turnContext } from './context.js'
 import { operationalSource } from './messages.js'
 import { managedCompaction } from './compaction.js'
 import { runtimeCells as cells, gateSchemaVersion } from './runtime-cells.js'
-import { domainPresentation, maskForeignDomainContexts, validateDomainStep, validateDomainSurface, validateDomainRequest } from './domain-context.js'
+import { domainPresentation, maskForeignDomainContexts, validateDomainStep, validateDomainSurface } from './domain-context.js'
 import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -71,10 +71,10 @@ export function installGates(agent, cell) {
     }
     if (options.purpose === 'compaction' || options.purpose === 'mbot-compaction') {
       const allowMaintenance = Boolean(cell.activeMaintenanceCompaction)
-      if (state?.domainScope) throw new Error('Domain compaction requires its own managed maintenance contract')
+      if (state?.domainScope && (allowMaintenance || state.current?.lease?.compactionPolicyVersion !== 2)) throw new Error('Domain compaction requires its versioned active turn contract')
       return managedCompaction(requireState(cell, { allowMaintenance }), cell, options, next)
     }
-    if (state?.domainScope) validateDomainRequest(options, requireState(cell), turnContext(state.current))
+    if (state?.domainScope) requireState(cell)
     return state ? managedCompaction(state, cell, options, next) : next()
   }, { prepend: true })
   const layout = botSections({ role: 'chief', soul: '', protocol: '', memory: '', roleMemory: '' })

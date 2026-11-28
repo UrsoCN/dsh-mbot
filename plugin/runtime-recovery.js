@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { readonlyLegacy } from './readonly-migration.js'
 import { workerRecoveryContract, workerRecoveryInput } from './worker-recovery-proof.js'
 import { restoreContext, recoverCompactionCatalog } from './context-checkpoint.js'
-import { contextAuditEvent } from './context-state.js'
+import { contextAuditEvent, contextHash } from './context-state.js'
 import { sealCompactionAudit, verifyCompactionSources, compactInputType, compactOutputType } from './compaction-data.js'
 import { botSessionIds, conversationForSession } from './conversations.js'
 import { conversationViewScope } from './conversation-view.js'
@@ -92,7 +92,7 @@ export async function recoverRuntime(runtime, bot, journal, options) {
     if (conversation) {
       validateDomainJournal(journal)
       if (!isDeepStrictEqual(journal.conversation, conversationViewScope(conversation))) throw new Error('Recovery journal changed its persistent domain ownership')
-    } else if (journal.conversation || [4, 5].includes(journal.schemaVersion)) throw new Error('Domain recovery requires persistent conversation ownership')
+    } else if (journal.conversation || [4, 5, 6].includes(journal.schemaVersion)) throw new Error('Domain recovery requires persistent conversation ownership')
     const resolved = await awaited(options.signal, controller.resolveAgent(journal.sessionId))
     if ('error' in resolved) throw resolved.error
     const agent = resolved.agent
@@ -106,21 +106,27 @@ export async function recoverRuntime(runtime, bot, journal, options) {
       && (journal.bootId === undefined || journal.bootId === bootId)
       && states.some(state => state.current?.lease?.identity.runId === journal.runId || state.failedAuditRunId === journal.runId)
     if (journal.schemaVersion === 3) workerRecoveryContract(journal)
-    if (![4, 5].includes(journal.schemaVersion) && !captured && journal.runtimeOwnership !== undefined) validateOwnership(journal.runtimeOwnership, journal.schemaVersion === 3)
+    if (![4, 5, 6].includes(journal.schemaVersion) && !captured && journal.runtimeOwnership !== undefined) validateOwnership(journal.runtimeOwnership, journal.schemaVersion === 3)
     options.signal?.throwIfAborted()
     if (runtime.closed || runtime.ctx.mbot.closed) throw new Error('MBot Runtime closed during recovery')
     await awaited(options.signal, runtime.ctx.sessions.flush(agent.session))
     const log = await awaited(options.signal, runtime.ctx.sessionQuery.readSession(agent.id))
     const input = await recoveryInput(journal, log)
-    if (journal.compactionPolicyVersion === 1 || input.events.some(event => [compactInputType, compactOutputType].includes(event.type))) {
+    if ([1, 2].includes(journal.compactionPolicyVersion) || input.events.some(event => [compactInputType, compactOutputType].includes(event.type))) {
       const context = input.events.find(event => event.type === 'plugin:mbot/context-snapshot')
       const meta = { run_id: journal.runId, base_head: journal.baseHead, runtime: { bot_id: bot.botId, session_id: agent.id,
-        turn: journal.turn, context: context ? { snapshot: context.data } : undefined } }
+        turn: journal.turn, context: context ? { snapshot: context.data } : undefined,
+        ...(journal.conversation ? { conversation: journal.conversation, journal_schema_version: journal.schemaVersion,
+          compaction_policy_version: journal.compactionPolicyVersion } : {}) } }
       const proofs = sealCompactionAudit(meta, input.events) ?? []
-      const trusted = proofs.length ? new Map(runtime.states.get(agent)?.compactionCatalog
-        ?? await recoverCompactionCatalog(runtime, bot, agent, log)) : new Map()
+      const state = runtime.states.get(agent)
+      const detached = proofs.length && (!state?.compactionCatalog || journal.conversation && !state.domainVerifiedEvents)
+        ? await recoverCompactionCatalog(runtime, bot, agent, log, { withAuthority: true }) : undefined
+      const trusted = new Map(state?.compactionCatalog ?? detached?.catalog)
+      const authorized = journal.conversation ? new Map([...state?.domainVerifiedEvents ?? detached?.authority ?? [],
+        ...input.events.map(event => [event.seq, contextHash(event)])]) : undefined
       for (const proof of proofs) {
-        verifyCompactionSources(proof, log.events, trusted)
+        verifyCompactionSources(proof, log.events, trusted, authorized)
         trusted.set(proof.compactionId, proof)
       }
     }
@@ -140,7 +146,7 @@ export async function recoverRuntime(runtime, bot, journal, options) {
     directory = await mkdtemp('/tmp/mbot-runtime-recovery.')
     const proofFile = join(directory, 'proof.json')
     await writeFile(proofFile, JSON.stringify({ schemaVersion: 1, kind: 'runtime-quiescent', ownerPid: process.pid, ownerStart, bootId,
-      mode: journal.schemaVersion === 5 ? 'recorded-domain-candidates-v1' : journal.schemaVersion === 4 ? 'recorded-domain-v1' : journal.schemaVersion === 3 ? 'recorded-workers-v2' : captured ? 'captured-runtime' : legacyEvidence ? 'legacy-readonly' : 'recorded-foreground-v1',
+      mode: journal.schemaVersion === 6 ? 'recorded-domain-compaction-v1' : journal.schemaVersion === 5 ? 'recorded-domain-candidates-v1' : journal.schemaVersion === 4 ? 'recorded-domain-v1' : journal.schemaVersion === 3 ? 'recorded-workers-v2' : captured ? 'captured-runtime' : legacyEvidence ? 'legacy-readonly' : 'recorded-foreground-v1',
       ...(captured ? { capturedRunId: journal.runId } : {}), ...(legacyEvidence ? { evidence: legacyEvidence } : {}),
       journalHash: journalDigest(journal), ...(journal.schemaVersion === 3 ? { workers } : {}), log: { session: log.session, inheritedEventCount: log.inheritedEventCount,
         events: log.events.filter(event => event.seq >= start && event.seq <= end) }, input }), { mode: 0o600, flag: 'wx' })

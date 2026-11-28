@@ -53,7 +53,7 @@ export async function readCandidateFile(workspace, relative) {
 }
 
 export async function appendCandidate(workspace, journal, snapshot, callId, raw, clean) {
-  if (journal.schemaVersion !== 5 || snapshot.candidateVersion !== 1) throw new Error('This domain contract cannot write candidates')
+  if (![5, 6].includes(journal.schemaVersion) || snapshot.candidateVersion !== 1) throw new Error('This domain contract cannot write candidates')
   candidateText(raw); candidateText(clean)
   if (typeof callId !== 'string' || !/^[^\x00-\x1f\x7f]{1,256}$/u.test(callId)) throw new Error('Invalid candidate tool call identity')
   const path = candidatePath(journal.conversation, journal.runId)
@@ -126,7 +126,7 @@ export function sealDomainCandidates(meta, events, bytes) {
 /** Independent read proof uses the original audit commit, never current files. */
 export function verifyCandidateAudit(workspace, commit, meta, events) {
   const version = meta.runtime.journal_schema_version
-  if (version !== 5) {
+  if (![5, 6].includes(version)) {
     if (meta.runtime.candidates !== undefined) throw new Error('Candidate audit cannot be downgraded')
     return
   }

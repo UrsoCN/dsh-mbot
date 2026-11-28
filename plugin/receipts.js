@@ -30,7 +30,7 @@ export async function messageReceipt(runtime, agent, botId, rpcId, binding, conf
   const workers = await runtime.workerLogs(events)
   const child = runtime.ctx.mbot.ctx.subprocess.spawn({ argv: [process.execPath, join(packageRoot, 'bin/turn-receipt.mjs')],
     cwd: packageRoot, graceMs: 5000, stdio: { stdin: { data: JSON.stringify({ workspace: bot.workspacePath, botId, sessionId: agent.id,
-      record, turn, confirmation, events, workers, ...(conversation ? { conversation } : {}) }) },
+      record, turn, confirmation, events, workers, ...(conversation ? { conversation, log } : {}) }) },
       stdout: { maxBytes: 1600000 }, stderr: { maxBytes: 8000 } } })
   runtime.ctx.mbot.active.add(child)
   try {

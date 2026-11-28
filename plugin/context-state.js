@@ -41,12 +41,13 @@ export function validateContextSnapshot(data, seq) {
     validateDomainKnowledge(data.knowledge, data.role)
     const scope = data.knowledge.scope
     if (data.visibility !== scope.visibility || data.botId !== scope.botId || data.sessionId !== scope.sessionId
-      || data.conversationId !== scope.conversationId || data.compactionPolicyVersion !== undefined) throw new Error('Context snapshot changed its conversation scope')
+      || data.conversationId !== scope.conversationId
+      || data.compactionPolicyVersion !== undefined && (data.compactionPolicyVersion !== 2 || data.candidateVersion !== 1)) throw new Error('Context snapshot changed its conversation scope')
   }
   if ((!domain && (data?.schemaVersion !== 1 || data.visibility !== 'owner-private' || data.conversationId !== data.sessionId || data.knowledge?.schemaVersion !== 1)) || data.kind !== 'turn-input'
     || typeof data.botId !== 'string' || !data.botId || typeof data.sessionId !== 'string' || !data.sessionId
     || !Number.isSafeInteger(data.turn) || data.turn < 1
-    || data.compactionPolicyVersion !== undefined && data.compactionPolicyVersion !== 1
+    || data.compactionPolicyVersion !== undefined && data.compactionPolicyVersion !== (domain ? 2 : 1)
     || !/^\d{8}T\d{6}Z-turn-[a-f0-9]{16}$/u.test(data.runId ?? '') || !gitHash.test(data.memoryCommit ?? '')
     || !Number.isSafeInteger(data.contextEpoch) || data.contextEpoch < 1
     || !Number.isSafeInteger(data.sourceCut?.throughSeq) || data.sourceCut.throughSeq < -1 || data.sourceCut.throughSeq >= seq

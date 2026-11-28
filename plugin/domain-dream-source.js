@@ -1,9 +1,7 @@
 // Host-only Dreaming input capture. No model, worktree mutation or cursor write.
 import { isDeepStrictEqual } from 'node:util'
-import { pathToFileURL } from 'node:url'
-import { nativeSdk } from './native-storage.js'
 import { readContextEvidence } from './context-restore.js'
-import { contextSnapshotType, verifyContextCut } from './context-state.js'
+import { verifyNativeContextCuts } from './native-context.js'
 import { contextHash, contentHash, freezeContext } from './context-hash.js'
 import { contextGit } from './context-git.js'
 import { readDomainView } from './domain-view.js'
@@ -11,18 +9,6 @@ import { validateDomainScope } from './domain-contract.js'
 import { parseCandidates } from './domain-candidates.js'
 import { redactValue } from './redact.js'
 import { validateDomainBudgets } from './domain-budget.js'
-
-// DSH's installed plugin peers are resolved by its Host loader. A standalone
-// maintenance helper uses the verified SDK beside the installed dsh executable.
-// Import official foldSurface; never replace native semantics with a local fold.
-let sessionSdk
-async function nativeSessionSdk() {
-  return sessionSdk ??= import('@deepseek-ai/dsh-session').catch(async error => {
-    if (error.code !== 'ERR_MODULE_NOT_FOUND' || !error.message.includes("package '@deepseek-ai/dsh-session'")) throw error
-    const sdk = await nativeSdk()
-    return import(pathToFileURL(sdk.resolve('@deepseek-ai/dsh-session')).href)
-  })
-}
 
 export const domainDreamLimits = Object.freeze({ inputBytes: 64000, outputBytes: 131072,
   memoryLines: 150, memoryChars: 3000, soulChars: 5000, wikiLines: 200 })
@@ -70,12 +56,7 @@ export async function captureDomainDream(workspace, { scope: inputScope, role, l
   validateDomainBudgets(view.documents, budget)
   const restored = await readContextEvidence(workspace, { botId: scope.botId, log, conversation: scope },
     { head: view.head, requireSettled: true, includeAudits: true })
-  const { foldSurface } = await nativeSessionSdk()
-  for (const reference of restored.snapshots) {
-    const event = log.events[reference.seq]
-    if (event?.type !== contextSnapshotType || contextHash(event.data) !== reference.hash) throw new Error('Dreaming context snapshot changed')
-    verifyContextCut(event.data, log.events, foldSurface(log.events.slice(0, event.data.sourceCut.throughSeq + 1)).nodes)
-  }
+  await verifyNativeContextCuts(log, restored.snapshots)
   // Unknown/uncommitted turns cannot disappear behind a later incremental cut.
   const audited = new Set(restored.audits.map(entry => entry.meta.runtime.turn))
   if (log.events.some(event => event.type === 'turn/start' && !audited.has(event.data.turn))) {
@@ -84,7 +65,7 @@ export async function captureDomainDream(workspace, { scope: inputScope, role, l
   const candidates = []
   for (const audit of restored.audits) {
     const meta = audit.meta
-    if (meta.runtime.journal_schema_version !== 5 || meta.outcome !== 'completed' || meta.success !== true) continue
+    if (![5, 6].includes(meta.runtime.journal_schema_version) || meta.outcome !== 'completed' || meta.success !== true) continue
     if (meta.bot !== role) throw new Error('Domain Dreaming candidate role changed; migrate explicitly')
     if (!meta.runtime.candidates.count) continue
     // readContextEvidence already checked native dispatch, result, redactions,

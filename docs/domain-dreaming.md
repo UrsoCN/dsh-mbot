@@ -10,7 +10,7 @@
 
 - Bot/conversation/Session、来源 key、visibility、权限 hash 必须一致。日志从 seq 0 连续排列，不继承其他 Session；活动回合、未知/未提交回合及待结算 turn journal 均拒绝。
 - 与 checkpoint 共用 `plugin/context-restore.js`：检查原审计 commit、父 HEAD、版本化 outcome、域知识与 snapshot 链、原生 tool-call/dispatch/result 和候选 blob。读取禁用 Git replace；候选不会被当前文件或展示卡片替代。
-- 使用官方 `foldSurface` 重建各 snapshot 的原生来源 cut，再核验 Inbox 原始字节。只接收 journal v5 中 `success=true/outcome=completed` 的候选，且每条必须有成功原生回执。失败/取消候选保留审计，但不自动输入模型；v4 只读回合继续参与历史证明，不产生候选。
+- 使用官方 `foldSurface` 重建各 snapshot 的原生来源 cut，再核验 Inbox 原始字节。只接收 journal v5/v6 中 `success=true/outcome=completed` 的候选，且每条必须有成功原生回执。失败/取消候选保留审计，但不自动输入模型；v4 只读回合继续参与历史证明，不产生候选。
 - 输入只包含显式发布的域文档和选中候选。私人任务、历史、摘要与未列入清单的文件不进入模型请求。协议、SOUL 和候选中的文字都是引用数据，不能改变本次维护的权限。
 - 文档和旧候选按当前凭据规则重新脱敏。身份/路径若含凭据则拒绝，避免改写来源。发生脱敏的文档只读，防止模型用掩码覆盖它没见过的原内容。
 
@@ -77,4 +77,4 @@
 
 维护专项覆盖无效输出、用户取消、Runtime 卸载等待、晚到 Inbox、计划/提交响应丢失、回执 flush 失败、实际 Git 提交前后 SIGKILL、真实部分写入、整个 Host SIGKILL 后冷恢复、孤立 Git 子写者持锁、CLI mutation/resume 拒绝、checkpoint 改写、重新计算 hash 后的派生写集篡改与未知文件修改拒绝。源码/tarball/Git/Web tarball 安装夹具实际调用包内维护服务并验证消费链与重复无模型调用。
 
-这些测试不代表公开域实体、域摘要、sleep/wake 或真实 API 验收完成；公开域仍 reserved。具体通过结果与保留的失败证据见 [发布说明](../RELEASE_NOTE.md)。
+这些测试不代表公开域实体、独立手动域 compact、sleep/wake 或真实 API 验收完成；公开域仍 reserved。具体通过结果与保留的失败证据见 [发布说明](../RELEASE_NOTE.md)。

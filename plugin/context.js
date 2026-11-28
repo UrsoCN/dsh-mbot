@@ -84,8 +84,9 @@ export async function reconcileContext(ctx, agent, assembly, record, signal) {
         const parsed = parseManagedSummaryMessage(event)
         if (!parsed || parsed.knowledgeVersion === currentKnowledgeVersion || parsed.retired === true) continue
         const retiredPayload = {
-          schemaVersion: 1,
+          schemaVersion: parsed.schemaVersion,
           visibility: parsed.visibility ?? 'owner-private',
+          ...(parsed.conversation ? { conversation: parsed.conversation } : {}),
           botId: parsed.botId,
           sessionId: parsed.sessionId,
           knowledgeVersion: currentKnowledgeVersion,

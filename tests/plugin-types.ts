@@ -59,13 +59,27 @@ declare const contextSnapshot: runtime.ContextCheckpoint['snapshot']
 if (contextSnapshot.schemaVersion === 2) {
   const domainKnowledge: plugin.ConversationKnowledge = contextSnapshot.knowledge
   const candidateVersion: 1 | undefined = contextSnapshot.candidateVersion
+  const domainCompactionPolicy: 2 | undefined = contextSnapshot.compactionPolicyVersion
+  void domainCompactionPolicy
   void candidateVersion
   const domainId: string = domainKnowledge.scope.conversationId
   void domainId
 } else {
   const privateKnowledgeVersion: 1 = contextSnapshot.knowledge.schemaVersion
+  const privateCompactionPolicy: 1 | undefined = contextSnapshot.compactionPolicyVersion
+  void privateCompactionPolicy
   void privateKnowledgeVersion
 }
+declare const ownership: import('../plugin/turn.js').RuntimeOwnership
+if (ownership.schemaVersion === 5) {
+  const mode: 'domain-compaction' = ownership.mode
+  const candidate: 1 = ownership.candidateVersion
+  const policy: 2 = ownership.compactionPolicyVersion
+  void [mode, candidate, policy]
+}
+declare const compaction: runtime.CompactionProof
+const compactionVersion: 1 | 2 = compaction.schemaVersion
+void compactionVersion
 const compactedResult = ctx.mbotRuntime.compact(managedAgent)
 const dreamedResult: Promise<runtime.DomainDreamResult> = ctx.mbotRuntime.dream(managedAgent, { timeoutMs: 30000 })
 void dreamedResult

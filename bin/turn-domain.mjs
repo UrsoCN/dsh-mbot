@@ -20,7 +20,7 @@ try {
   if (mode === '--validate-header') {
     const header = await json(file)
     if (header.conversation !== undefined) validateDomainHeader(header)
-    else if ([3, 4].includes(header.runtimeOwnership?.schemaVersion)) throw new Error('Domain writer contract requires conversation identity')
+    else if ([3, 4, 5].includes(header.runtimeOwnership?.schemaVersion)) throw new Error('Domain writer contract requires conversation identity')
   } else if (mode === '--snapshot') {
     const header = await json(file), scope = validateDomainHeader(header)
     const [commit, role, ...values] = args
@@ -45,10 +45,10 @@ try {
     validateDomainKnowledge(snapshot.knowledge, journal.role)
     if (snapshot.candidateVersion !== journal.runtimeOwnership.candidateVersion) throw new Error('Candidate capability cannot be downgraded')
     if (mode === '--candidate-path') {
-      if (journal.schemaVersion !== 5) throw new Error('Readonly domain has no candidate path')
+      if (![5, 6].includes(journal.schemaVersion)) throw new Error('Readonly domain has no candidate path')
       process.stdout.write(candidatePath(journal.conversation, journal.runId) + '\n')
     } else if (mode === '--guard') {
-      if (journal.schemaVersion !== 5 || args[0] !== candidatePath(journal.conversation, journal.runId)) throw new Error('Write is outside the domain candidate scope')
+      if (![5, 6].includes(journal.schemaVersion) || args[0] !== candidatePath(journal.conversation, journal.runId)) throw new Error('Write is outside the domain candidate scope')
       if (contextGit(workspace, '--no-replace-objects', '--literal-pathspecs', 'ls-tree', '-z', journal.baseHead, '--', args[0]).length) throw new Error('Candidate path existed before this turn')
       const bytes = await readCandidateFile(workspace, args[0])
       const events = (await readFile(args[1], 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line))

@@ -85,6 +85,15 @@
 - 实际安装暴露夹具原生消息缺 `stream`、独立 helper 无法按 Host loader 解析 DSH peer，以及探针缺 `sessionQuery` inject，均已修正。helper 通过既有固定版本 SDK 定位器加载官方 `foldSurface`，不执行用户 profile；四类安装已通过（`/tmp/mbot-plugin-install.IFg3pP`）。前三次失败产物 `/tmp/mbot-plugin-install.IqmaEs`、`/tmp/mbot-plugin-install.YDZAxd`、`/tmp/mbot-plugin-install.VJDDjd` 保留。
 - 最后复核补齐基线 `write-tree/status` 子进程的双锁继承，恢复 helper 退出也纳入原生维护生命周期；类型与 22 项域专项通过（`/tmp/dsh-mbot-domain-maintenance-final-scope2.log`），覆盖孤立索引写入和引用更新期间恢复拒绝、退出后单次结算。最终源码/tarball/Git/Web tarball 四类安装复验通过（`/tmp/mbot-plugin-install.XGLNtM`、`/tmp/dsh-mbot-domain-maintenance-install-final.log`）。362 条文档链接、包资源、语法及 `git diff --check` 通过。本阶段没有新增命令/UI，未运行 Chromium、真实 API 或 R5。
 
+### 活动域回合摘要与恢复
+
+- 内部域事务新增 journal v6/runtimeOwnership v5、compactionPolicyVersion 2，兼容 v4 只读和 v5 候选历史。原生压力触发、范围、工具配对和 replacement 保留；辅助请求只取已审计域历史与本轮来源，携带完整 scope 和发送者，排除 boot/view 文档正文。摘要复用绑定知识版本，普通回合在知识更新后退役，下一次沿原始来源重建。契约见 [活动域回合摘要](docs/managed-compaction.md#活动域回合摘要)。
+- 原生/Git/context 封存 policy/request/output hash、来源及候选；v6 恢复使用独立证明，不降为候选/只读契约。提交失败、Git 已提交但结算丢失、flush 失败和 Runtime 模块替换均单次恢复。回复查询对 v6 重验完整历史与官方原生 fold；独立 helper 共享 SDK 定位器。输入预算覆盖域包装，输出流限额 2 MiB，身份命中凭据（含模型期间新注册）时拒绝生成摘要。
+- Node 24.9.0 完整 Host/Runtime 首轮 293 项通过、1 项真实 API 跳过、1 项旧前台恢复测试因不可检查的 `/proc` PID 3567500 拒绝。确认 PID 退出后，15 项专项全部通过，原现场 HEAD/工作树/journal 指纹未变；64 组 Bash 全部通过。最后新增身份凭据检查后，16 项域摘要专项及类型检查通过，覆盖 v5→v6 历史、空/非法输出、预算临界、跨域/无证明摘要拒绝、取消/晚到 Inbox、v6 候选 Dreaming 取材和恢复。日志 `/tmp/dsh-mbot-domain-compaction-full.log`、`/tmp/dsh-mbot-domain-compaction-final-scope.log`、`/tmp/dsh-mbot-domain-compaction-final-scope3.log`、`/tmp/dsh-mbot-domain-compaction-bash.log`；原现场摘要 `/tmp/dsh-mbot-domain-compaction-refusal.json`。
+- 安装验收暴露夹具的 maxTokens、消息钩子及 Cordis scoped 服务注入问题，已修正。完整 profile 的 agent-instructions 会注入私人目录指令，生产域闸门正确拒绝；当前域模型安装夹具显式关闭该全局贡献者，默认 profile 的每域配置列入公开激活待办。此前失败产物和诊断日志保留在 `/tmp/mbot-plugin-install.Hl2XIE`、`On64SM`、`ibXfsK`、`OfQM2W`、`JbPJJd`、`ahbi74`、`lWPMp4`、`pjoQBo`、`G4nEZ1`、`MfvTfR`；Web 单模式最终通过 `/tmp/mbot-plugin-install.vy1LGf`。
+- 最终 tarball/source/Git/Web tarball 四类安装全部通过，实际执行 v6 原生摘要、来源审计与独立回复 helper（`/tmp/mbot-plugin-install.zpcnCf`、`/tmp/dsh-mbot-domain-compaction-install-verified.log`）。368 条本地文档链接、包资源、类型、Node/Bash 语法与 `git diff --check` 通过。
+- 公开 registry/准入继续 reserved；独立手动域 compact、sleep/wake、所有者域命令与公开实体激活仍未完成。未更改包版本/标签，未运行 Chromium、真实 API 或 R5。
+
 ## 0.2.0-rc.1（2026-11-28）
 
 标签 `v0.2.0-rc.1`，单实例持久运行预发布里程碑，包含 R1–R4 和 R5 首批热点优化。

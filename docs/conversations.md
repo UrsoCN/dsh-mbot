@@ -61,7 +61,7 @@ const receipt = await mailbox.receipt(platformEventId)
 
 mailbox 复用 DSH followup/Inbox、原生日志投影和 flush，不增加消费者或持久队列。`confirmed` 只证明 flush；失败返回 `unconfirmed`，重试原 ID 复用原 MessageId，不追加唤醒消息。reserved 域暂不处理这些输入；查询返回 queued。原生队列编辑不能保留旧信封指纹篡改正文，冲突后拒绝重试/查询；Bot 退役保留原生数据但撤销能力。
 
-内部 v4/v5 域事务已可封存域回复目标，查询返回 schemaVersion 2 的回答信封，包含 conversationId、可见性、权限 hash 和 senderId。只有原生结束事件、精确目标、可达 Git 审计、context snapshot v2 与 journal 已结算且 flush 确认一致时才返回 final。缺失域身份、跨域/跨路线、未确认落盘及篡改证据均不释放回答；这一步由内部桥夹具验收，尚无公开域模型执行入口。它不向 IM/peer 投递，也未实现外部 ack/outbox。
+内部 v4/v5/v6 域事务已可封存域回复目标，查询返回 schemaVersion 2 的回答信封，包含 conversationId、可见性、权限 hash 和 senderId。只有原生结束事件、精确目标、可达 Git 审计、context snapshot v2 与 journal 已结算且 flush 确认一致时才返回 final。缺失域身份、跨域/跨路线、未确认落盘及篡改证据均不释放回答；这一步由内部桥夹具验收，尚无公开域模型执行入口。它不向 IM/peer 投递，也未实现外部 ack/outbox。
 
 ## 显式域资料视图
 
@@ -97,7 +97,7 @@ const historical = await ctx.mbot.inspectConversationView(botId, record.source, 
 
 视图的 `knowledge.schemaVersion=2` 绑定 Bot/conversation/Session、来源 key、可见性与许可 hash、角色、清单 blob/hash，以及按用途和顺序排列的资料 blob/hash。普通 Git HEAD、私人文件或其他域变化不会自行推进本域知识版本；本域正文、清单或许可变化会更新版本。内部域事务通过下述 context snapshot v2 将知识版本封存到原生/Git 证明；单独的视图检查仍不构成事务证明。既有私人主 Session 的知识与快照保留 v1。
 
-`inspectConversationView` 只返回 commit、文件身份、hash 和字节数，不返回正文，不创建 Agent、lease 或数据提交，也不改变 `reserved`。内部 `readConversationView` 返回冻结的原始资料；读工具通过 `conversationViewDocument` 仅从已捕获的清单取正文，不能自由读取工作树。内部数据桥已提供脱敏/预算检查后的固定快照读取，下述原生工具复用同一快照；公开准入、域摘要与 sleep/wake 接齐之前，公开域闸门继续拒绝执行。
+`inspectConversationView` 只返回 commit、文件身份、hash 和字节数，不返回正文，不创建 Agent、lease 或数据提交，也不改变 `reserved`。内部 `readConversationView` 返回冻结的原始资料；读工具通过 `conversationViewDocument` 仅从已捕获的清单取正文，不能自由读取工作树。内部数据桥已提供脱敏/预算检查后的固定快照读取，下述原生工具复用同一快照；公开准入、独立手动域 compact 与 sleep/wake 接齐之前，公开域闸门继续拒绝执行。
 
 ## 内部域事务与 checkpoint
 
@@ -110,7 +110,7 @@ const historical = await ctx.mbot.inspectConversationView(botId, record.source, 
 - 原生 `plugin:mbot/context-snapshot` 的 schemaVersion 2 绑定持久 conversationId、knowledge v2、原生有序来源 cut/Inbox 输入和前序 checkpoint。同一次 Git 审计封存域身份与 context；成功域回合不得没有 snapshot，已捕获的失败/取消回合也不能删掉证明或降为私人 v1。
 - 恢复要求 Host 原生所有权核验及 `recorded-domain-v1` proof，检查 registry 域归属、原 journal/私有 ledger/context hash、原生事件和 Git 审计；使用原始受限 guard，保持单次提交/结算与 PAUSED，不运行模型。Runtime 重载后可恢复 checkpoint，输入继续留在同一 reserved Session 的 Inbox。
 
-域回复使用独立 conversationMailbox，不能改用 ownerMailbox。可信 Host 可调用独立域 Dreaming 维护服务；当前不支持实际 IM/peer/outbox、域 Worker、自动/手动摘要或 sleep/wake。实际域激活必须在这些所需契约及来源准入接齐后验收，不能用旧私人接口代替。
+域回复使用独立 conversationMailbox，不能改用 ownerMailbox。可信 Host 可调用独立域 Dreaming 维护服务；活动回合内摘要另由下述 v6 契约提供；当前不支持实际 IM/peer/outbox、域 Worker、独立手动 compact 或 sleep/wake。实际域激活必须在这些所需契约及来源准入接齐后验收，不能用旧私人接口代替。
 
 ## 域候选事务
 
@@ -124,7 +124,15 @@ const historical = await ctx.mbot.inspectConversationView(botId, record.source, 
 
 候选是待审查建议。文件留存不证明回合成功，也不证明内容真实；失败/取消回合可保留已验证候选并明确保留原 outcome，后续独立域 Dreaming 只自动接收完成回合，其他状态须复核。普通候选工具不直接改 MEMORY/wiki 或知识版本；消费和记忆合并仅由独立域 Dreaming 维护事务执行。私人 Dreaming 排除域 transcript（含旧 pending）且不扫描候选目录；分类依据原始添加 commit 的审计，当前 metadata 改写不能扩大可见域。
 
-公开域仍为 reserved，候选流程只在内部原生夹具中接通。[独立域 Dreaming](domain-dreaming.md) 已实现完成候选取材、无工具模型、持久逐行写集/消费审计和中断恢复。域摘要、sleep/wake、所有者域命令和公开准入接齐后，才联合验收实体激活。
+公开域仍为 reserved，候选流程只在内部原生夹具中接通。[独立域 Dreaming](domain-dreaming.md) 已实现完成候选取材、无工具模型、持久逐行写集/消费审计和中断恢复。独立手动域 compact、sleep/wake、所有者域命令和公开准入接齐后，才联合验收实体激活。
+
+## 活动域回合摘要契约
+
+开发分支的 journal v6/runtimeOwnership v5 在候选能力上增加 `mode: 'domain-compaction'`、`compactionPolicyVersion:2`。header、私有 journal、原生 context snapshot v2 和 Git 审计绑定同一版本，不通过删除字段或使用旧候选/只读 proof 降级。旧 v4/v5 的原生历史、候选和恢复保持兼容。
+
+同一回合可由原生压力策略触发摘要：MBot 仅接管辅助摘要内容，保留原生范围、工具配对和 replacement。域信封和每条来源必须属于已审计历史或当前回合；辅助请求携带完整域身份与发送者标注，boot/view 文档正文不作为摘要素材，私人/其他域/未审计摘要拒绝。知识更新先退役旧摘要，再从原始来源生成新摘要。详见 [活动域回合摘要](managed-compaction.md#活动域回合摘要)。
+
+恢复使用 `recorded-domain-compaction-v1`，联合验证来源链后补齐原 Git/journal/flush；回复查询对 v6 回合也重验完整历史和官方原生 fold。摘要失败发生于原生领取消息之前时，原消息仍 queued，不能伪造已完成回复。持久登记和公开模型准入仍为 reserved，独立手动 compact、sleep/wake 与公开域命令尚待接通。
 
 ## 原生提示、读工具与历史隔离
 
@@ -132,11 +140,11 @@ const historical = await ctx.mbot.inspectConversationView(botId, record.source, 
 
 DSH `0.2.2-rc.5` 在原生 step 内再次执行 `refreshContext`，仅过滤 assemble 返回值不足以隔离 required provider。Runtime 用官方 Agent-scoped 空 context 覆盖已观察到的外来 provider；掩码随 Agent 保留，Runtime 重载可继续使用。最终 `llm/stream` 验证原生请求标记、Session/surface、原始事件投影、消息与工具历史；迟到 required context、输入改写、外来工具/PTC 或额外消息拒绝，普通模型请求不在中间件中改写。
 
-`domain-tools.js` 按契约安装独立 botctl schema：v4 只含 `boot`/`view`，v5 另含本域 `remember`，同时限制继承的工具。每次执行核对持久域归属、本轮 lease 和精确参数，再走原生 sandboxPolicy/approval。`boot` 只能选当前角色；`view` 只能读快照清单内的路径，不能传宿主目录或私人路径，候选写入也只能走版本化 remember。scope-local 工具不受 DSH inherited restriction 约束，因此最终 schema 仍须精确核验。
+`domain-tools.js` 按契约安装独立 botctl schema：v4 只含 `boot`/`view`，v5/v6 另含本域 `remember`，同时限制继承的工具。每次执行核对持久域归属、本轮 lease 和精确参数，再走原生 sandboxPolicy/approval。`boot` 只能选当前角色；`view` 只能读快照清单内的路径，不能传宿主目录或私人路径，候选写入也只能走版本化 remember。scope-local 工具不受 DSH inherited restriction 约束，因此最终 schema 仍须精确核验。
 
 历史 user/assistant/tool 事件须来自本轮原生记录或已经 Git/context 联合验证的回合；不收养预先写入的私人历史，也不继承父 Session。旧派生系统/运行上下文通过原生 surface replacement 退役，原始日志保留。恢复时从 snapshot 捕获的 Inbox cut 取原消息并验 hash；准入失败而尚无 user/message 的回合也能验证，展示消息不能替代原输入字节。准备阶段失败保留未派发输入；最终模型检查发生在原生派发后时，保留真实失败终态，不伪造 queued 状态。
 
-当前测试夹具只在测试内接入内部 `openTurn` 并放行内存测试状态，使用真实原生 Agent、工具、审计、持久化与公开恢复接口验证链路；持久 registry 始终为 reserved。该夹具不构成公开激活接口。域 compaction 明确拒绝；可信 Host 的 `runtime.dream` 使用独立维护契约，不放行普通业务闸门。
+当前测试夹具只在测试内接入内部 `openTurn` 并放行内存测试状态，使用真实原生 Agent、工具、审计、持久化与公开恢复接口验证链路；持久 registry 始终为 reserved。该夹具不构成公开激活接口。v4/v5 域 compaction 拒绝，v6 仅允许活动域回合内的原生摘要；可信 Host 的 `runtime.dream` 使用独立维护契约，不放行普通业务闸门。
 
 ## 持久化、执行与退役
 
@@ -159,5 +167,7 @@ registry v3 增加顶层 `conversations`，记录 schemaVersion 1。读取 v1/v2
 - 域桥测试覆盖固定快照/只读命令、私人路径拒绝、越权写入回滚、取消计数、正文脱敏、合并记忆预算、原生/Git checkpoint 及中断单次结算；原生 Agent 测试通过公开恢复接口核验重载后的持久域身份、checkpoint 和 Inbox。安装矩阵实际执行包内 v4 只读与 v5 候选桥，公开域执行仍拒绝。
 - 内部原生域模型夹具覆盖 boot/view、多轮知识更新、重载、提交失败后的单次恢复与续聊；私人 canary、迟到 required context、scope-local 冲突、输入改写、额外工具、未审计历史与审批拒绝均有反向验收。安装矩阵核对实际域 schema 和私人 Bash/文件/派活工具不可见；同一私人 Agent 的 Worker 开关往返切换继续通过。
 - 候选测试覆盖原生写入/回复/重载、v4 历史升级、正文脱敏、重试冲突、字节预算、非法路径/文件、伪造来源与已回执候选丢失回滚、Git 提交失败后的单次恢复、取消计数和旧恢复证明拒绝；私人 Dreaming 排除新域 transcript 与旧 pending，并拒绝通过修改 metadata 重新分类。
+
+活动域摘要另覆盖原生压力触发、工具配对、boot/view 排除、发送者、重复摘要、知识更新退役、预算/非法输出/空摘要、取消与晚到 Inbox、v6 候选 Dreaming 取材，以及提交/结算/flush 中断后的单次恢复。
 
 上述验收证明预留拒绝边界与内部域事务，不代表已完成实际域模型对话、候选治理、IM、peer 或 outbox。具体运行结果记入 [RELEASE_NOTE](../RELEASE_NOTE.md)，剩余执行事项见 [TODO](../TODO.md)。

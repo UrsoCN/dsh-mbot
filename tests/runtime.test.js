@@ -44,11 +44,11 @@ import { ipcLocation, profileLocation, requestHost, maxFrameBytes } from '../plu
 import { readonlyLegacy } from '../plugin/readonly-migration.js'
 import { recoveryInput } from '../plugin/recovery-proof.js'
 import { openTurn } from '../plugin/turn.js'
-import { domainOwnership, domainCandidateOwnership } from '../plugin/domain-contract.js'
+import { domainOwnership, domainCandidateOwnership, domainCompactionOwnership } from '../plugin/domain-contract.js'
 import { conversationViewScope } from '../plugin/conversation-view.js'
 import { captureContext } from '../plugin/context-checkpoint.js'
 import { contextSnapshotType, contextHash, contextAuditEvent } from '../plugin/context-state.js'
-import { compactInputType, compactOutputType, summaryPurpose } from '../plugin/compaction-data.js'
+import { compactInputType, compactOutputType, summaryPurpose, summarySources, verifyCompactionSources, domainHistoryAuthority, sealCompactionAudit } from '../plugin/compaction-data.js'
 import { domainCandidateToolSchema, domainToolSchema, registerDomainBotctl } from '../plugin/domain-tools.js'
 import { captureDomainDream } from '../plugin/domain-dream-source.js'
 import { domainDreamRequest, validateDomainDreamPlan } from '../plugin/domain-dream-plan.js'
@@ -228,7 +228,7 @@ async function domainNativeFixture(t, script, options = {}) {
   const begin = ctx.mbot.beginTurn.bind(ctx.mbot)
   await assert.rejects(begin({ sessionId: agent.id, turn: 1, request: 'public remains blocked' }), /Reserved conversation/u)
   ctx.mbot.beginTurn = request => request.sessionId !== agent.id ? begin(request)
-    : openTurn(ctx.mbot, mbot.packageRoot, bot, { ...request, conversation: scope, runtimeOwnership: domainCandidateOwnership, compactionPolicyVersion: undefined })
+    : openTurn(ctx.mbot, mbot.packageRoot, bot, { ...request, conversation: scope, runtimeOwnership: options.domainCompaction ? domainCompactionOwnership : domainCandidateOwnership, compactionPolicyVersion: options.domainCompaction ? 2 : undefined })
   const openFixtureGate = () => {
     const state = ctx.mbotRuntime.states.get(agent)
     state.conversation = Object.freeze({ ...state.conversation, state: 'fixture-only' })
@@ -1286,6 +1286,254 @@ test('missing native backends are isolated per Bot Agent and survive Runtime han
   await ctx.mbotRuntime.attach(second.agent, { botId: other.botId })
   assert.equal(runtimeCells.get(agent).compactionFiber, first)
   assert.equal(runtimeCells.get(second.agent).compactionFiber, secondFiber)
+})
+
+test('domain compaction seals scoped native sources, reuses audited summaries and retires them after domain knowledge changes', { timeout: 90000 }, async t => {
+  let steps = 0, summaries = 0, reference
+  const f = await domainNativeFixture(t, request => {
+    if (request.purpose === summaryPurpose) {
+      summaries++
+      const input = JSON.parse(request.messages[1].content[0].text), sources = input.sources
+      assert.deepEqual(input.conversation, f.scope)
+      assert.equal(request.tools, undefined); assert.equal(request.messages.length, 2)
+      assert.doesNotMatch(JSON.stringify(request.messages), /PRIVATE_|DOMAIN_REFERENCE_CANARY|Published SOUL/u)
+      assert.equal(sources.some(source => source.derivedFrom), summaries === 2)
+      const original = sources.find(source => source.sender?.senderId === 'alice' || source.senders?.some(sender => sender.senderId === 'alice'))
+      assert.ok(original)
+      return response(JSON.stringify({ items: [{ text: 'Alice requested reference work; completion is a model claim.', sourceEventSeqs: original.sourceEventSeqs }] }))
+    }
+    if (++steps === 1) return response('', { name: 'botctl', args: { action: 'boot', bot: 'chief' } })
+    if (steps === 2) return response('', { name: 'botctl', args: { action: 'view', path: reference } })
+    if (steps === 3) return response('', { name: 'botctl', args: { action: 'remember', text: 'Unconfirmed scoped candidate' } })
+    return response('model report '.repeat(1500))
+  }, { compaction: true, domainCompaction: true })
+  const { ctx, ws, agent, mailbox, scope } = f
+  reference = f.policy.references[0]
+  await writeFile(join(ws, reference), 'DOMAIN_REFERENCE_CANARY\n')
+  git(ws, 'add', reference); git(ws, 'commit', '-m', 'human: publish a domain reference')
+  const send = async (requestId, text) => { await mailbox().send({ requestId, text }); await settle(ctx, agent) }
+  await send('domain-original', 'Alice original request ' + 'reference data '.repeat(1000))
+  await send('domain-compact-1', 'compact: first scoped summary')
+  const first = (await ctx.mbotRuntime.checkpoint(agent)).compactions[0]
+  assert.equal(first.schemaVersion, 2); assert.equal(first.status, 'completed')
+  assert.deepEqual(first.input.conversation, scope)
+  const checkpoint = await ctx.mbotRuntime.checkpoint(agent)
+  const meta = JSON.parse(git(ws, 'show', `${checkpoint.commit}:${checkpoint.meta}`))
+  assert.equal(meta.runtime.journal_schema_version, 6); assert.equal(meta.runtime.compaction_policy_version, 2)
+  assert.equal(checkpoint.snapshot.compactionPolicyVersion, 2)
+  assert.equal(JSON.parse(first.output.rendered.split('\n').slice(1).join('\n')).items[0].senders[0].senderId, 'alice')
+  assert.equal((await mailbox().receipt('domain-compact-1')).result.status, 'completed')
+  await send('domain-compact-2', 'compact: reuse scoped summary')
+  const second = (await ctx.mbotRuntime.checkpoint(agent)).compactions[0]
+  assert.deepEqual(second.input.reusedSummaries, [first.compactionId])
+  const reuseLog = await ctx.sessionQuery.readSession(agent.id)
+  const reuseAuthority = domainHistoryAuthority(reuseLog.events, [{ startSeq: 0, endSeq: reuseLog.events.at(-1).seq }])
+  for (const untrusted of [undefined, { ...first, schemaVersion: 1 }, { ...first, input: { ...first.input, conversation: { ...scope, conversationId: 'foreign-domain' } } }]) {
+    assert.throws(() => verifyCompactionSources(second, reuseLog.events, new Map(untrusted ? [[first.compactionId, untrusted]] : []), reuseAuthority), /unaudited or foreign/u)
+  }
+  await f.owner.dispose(); await ctx.plugin(await replacementRuntime(), { workers: false }); f.openFixtureGate()
+  assert.equal((await ctx.mbotRuntime.checkpoint(agent)).compactions[0].compactionId, second.compactionId)
+  await writeFile(join(ws, f.policy.memory[0]), 'Updated domain memory.\n')
+  git(ws, 'add', f.policy.memory[0]); git(ws, 'commit', '-m', 'human: change published domain knowledge')
+  await send('domain-after-memory', 'ordinary domain turn retires old summaries')
+  const surface = await ctx.sessionQuery.readSurface(agent.id)
+  assert.ok(surface.events.some(event => event.type === 'user/message' && event.data.content.some(block => block.text?.startsWith('Earlier MBot conversation summary retired'))))
+  await send('domain-compact-3', 'compact: derive under new domain knowledge')
+  const third = (await ctx.mbotRuntime.checkpoint(agent)).compactions[0]
+  assert.deepEqual(third.input.reusedSummaries, []); assert.notEqual(third.input.knowledgeVersion, first.input.knowledgeVersion)
+  assert.equal(summaries, 3)
+  assert.doesNotMatch(JSON.stringify(f.requests), /PRIVATE_/u)
+  const capture = await captureDomainDream(ws, { scope, role: 'chief', log: await ctx.sessionQuery.readSession(agent.id), head: git(ws, 'rev-parse', 'HEAD') })
+  assert.equal(capture.input.sources.length, 1)
+  assert.equal(capture.input.sources[0].text, 'Unconfirmed scoped candidate')
+  const read = ctx.sessionQuery.readSession.bind(ctx.sessionQuery)
+  ctx.sessionQuery.readSession = async id => {
+    const log = structuredClone(await read(id))
+    if (id === agent.id) log.events.find(event => event.type === 'user/message' && event.data.source?.mbot).data.content[0].text = 'forged historical input'
+    return log
+  }
+  try { assert.equal((await mailbox().receipt('domain-compact-3')).result.final, false) }
+  finally { ctx.sessionQuery.readSession = read }
+  assert.equal((await mailbox().receipt('domain-compact-3')).result.final, true)
+})
+
+test('domain compaction upgrades an audited candidate Session without replacing its v5 history', { timeout: 30000 }, async t => {
+  const options = { compaction: true }
+  let steps = 0
+  const f = await domainNativeFixture(t, request => {
+    if (request.purpose === summaryPurpose) {
+      const { sources } = JSON.parse(request.messages[1].content[0].text)
+      return response(JSON.stringify({ items: [{ text: 'Prior domain request.', sourceEventSeqs: sources[0].sourceEventSeqs }] }))
+    }
+    return ++steps === 1 ? response('', { name: 'botctl', args: { action: 'remember', text: 'v5 retained candidate' } }) : response('report '.repeat(1500))
+  }, options)
+  await f.mailbox().send({ requestId: 'v5-source', text: 'original '.repeat(1500) }); await settle(f.ctx, f.agent)
+  const prior = await f.ctx.mbotRuntime.checkpoint(f.agent)
+  const original = git(f.ws, 'show', `${prior.commit}:${prior.meta}`)
+  assert.equal(JSON.parse(original).runtime.journal_schema_version, 5)
+  options.domainCompaction = true
+  await f.mailbox().send({ requestId: 'v6-summary', text: 'compact: upgrade summary contract' }); await settle(f.ctx, f.agent)
+  const checkpoint = await f.ctx.mbotRuntime.checkpoint(f.agent)
+  assert.equal(checkpoint.compactions[0].status, 'completed')
+  assert.equal(git(f.ws, 'show', `${prior.commit}:${prior.meta}`), original)
+  assert.equal((await f.mailbox().receipt('v5-source')).result.status, 'completed')
+  assert.equal((await f.mailbox().receipt('v6-summary')).result.status, 'completed')
+  const capture = await captureDomainDream(f.ws, { scope: f.scope, role: 'chief', log: await f.ctx.sessionQuery.readSession(f.agent.id) })
+  assert.equal(capture.input.sources[0].text, 'v5 retained candidate')
+})
+
+test('domain compaction runs under native pressure and retains scoped tool pairing', { timeout: 30000 }, async t => {
+  let steps = 0
+  const f = await domainNativeFixture(t, request => {
+    if (request.purpose === summaryPurpose) {
+      const { sources } = JSON.parse(request.messages[1].content[0].text)
+      const source = sources.find(item => item.sourceKinds.includes('tool-result'))
+      assert.ok(source); assert.doesNotMatch(JSON.stringify(request.messages), /PRIVATE_|Published SOUL/u)
+      return response(JSON.stringify({ items: [{ text: 'A scoped candidate was recorded.', sourceEventSeqs: source.sourceEventSeqs }] }))
+    }
+    return ++steps === 1 ? response('', { name: 'botctl', args: { action: 'remember', text: 'group candidate' } }) : response('report '.repeat(12000))
+  }, { compaction: 'automatic', domainCompaction: true })
+  await f.mailbox().send({ requestId: 'pressure-source', text: 'reference input '.repeat(3000) }); await settle(f.ctx, f.agent)
+  await f.mailbox().send({ requestId: 'pressure-next', text: 'ordinary next message' }); await settle(f.ctx, f.agent)
+  const proof = (await f.ctx.mbotRuntime.checkpoint(f.agent)).compactions[0]
+  assert.equal(proof.status, 'completed')
+  const log = await f.ctx.sessionQuery.readSession(f.agent.id)
+  assert.ok(proof.native.shadowedSeqs.includes(log.events.find(event => event.type === 'tool/result').seq))
+  assert.ok(proof.native.shadowedSeqs.includes(log.events.find(event => event.type === 'assistant/message' && event.data.message.content.some(block => block.type === 'tool-call')).seq))
+  assert.equal((await f.mailbox().receipt('pressure-next')).result.status, 'completed')
+  const authority = domainHistoryAuthority(log.events, [{ startSeq: 0, endSeq: log.events.at(-1).seq }])
+  assert.throws(() => verifyCompactionSources(proof, log.events, new Map(), new Map()), /authority/u)
+  const foreign = structuredClone(log.events)
+  foreign.find(event => event.type === 'user/message' && event.data.source?.mbot).data.source.mbot.conversationId = 'foreign-domain'
+  assert.throws(() => verifyCompactionSources(proof, foreign, new Map(), domainHistoryAuthority(foreign, [{ startSeq: 0, endSeq: foreign.at(-1).seq }])))
+  const checkpoint = await f.ctx.mbotRuntime.checkpoint(f.agent)
+  const meta = JSON.parse(git(f.ws, 'show', `${checkpoint.commit}:${checkpoint.meta}`))
+  meta.runtime.journal_schema_version = 5; meta.runtime.compaction_policy_version = undefined
+  assert.throws(() => sealCompactionAudit(meta, log.events), /versioned turn audit/u)
+})
+
+test('domain compaction cancellation joins the summary writer and preserves late Inbox', { timeout: 30000 }, async t => {
+  const entered = Promise.withResolvers(), released = Promise.withResolvers()
+  const f = await domainNativeFixture(t, async request => {
+    if (request.purpose === summaryPurpose) {
+      entered.resolve()
+      await new Promise(resolve => request.signal.addEventListener('abort', resolve, { once: true }))
+      await delay(50); released.resolve(); throw request.signal.reason
+    }
+    return response('reference report '.repeat(1500))
+  }, { compaction: true, domainCompaction: true })
+  await f.mailbox().send({ requestId: 'cancel-source', text: 'source '.repeat(1500) }); await settle(f.ctx, f.agent)
+  const before = git(f.ws, 'rev-parse', 'HEAD')
+  await f.mailbox().send({ requestId: 'cancel-summary', text: 'compact: cancel' }); await entered.promise
+  await f.mailbox().send({ requestId: 'cancel-late', text: 'queued after compaction started' })
+  const record = f.ctx.mbotRuntime.states.get(f.agent).current
+  const stopping = f.ctx.mbotRuntime.stop(f.agent)
+  await released.promise; await stopping
+  assert.equal(record.calls.size, 0); assert.equal(record.result.outcome, 'cancelled')
+  assert.equal(record.result.failureCountEffect, 'preserve')
+  assert.ok(f.agent.inbox.nextTurn.some(input => input.content[0].text === 'queued after compaction started'))
+  assert.equal(git(f.ws, 'rev-list', '--count', `${before}..HEAD`), '1')
+  const meta = JSON.parse(git(f.ws, 'show', `HEAD:${record.result.meta}`))
+  assert.equal(meta.runtime.compactions[0].native.replacementSeq, null)
+  assert.equal((await f.mailbox().receipt('cancel-summary')).result.status, 'cancelled')
+})
+
+for (const variant of ['invalid-source', 'tool-output', 'stream-budget', 'input-budget', 'sensitive-attribution', 'late-sensitive-attribution', 'empty']) {
+  test(`domain compaction validates ${variant} and leaves a recoverable audited outcome`, { timeout: 30000 }, async t => {
+    const f = await domainNativeFixture(t, async request => {
+      if (request.purpose !== summaryPurpose) return response('reference report '.repeat(1500))
+      if (variant === 'late-sensitive-attribution') {
+        await writeFile(join(f.ws, '.env'), 'TEST_API_KEY=validation-source\n')
+        const { sources } = JSON.parse(request.messages[1].content[0].text)
+        return response(JSON.stringify({ items: [{ text: 'User requested work.', sourceEventSeqs: sources[0].sourceEventSeqs }] }))
+      }
+      if (variant === 'tool-output') return response('', { name: 'botctl', args: { action: 'remember', text: 'forbidden' } })
+      if (variant === 'stream-budget') return response('x'.repeat(2 * 1024 * 1024))
+      return response(JSON.stringify({ items: variant === 'empty' ? [] : [{ text: 'unauthorized', sourceEventSeqs: [9999999] }] }))
+    }, { compaction: true, domainCompaction: true, ...(variant === 'input-budget' ? { compactMaxBytes: 4096 } : {}) })
+    await f.mailbox().send({ requestId: 'validation-source', text: 'original '.repeat(1500) }); await settle(f.ctx, f.agent)
+    if (variant === 'sensitive-attribution') await writeFile(join(f.ws, '.env'), 'TEST_API_KEY=validation-source\n')
+    await f.mailbox().send({ requestId: 'validation-summary', text: 'compact: validate output' }); await settle(f.ctx, f.agent)
+    const proof = (await f.ctx.mbotRuntime.checkpoint(f.agent)).compactions[0]
+    assert.equal(proof.schemaVersion, 2)
+    assert.equal(proof.status, variant === 'empty' ? 'completed' : 'failed')
+    if (variant !== 'empty') assert.equal(proof.native.replacementSeq, null)
+    if (['input-budget', 'sensitive-attribution'].includes(variant)) {
+      assert.equal(proof.input.mode, 'rejected')
+      assert.equal(f.requests.filter(request => request.purpose === summaryPurpose).length, 0)
+    }
+    const receipt = await f.mailbox().receipt('validation-summary')
+    // Native pre-step failure preserves the unclaimed message for retry.
+    assert.equal(receipt.result.final, variant === 'empty', JSON.stringify(receipt))
+    assert.equal(receipt.result.status, variant === 'empty' ? 'completed' : 'queued')
+  })
+}
+
+test('domain compaction rejects the scope envelope at the input budget boundary and still seals rejection', { timeout: 30000 }, async t => {
+  const f = await domainNativeFixture(t, () => response('reference report '.repeat(1500)), { compaction: true, domainCompaction: true })
+  await f.mailbox().send({ requestId: 'envelope-source', text: 'source '.repeat(1500) }); await settle(f.ctx, f.agent)
+  const log = await f.ctx.sessionQuery.readSession(f.agent.id), surface = await f.ctx.sessionQuery.readSurface(f.agent.id)
+  const first = surface.events.find(event => event.type === 'user/message' && event.data.source?.mbot)
+  const last = surface.events.findLast(event => event.type === 'assistant/message')
+  const span = surface.events.filter(event => event.seq >= first.seq && event.seq <= last.seq).map(event => event.seq)
+  const state = f.ctx.mbotRuntime.states.get(f.agent)
+  const data = summarySources(log.events, span, new Map(), state.checkpoint.snapshot.knowledge.version, f.scope, state.domainVerifiedEvents)
+  f.ctx.mbotRuntime.compactMaxBytes = Buffer.byteLength(JSON.stringify(data.sources)) + 1
+  await f.mailbox().send({ requestId: 'envelope-summary', text: 'compact: envelope budget' }); await settle(f.ctx, f.agent)
+  const proof = (await f.ctx.mbotRuntime.checkpoint(f.agent)).compactions[0]
+  assert.equal(proof.input.mode, 'rejected'); assert.equal(proof.status, 'failed')
+  assert.equal(f.requests.filter(request => request.purpose === summaryPurpose).length, 0)
+  assert.equal((await f.mailbox().receipt('envelope-summary')).result.status, 'queued')
+})
+
+for (const crash of [undefined, 'commit', 'settlement']) {
+  test(`domain compaction recovers once after ${crash ?? 'failed commit'} and Runtime replacement`, { timeout: 60000 }, async t => {
+    const f = await failedRuntime(t, { domain: true, crash, text: 'compact: interrupted audit',
+      fixture: { compaction: true, domainCompaction: true }, script: request => {
+        if (request.purpose !== summaryPurpose) return response('recoverable report '.repeat(1500))
+        const { sources } = JSON.parse(request.messages[1].content[0].text)
+        return response(JSON.stringify({ items: [{ text: 'User requested work.', sourceEventSeqs: sources[0].sourceEventSeqs }] }))
+      }, prepare: async fixture => {
+        await fixture.mailbox().send({ requestId: 'recovery-source', text: 'source '.repeat(1500) }); await settle(fixture.ctx, fixture.agent)
+      } })
+    assert.equal(f.journal.schemaVersion, 6); assert.equal(f.journal.compactionPolicyVersion, 2)
+    const head = git(f.ws, 'rev-parse', 'HEAD'), count = f.requests.length
+    await f.owner.dispose(); await f.ctx.plugin(await replacementRuntime(), { workers: false })
+    const recovered = await recoverNativeTurn(f.ctx, { botId: f.bot.botId })
+    assert.equal(recovered.success, true); assert.equal(f.requests.length, count)
+    assert.equal(crash ? git(f.ws, 'rev-parse', 'HEAD') : git(f.ws, 'rev-list', '--count', `${head}..HEAD`), crash ? head : '1')
+    const proof = (await f.ctx.mbotRuntime.checkpoint(f.agent)).compactions[0]
+    assert.equal(proof.status, 'completed'); assert.equal(proof.schemaVersion, 2)
+    const mailbox = f.ctx.mbotRuntime.conversationMailbox(f.agent, { ...f.registration.source, senderId: 'alice', replyRoute: f.registration.replyRoute })
+    assert.equal((await mailbox.receipt('runtime-recover-request')).result.status, 'completed')
+    assert.equal((await recoverNativeTurn(f.ctx, { botId: f.bot.botId })).needed, false)
+    assert.equal((await f.ctx.mbotRuntime.status(f.agent)).state, 'reserved')
+  })
+}
+
+test('domain compaction repairs committed summary flush without model or Git duplication', { timeout: 30000 }, async t => {
+  const f = await domainNativeFixture(t, request => {
+    if (request.purpose !== summaryPurpose) return response('report '.repeat(1500))
+    const { sources } = JSON.parse(request.messages[1].content[0].text)
+    return response(JSON.stringify({ items: [{ text: 'User requested work.', sourceEventSeqs: sources[0].sourceEventSeqs }] }))
+  }, { compaction: true, domainCompaction: true })
+  await removalController(f.ctx, f.agent)
+  await f.mailbox().send({ requestId: 'flush-source', text: 'source '.repeat(1500) }); await settle(f.ctx, f.agent)
+  const previous = await f.ctx.mbotRuntime.checkpoint(f.agent), flush = f.ctx.sessions.flush.bind(f.ctx.sessions)
+  let fail = true
+  f.ctx.sessions.flush = async session => {
+    if (fail && f.ctx.mbotRuntime.states.get(f.agent).current?.result?.head) { fail = false; throw new Error('domain summary flush failure') }
+    return flush(session)
+  }
+  await f.mailbox().send({ requestId: 'flush-summary', text: 'compact: flush failure' }); await f.agent.whenIdle()
+  await assert.rejects(f.ctx.mbotRuntime.settled(f.agent), /flush/u)
+  assert.equal(f.ctx.mbotRuntime.states.get(f.agent).checkpoint.commit, previous.commit)
+  const head = git(f.ws, 'rev-parse', 'HEAD'), count = f.requests.length
+  f.ctx.sessions.flush = flush
+  assert.equal((await recoverNativeTurn(f.ctx, { botId: f.bot.botId })).receiptRepaired, true)
+  assert.equal((await f.ctx.mbotRuntime.checkpoint(f.agent)).compactions[0].status, 'completed')
+  assert.equal((await f.mailbox().receipt('flush-summary')).result.final, true)
+  assert.equal(git(f.ws, 'rev-parse', 'HEAD'), head); assert.equal(f.requests.length, count)
 })
 
 test('managed native compaction binds attributed sources, replacement and Git checkpoint without copying persona', { timeout: 30000 }, async t => {
@@ -2591,7 +2839,7 @@ const privateRoute = { visibility: 'owner-private', adapterId: 'test-tg', ownerI
 const mainMailbox = (ctx, agent, changes = {}) => ctx.mbotRuntime.ownerMailbox(agent, { ...privateRoute, ...changes })
 
 async function failedRuntime(t, options = {}) {
-  const fixture = await app(t, options.script ?? (() => response('recover this native answer')), { ...options.fixture, main: true })
+  const fixture = await (options.domain ? domainNativeFixture : app)(t, options.script ?? (() => response('recover this native answer')), { ...options.fixture, main: true })
   await removalController(fixture.ctx, fixture.agent)
   await options.prepare?.(fixture)
   const spawn = fixture.ctx.subprocess.spawn.bind(fixture.ctx.subprocess)
@@ -2609,12 +2857,13 @@ async function failedRuntime(t, options = {}) {
   await chmod(join(shim, executable), 0o700)
   fixture.ctx.subprocess.spawn = spec => spec.argv[0].endsWith('/bin/mbot-turn')
     ? spawn({ ...spec, env: { ...spec.env, PATH: `${shim}:${spec.env.PATH}` } }) : spawn(spec)
-  await mainMailbox(fixture.ctx, fixture.agent).send({ requestId: 'runtime-recover-request', text: 'audit interrupted' })
+  const mailbox = options.domain ? fixture.mailbox() : mainMailbox(fixture.ctx, fixture.agent)
+  await mailbox.send({ requestId: 'runtime-recover-request', text: options.text ?? 'audit interrupted' })
   await fixture.agent.whenIdle()
   await assert.rejects(fixture.ctx.mbotRuntime.settled(fixture.agent))
   fixture.ctx.subprocess.spawn = spawn
   const journal = JSON.parse(await readFile(join(fixture.ws, '.mbot/runs/active-turn.json'), 'utf8'))
-  return { ...fixture, journal, mailbox: mainMailbox(fixture.ctx, fixture.agent) }
+  return { ...fixture, journal, mailbox }
 }
 
 function workerRecoveryScript({ fault = false } = {}) {

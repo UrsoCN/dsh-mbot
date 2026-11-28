@@ -27,11 +27,11 @@ if (headerFile === '--seal-meta') {
     if (header.compactionPolicyVersion !== undefined) meta.runtime.compaction_policy_version = header.compactionPolicyVersion
     const context = sealContextAudit(meta, events, process.argv[6])
     if (context) meta.runtime.context = context
-    if (meta.runtime.journal_schema_version === 5) {
+    if ([5, 6].includes(meta.runtime.journal_schema_version)) {
       const bytes = await readCandidateFile(process.argv[6], candidatePath(header.conversation, meta.run_id))
       meta.runtime.candidates = sealDomainCandidates(meta, events, bytes)
     }
-    const compactions = header.compactionPolicyVersion === 1 || events.some(event => [compactInputType, compactOutputType].includes(event.type))
+    const compactions = [1, 2].includes(header.compactionPolicyVersion) || events.some(event => [compactInputType, compactOutputType].includes(event.type))
       ? sealCompactionAudit(meta, events) : undefined
     if (compactions) meta.runtime.compactions = compactions
   }
