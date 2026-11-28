@@ -2111,6 +2111,37 @@ test('management diagnostics observe missing, archived and mismatched native ent
   await assert.rejects(inspectBot(host, bot, controller.signal), /cancel diagnostic/)
 })
 
+test('0.1 data repo import preserves custom roles/protocols and data-subprocesses recovery works without native Session', async t => {
+  const { buildGolden01Repo } = await import('./fixtures/core-compat/golden-repo.js')
+  const { ctx, owner } = await app(t)
+  const goldenWs = join(root, `golden-01-import-${++seq}`)
+  await mkdir(goldenWs, { recursive: true })
+  buildGolden01Repo(goldenWs, {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'golden import', GIT_AUTHOR_EMAIL: 'golden@example.invalid',
+    GIT_COMMITTER_NAME: 'golden import', GIT_COMMITTER_EMAIL: 'golden@example.invalid',
+  })
+  const origAgents = await readFile(join(goldenWs, 'AGENTS.md'), 'utf8')
+  const origResearcher = await readFile(join(goldenWs, 'bots/researcher/SOUL.md'), 'utf8')
+  await configEditor(ctx, owner, goldenWs)
+  const bot = await ctx.mbot.importBot(goldenWs, { name: 'Legacy 0.1 Bot', defaultRole: 'researcher' })
+  assert.equal(bot.defaultRole, 'researcher')
+  assert.equal(bot.mainSessionId, null)
+  assert.equal(await readFile(join(goldenWs, 'AGENTS.md'), 'utf8'), origAgents)
+  assert.equal(await readFile(join(goldenWs, 'bots/researcher/SOUL.md'), 'utf8'), origResearcher)
+  // Run a data-subprocesses turn and recover it after interruption with zero native Session present.
+  const lease = await ctx.mbot.beginTurn({ botId: bot.botId, sessionId: 'missing-native-session', turn: 1, request: 'decoupled recovery' })
+  assert.equal((await lease.execute('botctl', ['board', 'add', 'decoupled recovery task', '--owner', 'researcher'])).exitCode, 0)
+  lease.child.stdin.end()
+  await lease.child.done
+  const recovered = await ctx.mbot.recoverTurn({ botId: bot.botId })
+  assert.equal(recovered.kind, 'recovered')
+  assert.equal(recovered.needed, true)
+  assert.match(await readFile(join(goldenWs, 'BOARD.md'), 'utf8'), /decoupled recovery task/u)
+  assert.equal(await readFile(join(goldenWs, 'AGENTS.md'), 'utf8'), origAgents)
+  assert.equal(await readFile(join(goldenWs, 'bots/researcher/SOUL.md'), 'utf8'), origResearcher)
+})
+
 test('init revision fence retains initialized data when another client changes the registry before save', async t => {
   const { ctx, ws, owner } = await app(t)
   const editor = await configEditor(ctx, owner, ws)

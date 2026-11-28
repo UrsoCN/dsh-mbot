@@ -16,13 +16,15 @@ test('release artifact binds exact tag and lock, checks package resources and ha
     GIT_AUTHOR_EMAIL: 'release@example.invalid', GIT_COMMITTER_EMAIL: 'release@example.invalid', npm_config_cache: join(root, 'npm-cache') }
   delete env.GIT_CONFIG_COUNT
   const git = (...args) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd: repo, env, encoding: 'utf8', stdio: 'pipe' }).trim()
-  const pkg = { name: 'dsh-mbot', version: '0.2.0-rc.1', files: ['*.md', 'LICENSE', 'plugin', 'bin', 'docs', 'templates', 'cordis.patch.yml'],
+  const pkg = { name: 'dsh-mbot', version: '0.2.0-rc.1', files: ['*.md', 'LICENSE', 'plugin', 'core', 'skills', 'bin', 'docs', 'templates', 'cordis.patch.yml'],
     scripts: { prepack: 'exit 91' } }
   const lock = { name: pkg.name, version: pkg.version, lockfileVersion: 3, packages: { '': { name: pkg.name, version: pkg.version } } }
   await writeFile(join(repo, 'package.json'), JSON.stringify(pkg))
   await writeFile(join(repo, 'package-lock.json'), JSON.stringify(lock))
   for (const file of ['README.md', 'TODO.md', 'DESIGN.md', 'PLUGIN.md', 'RELEASE_NOTE.md', 'AGENTS.md', 'LICENSE',
     'plugin/index.js', 'plugin/index.d.ts', 'plugin/runtime.js', 'plugin/runtime.d.ts', 'plugin/client.js', 'plugin/ipc.js',
+    'core/repo/index.js', 'core/workspace/config.js', 'core/transaction/outcome.js', 'core/maintenance/index.js',
+    'skills/mbot/SKILL.md',
     'bin/mbot', 'bin/botctl', 'cordis.patch.yml', 'templates/workspace/AGENTS.md', 'docs/README.md']) {
     await mkdir(dirname(join(repo, file)), { recursive: true }); await writeFile(join(repo, file), 'Release fixture\n')
   }

@@ -36,6 +36,8 @@ if (packs.length !== 1 || pack.name !== pkg.name || pack.version !== pkg.version
 const paths = new Map(pack.files.map(file => [file.path, file]))
 for (const file of ['package.json', 'README.md', 'TODO.md', 'DESIGN.md', 'PLUGIN.md', 'RELEASE_NOTE.md', 'AGENTS.md', 'LICENSE',
   'plugin/index.js', 'plugin/index.d.ts', 'plugin/runtime.js', 'plugin/runtime.d.ts', 'plugin/client.js', 'plugin/ipc.js',
+  'core/repo/index.js', 'core/workspace/config.js', 'core/transaction/outcome.js', 'core/maintenance/index.js',
+  'skills/mbot/SKILL.md',
   'bin/mbot', 'bin/botctl', 'cordis.patch.yml', 'templates/workspace/AGENTS.md', 'docs/README.md']) {
   if (!paths.has(file)) throw new Error(`Required release file is missing: ${file}`)
 }

@@ -20,6 +20,8 @@ import { snapshotIgnoredFiles, runGuard, recordViolation } from '../core/transac
 import { captureSecrets, scrubValue, renderAudit } from '../core/transaction/render.js'
 import { executeBotctlInProcess } from '../core/transaction/botctl-exec.js'
 import { archiveTranscripts, runRepoGc, updateWorkspaceConfig } from '../core/maintenance/index.js'
+import { readDomainView } from '../core/conversation/profile.js'
+import { buildGolden01Repo, addGoldenDomainView } from './fixtures/core-compat/golden-repo.js'
 import { readManagedOutcome, createManagedOutcome } from '../core/transaction/outcome.js'
 import { computeExecutionFault, computeManagedOutcome, createManagedMeta } from '../plugin/dsh-adapter/turn-outcome.js'
 import { probeHostCapabilities, VERIFIED_DSH_VERSIONS } from '../plugin/dsh-adapter/compat.js'
@@ -492,6 +494,59 @@ test('core maintenance handles transcript monthly archiving, git gc, and atomic 
   assert.equal(reset.changed, true)
   assert.equal(reset.effective.MBOT_TIMEOUT.value, 300)
   assert.equal(reset.effective.MBOT_TIMEOUT.source, 'default')
+})
+
+test('golden 0.1/rc.1/dev repository fixture preserves custom roles/protocols through read, write, archive, domain view, and guard', async t => {
+  const dir = await mkdtemp('/tmp/mbot-golden-compat.')
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const ws = join(dir, 'ws')
+  const env = { ...process.env, DSH_HOME: join(dir, 'dsh'), XDG_CONFIG_HOME: join(dir, 'xdg'),
+    GIT_AUTHOR_NAME: 'golden tests', GIT_AUTHOR_EMAIL: 'golden@example.invalid',
+    GIT_COMMITTER_NAME: 'golden tests', GIT_COMMITTER_EMAIL: 'golden@example.invalid' }
+  for (const key of [...Object.keys(workspaceDefaults), 'MBOT_WS', 'MBOT_RUN_ID']) delete env[key]
+
+  buildGolden01Repo(ws, env)
+  const originalAgents = await readFile(join(ws, 'AGENTS.md'), 'utf8')
+  const originalResearcherSoul = await readFile(join(ws, 'bots/researcher/SOUL.md'), 'utf8')
+  const originalMemory = await readFile(join(ws, 'MEMORY.md'), 'utf8')
+
+  // 1. Load & lint 0.1 repo without modifying custom roles/protocols
+  const loaded = loadWorkspace({ cliWorkspace: ws, frameworkRoot: root, env })
+  assert.equal(loaded.config.MBOT_TIMEOUT, 240)
+  assert.equal(loaded.config.MBOT_BOARD_MAX_LINES, 100)
+  assert.equal(lintWorkspace(ws, loaded.config).ok, true)
+
+  // 2. Boot custom 0.1 role and verify task ID sequence respects archived 001 + active 002 -> next is 003
+  const boot = renderBootContext(ws, 'researcher', { taskId: '002' })
+  assert.match(boot, /User-defined custom role from 0\.1/u)
+  const addRes = await executeBotctlInProcess({ workspace: ws, args: ['board', 'add', 'Post-upgrade task', '--owner', 'researcher'], frameworkRoot: root, env })
+  assert.equal(addRes.exitCode, 0, addRes.stderr)
+  assert.equal(addRes.stdout.trim(), '003')
+
+  // 3. Domain VIEW.json reads only published domain/shared docs and never leaks private 0.1 MEMORY.md
+  const domain = addGoldenDomainView(ws, env, {
+    botId: 'bot-00000000-0000-4000-8000-000000000010',
+    conversationId: 'conversation-00000000-0000-4000-8000-000000000020',
+    conversationKey: `domain:${'c'.repeat(64)}`,
+    sessionId: 'session-00000000-0000-4000-8000-000000000030',
+    accessHash: 'd'.repeat(64),
+  })
+  const view = readDomainView(ws, domain.head, domain.scope, 'chief')
+  assert.equal(view.documents.length, 4)
+  assert.ok(!JSON.stringify(view).includes('Custom 0.1 long-term fact'))
+
+  // 4. Transcript archiving + config edit preserve all custom 0.1 roles, SOUL, AGENTS, and MEMORY verbatim
+  const archived = await archiveTranscripts(ws, { beforeMonth: '2026-11', env })
+  assert.deepEqual(archived.movedDays, ['2026-08-10'])
+  await updateWorkspaceConfig(ws, { MBOT_WIKI_MAX_LINES: 250 }, { env })
+  assert.equal(await readFile(join(ws, 'AGENTS.md'), 'utf8'), originalAgents)
+  assert.equal(await readFile(join(ws, 'bots/researcher/SOUL.md'), 'utf8'), originalResearcherSoul)
+  assert.equal(await readFile(join(ws, 'MEMORY.md'), 'utf8'), originalMemory)
+  assert.equal(lintWorkspace(ws, loadWorkspace({ cliWorkspace: ws, frameworkRoot: root, env }).config).ok, true)
+
+  // 5. Verify packaged mbot skill exists and has valid frontmatter
+  const skill = await readFile(join(root, 'skills/mbot/SKILL.md'), 'utf8')
+  assert.match(skill, /^---\nname: mbot\ndescription: /u)
 })
 
 test('core remains independent of the Host and SDK', async () => {

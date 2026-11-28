@@ -47,7 +47,9 @@ const pack = JSON.parse(readFileSync(process.argv[1], "utf8"))[0];
 const byPath = new Map(pack.files.map(file => [file.path, file]));
 const required = [
   "DESIGN.md", "PLUGIN.md", "RELEASE_NOTE.md", "TODO.md",
-  "docs/README.md", "docs/archive/0.1-acceptance.md", "docs/managed-compaction.md", "docs/sleep-wake.md", "docs/core-refactor-plan.md",
+  "skills/mbot/SKILL.md",
+  "docs/README.md", "docs/archive/0.1-acceptance.md", "docs/archive/legacy-migration.md", "docs/archive/runtime-handoff.md",
+  "docs/managed-compaction.md", "docs/sleep-wake.md", "docs/core-refactor-plan.md",
   "templates/workspace/gitignore", "templates/workspace/.mbot/config",
   "plugin/index.js", "plugin/index.d.ts", "plugin/client.js", "plugin/client.d.ts",
   "plugin/runtime.js", "plugin/runtime.d.ts", "plugin/ipc.js", "plugin/ipc.d.ts", "plugin/ipc-protocol.js",
