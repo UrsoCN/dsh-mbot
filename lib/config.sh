@@ -4,26 +4,16 @@ mbot_error() { printf 'mbot: %s\n' "$*" >&2; return 1; }
 mbot_line() { [[ -n $1 && $1 != *$'\n'* && $1 != *$'\r'* ]]; }
 mbot_config_file() { printf '%s/mbot/config\n' "${XDG_CONFIG_HOME:-$HOME/.config}"; }
 
-# Config is data: no source, interpolation, escapes or command substitution.
+# Temporary data-only bridge to the shared Node parser. Never source/eval output.
 mbot_read_config() {
-  local file=$1 scope=$2 line key value
-  [[ -f $file ]] || return 0
-  while IFS= read -r line || [[ -n $line ]]; do
-    [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
-    [[ $line =~ ^([A-Z_]+)=(.*)$ ]] || { mbot_error "invalid config line in $file"; return 1; }
-    key=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
-    if [[ $scope == user ]]; then
-      [[ $key == MBOT_WS ]] || { mbot_error "unknown user config key: $key"; return 1; }
-    else
-      case $key in
-        MBOT_MEMORY_MAX_LINES|MBOT_MEMORY_MAX_CHARS|MBOT_SOUL_MAX_CHARS|MBOT_WIKI_MAX_LINES|MBOT_BOARD_MAX_LINES|MBOT_TIMEOUT|MBOT_DREAM_MAX_BYTES|MBOT_GRANTS|MBOT_DSH|MBOT_PUSH_AFTER_DREAM|MBOT_PUSH_TIMEOUT) ;;
-        *) mbot_error "unknown workspace config key: $key"; return 1 ;;
-      esac
-    fi
-    if [[ $value == \"*\" || $value == \'*\' ]]; then value=${value:1:${#value}-2}; fi
-    [[ $value != *$'\r'* ]] || { mbot_error "config must use LF: $file"; return 1; }
-    [[ -v $key ]] || printf -v "$key" '%s' "$value"
-  done < "$file"
+  local key i field
+  local -a values=()
+  while IFS= read -r -d '' field; do values+=("$field"); done < <(node "$MBOT_ROOT/bin/mbot-config.mjs" read "$1" "$2")
+  ((${#values[@]} > 0)) && [[ ${values[-1]} == MBOT_CONFIG_OK && $((${#values[@]} % 2)) == 1 ]] || return 1
+  for ((i=0; i<${#values[@]}-1; i+=2)); do
+    key=${values[i]}
+    [[ -v $key ]] || printf -v "$key" '%s' "${values[i+1]}"
+  done
 }
 
 mbot_workspace_path() {
@@ -90,14 +80,17 @@ mbot_load_workspace() {
   for rel in .mbot/config AGENTS.md MEMORY.md BOARD.md tasks/_template.md wiki/_index.md; do
     [[ -f $(mbot_path "$rel") ]] || { mbot_error "workspace file missing: $rel"; return 1; }
   done
-  mbot_read_config "$MBOT_WS/.mbot/config" workspace
-  : "${MBOT_MEMORY_MAX_LINES:=150}" "${MBOT_MEMORY_MAX_CHARS:=3000}" "${MBOT_SOUL_MAX_CHARS:=5000}"
-  : "${MBOT_WIKI_MAX_LINES:=200}" "${MBOT_BOARD_MAX_LINES:=80}" "${MBOT_TIMEOUT:=300}"
-  : "${MBOT_DREAM_MAX_BYTES:=64000}" "${MBOT_GRANTS:=}" "${MBOT_DSH:=dsh}"
-  : "${MBOT_PUSH_AFTER_DREAM:=0}" "${MBOT_PUSH_TIMEOUT:=30}"
-  [[ $MBOT_PUSH_AFTER_DREAM == 0 || $MBOT_PUSH_AFTER_DREAM == 1 ]] || { mbot_error 'MBOT_PUSH_AFTER_DREAM must be 0 or 1'; return 1; }
-  for key in MBOT_MEMORY_MAX_LINES MBOT_MEMORY_MAX_CHARS MBOT_SOUL_MAX_CHARS MBOT_WIKI_MAX_LINES MBOT_BOARD_MAX_LINES MBOT_TIMEOUT MBOT_DREAM_MAX_BYTES MBOT_PUSH_TIMEOUT; do
-    [[ ${!key} =~ ^[1-9][0-9]{0,8}$ ]] || { mbot_error "$key must be a positive integer"; return 1; }
+  local i field
+  local -a values=()
+  while IFS= read -r -d '' field; do values+=("$field"); done < <(
+    # Export only in the bridge subshell, including caller-local overrides.
+    export MBOT_MEMORY_MAX_LINES MBOT_MEMORY_MAX_CHARS MBOT_SOUL_MAX_CHARS
+    export MBOT_WIKI_MAX_LINES MBOT_BOARD_MAX_LINES MBOT_TIMEOUT MBOT_DREAM_MAX_BYTES
+    export MBOT_GRANTS MBOT_DSH MBOT_PUSH_AFTER_DREAM MBOT_PUSH_TIMEOUT
+    node "$MBOT_ROOT/bin/mbot-config.mjs" resolve "$MBOT_WS/.mbot/config"
+  )
+  ((${#values[@]} > 0)) && [[ ${values[-1]} == MBOT_CONFIG_OK && $((${#values[@]} % 2)) == 1 ]] || return 1
+  for ((i=0; i<${#values[@]}-1; i+=2)); do
+    printf -v "${values[i]}" '%s' "${values[i+1]}"
   done
-  mbot_line "$MBOT_DSH" || { mbot_error 'MBOT_DSH must be nonempty'; return 1; }
 }

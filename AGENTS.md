@@ -11,7 +11,7 @@
 
 ## 架构边界
 
-- Host 在 plugin/，事务核心在 bin/、lib/，模板在 templates/workspace/；双入口与独立 Git 数据保持兼容。
+- Host 在 plugin/，共享核心逐步迁至 core/，现有事务桥仍在 bin/、lib/，模板在 templates/workspace/；双入口与独立 Git 数据保持兼容。核心重构已获授权直接启动，不等待 0.2 正式发布；以 DESIGN 与 docs/core-refactor-plan.md 的迁移顺序为准，调用路径验收后再删除旧机制，不给旧契约/HMR 扩展新能力。
 - Markdown/Git 是长期记忆/任务真相源。区分角色和 Bot 实例，DSH 工作区/Session 身份使用官方能力。
 - 工作 Bot 只读 MEMORY/wiki，remember 投递候选，Dreaming 独立；ops-log、协议、SOUL、配置、工具遵守既有归属规则。
 - 独立域 Dreaming 见 docs/domain-dreaming.md：可信 Host runtime.dream 在 Bot/原生维护屏障内执行无工具辅助模型；helper 持双数据锁，Git 写子进程继承锁。maintenance journal v2/domain-dream、私有阶段快照及工作树 marker 阻止绕过；只取已验证完成候选，消费 cursor 必须由原生/Git 完整维护链认证。共享/协议/SOUL/脱敏文档只读，逐行修改有来源/依据，实际预算不按掩码计数。恢复重推写集/报告/checkpoint/知识版本，不信裸 hash；持久计划零模型复用，已提交只补原生 flush/结算，未知修改拒绝并保留。sleep/wake、公开准入与命令接齐前继续 reserved。
@@ -32,7 +32,7 @@
 - 域消息见 docs/conversations.md：conversationMailbox 只绑定已附着的原生域 Session，逐次复核持久来源/发送者/replyRoute；source.mbot v2 绑定域 scope 与正文指纹，rpcId 包含 Bot/域/适配器/发送者/平台 requestId。复用原生 Inbox、去重和 flush；reserved 仍拒绝模型，不能用直接 Web/private 输入冒充域信封。域回复查询须核验 journal v4/v5/v6、同一 scope、原生/Git 上下文和固定目标；外部投递/ack 仍待完成。
 - 实例管理面板见 docs/management.md：owner-only Typert 接口复用 MBotService/ConfigEditor 与绑定/退役屏障，不依赖管理 Session；创建前后核验 revision，部分成功保留数据/身份。诊断仅用原生 stat，不激活实体；客户端先 mount 再 inject Remote namespace，卸载释放全部注册，完整配置编辑仍在 P2。
 - 所有者消息准入见 docs/message-admission.md：ownerMailbox 绑定已验证的私人主 Session/发送者/回复路线；原生 rpcId 与旧 requestId 都关联审计，投递收据来自原生 splice/claim/end。confirmed 只证明 flush，ended 不证明 Git 提交；未知业务来源不绕过闸门，同 ID 重试不合成唤醒消息，隔离域/回复 outbox 与其他写者/旧契约 Runtime 恢复仍待完成。
-- 请求结果见 docs/request-replies.md：仅原生事件 + 可达 Git 审计 + journal/持久确认一致才释放回复，旧记录无证明不伪造终态；reply 文本 hash/掩码/目标/原生位置绑定，提交/计数/查询共用 lib/turn-outcome.jq。源码链接旧 Host 头兼容原审计，不让热更新脚本误暂停；已支持前台契约的中断 journal 走协调恢复，未知旧契约继续保留，outbox 外部投递/ack 未接齐。
+- 请求结果见 docs/request-replies.md：仅原生事件 + 可达 Git 审计 + journal/持久确认一致才释放回复，旧记录无证明不伪造终态；reply 文本 hash/掩码/目标/原生位置绑定，提交/计数/查询共用 core/transaction/outcome.js 与 plugin/dsh-adapter/turn-outcome.js。源码链接旧 Host 头兼容原审计，不让热更新脚本误暂停；已支持前台契约的中断 journal 走协调恢复，未知旧契约继续保留，outbox 外部投递/ack 未接齐。
 - 本地 CLI 见 docs/host-ipc.md：按官方 profileContext 派生私有 Unix 端点，owner.json 原子保存 PID 出生身份；丢锁不等于原宿主已静止，关闭先 drain 转交操作再释放归属，不 unlink 锁 inode。不创建替代 Agent/队列，断连不取消业务，运行内工具不得走 owner IPC；同权限本地进程仍是可信边界。
 - 外部消息与运行内工具分通道，不能重入同一队列死锁；持久多 Bot Host 的运行身份按 Agent/子进程传递，不写入可变全局 process.env。
 - turn 桥见 docs/turn-transactions.md：组装系统提示前取得 lease；只跟踪经桥发起的数据调用不等于所有写者静止。Runtime 必须协调 Agent/Worker/全部工具及期限；遗留 journal 不能靠删除或普通 resume 掩盖，许可 token 不入 prompt/审计。

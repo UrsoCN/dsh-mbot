@@ -23,6 +23,7 @@
 | [注销与退役](bot-removal.md) | 活动登记/退役快照、旧 Session 闸门与数据保留 |
 | [Session Runtime 设计](session-runtime.md) | conversation、可见域和统一入口的详细目标契约，区分现状与规划 |
 | [Runtime 架构与基准](runtime-architecture.md) | 四层模块、维护屏障及 R2/R5 性能记录 |
+| [核心架构重构方案](core-refactor-plan.md) | 进行中的核心迁移：共享 Node 核心、Host 代理写、统一 Conversation 与 DSH 行为适配；范围以根 DESIGN 为准 |
 | [原生 Runtime](native-runtime.md) | Agent 组装、前台工具、准入和结束边界 |
 
 ## 消息、事务与维护

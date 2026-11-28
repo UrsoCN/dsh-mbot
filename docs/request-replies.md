@@ -31,7 +31,7 @@ failed/cancelled 仍是已核实终态，不代表成功；即使模型文字声
 
 新 Native turn 的 begin 头捕获 claimed messages；提交前由 Host 从记录的原生 turn/end 与最后 assistant/message 建立 reply。它保存结束/回答 seq、原生文本 SHA-256、目标身份和固定回复路线。秘密脱敏后补最终文本 hash 与只允许插入 `[REDACTED]` 的掩码位置；读取时能从原生文本重建脱敏回答，不能用另一段文字冒充原回答。
 
-Git meta 的 runtime.reply 为 schemaVersion 1，带 writer_scope=agent-runtime、journal_schema_version=2。outcome 的规则抽到 lib/turn-outcome.jq，提交、计数恢复和只读收据共用；不能由客户端重新猜测取消/错误语义。
+Git meta 的 runtime.reply 为 schemaVersion 1，带 writer_scope=agent-runtime、journal_schema_version=2。outcome 的规则统一到 `core/transaction/outcome.js`，原生事件由 `plugin/dsh-adapter/turn-outcome.js` 转换；提交、计数恢复、Worker 和只读收据共用；不能由客户端重新猜测取消/错误语义。
 
 查询使用 sessionQuery 的已验证完整原生日志，重建请求、claim、cancel 和 turn 位置。随后从查询时 HEAD 可达的审计提交寻找原始 meta，只读不可变 Git 对象。验证 Bot/Session/turn/request、路径/runId、单父提交与 base_head、Host 提交格式、原生结束原因、回答位置/指纹/掩码、目标及 outcome/执行故障。多个匹配或任何矛盾均不发布回复。
 

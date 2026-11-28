@@ -7,6 +7,7 @@
 //   5. Optional conversation compact/checkpoint refresh (skips Dreaming on recovery if Git commit already landed)
 //   6. Mark Bot sleeping (durable sleeping marker + release live Agent if requested; Session ID & Inbox preserved)
 //   7. Wake: clear sleeping state, resolve original main Session (never create a replacement), restore context
+import { readConfigFile, resolveWorkspaceConfig } from '../core/workspace/config.js'
 import { execFileSync } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { lstat, readFile } from 'node:fs/promises'
@@ -335,54 +336,13 @@ export async function recoverSleepMaintenance(runtime, bot, options = {}) {
   }
 }
 
-/** Read-only Bot overview snapshot for CLI/commands/management panel. */
-const WORKSPACE_CONFIG_DEFAULTS = {
-  MBOT_MEMORY_MAX_LINES: 150,
-  MBOT_MEMORY_MAX_CHARS: 3000,
-  MBOT_SOUL_MAX_CHARS: 5000,
-  MBOT_WIKI_MAX_LINES: 200,
-  MBOT_BOARD_MAX_LINES: 80,
-  MBOT_TIMEOUT: 300,
-  MBOT_DREAM_MAX_BYTES: 64000,
-  MBOT_GRANTS: '',
-  MBOT_DSH: 'dsh',
-  MBOT_PUSH_AFTER_DREAM: 0,
-  MBOT_PUSH_TIMEOUT: 30,
-}
-
-const NUMERIC_CONFIG_KEYS = new Set([
-  'MBOT_MEMORY_MAX_LINES', 'MBOT_MEMORY_MAX_CHARS', 'MBOT_SOUL_MAX_CHARS',
-  'MBOT_WIKI_MAX_LINES', 'MBOT_BOARD_MAX_LINES', 'MBOT_TIMEOUT',
-  'MBOT_DREAM_MAX_BYTES', 'MBOT_PUSH_AFTER_DREAM', 'MBOT_PUSH_TIMEOUT',
-])
-
 /** Read-only effective config with source attribution; credentials are referenced/masked, never returned plaintext. */
 export async function effectiveBotConfig(runtime, bot) {
   const ws = bot.workspacePath
-  const fileValues = {}
-  try {
-    const raw = await readFile(join(ws, '.mbot/config'), 'utf8')
-    for (const line of raw.split('\n')) {
-      const trimmed = line.trim()
-      if (!trimmed || trimmed.startsWith('#')) continue
-      const match = /^([A-Z_]+)=(.*)$/u.exec(line)
-      if (!match || !(match[1] in WORKSPACE_CONFIG_DEFAULTS)) continue
-      let val = match[2]
-      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) val = val.slice(1, -1)
-      fileValues[match[1]] = val
-    }
-  } catch {}
-  const workspace = {}
-  for (const [key, fallback] of Object.entries(WORKSPACE_CONFIG_DEFAULTS)) {
-    let raw, source
-    if (process.env[key] !== undefined) { raw = process.env[key]; source = 'env' }
-    else if (key in fileValues) { raw = fileValues[key]; source = 'workspace-config' }
-    else { raw = fallback; source = 'default' }
-    workspace[key] = { value: NUMERIC_CONFIG_KEYS.has(key) ? Number(raw) : raw, source }
-  }
+  const workspace = resolveWorkspaceConfig(await readConfigFile(join(ws, '.mbot/config')), process.env)
   const runtimeConfig = {
-    workers: { value: runtime.workersEnabled, source: runtime.config?.workers === undefined ? 'default' : 'cordis' },
-    compactMaxBytes: { value: runtime.config?.compactMaxBytes ?? 64000, source: runtime.config?.compactMaxBytes === undefined ? 'default' : 'cordis' },
+    workers: { value: runtime.workersEnabled, source: runtime.configSources.workers },
+    compactMaxBytes: { value: runtime.compactMaxBytes, source: runtime.configSources.compactMaxBytes },
   }
   const credentialRefs = [
     { name: 'DEEPSEEK_API_KEY', present: Boolean(process.env.DEEPSEEK_API_KEY), source: process.env.DEEPSEEK_API_KEY ? 'env' : 'unset', masked: process.env.DEEPSEEK_API_KEY ? '[REDACTED]' : null },

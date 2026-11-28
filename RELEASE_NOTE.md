@@ -2,11 +2,20 @@
 
 按实际版本记录交付；规划以 [DESIGN](DESIGN.md) 为准，未完成事项见 [TODO](TODO.md)。`0.1.1` 之后原先标记为“dev/未发布”的已交付阶段均归并到 `0.2.0-rc.1`，具体契约由模块文档维护。
 
-## 待发布：0.2.0 准备（2026-11-28 起）
+## 待发布：开发分支（2026-11-28 起）
 
 - 将 DESIGN、PLUGIN、RELEASE_NOTE 迁至根目录，更新所有引用及包资源；README 按 rc.1 能力更新，TODO 仅保留未完成事务，架构评审/P3 规划迁入 DESIGN。
 - M0、M2–M5、P0 和早期插件验收合并为历史档案，当前说明整理为 headless、记忆、运维模块；新增 docs 索引，将 Runtime 架构文档改为稳定名称，纠正各模块过时的发布/生命周期描述。
 - 本地 Markdown 文件/锚点、历史正文保留、`git diff --check`、包资源检查和四类安装验收通过（产物 `/tmp/mbot-plugin-install.jnGyL7`）。本次未修改 Runtime 行为，未重跑真实模型/GUI 或完整业务回归，包版本与既有标签保留。
+
+### 核心重构首批（2026-11-29）
+
+- 按最新授权立即启动重构，撤去等待 0.2 正式发布的前置条件；根 DESIGN 明确所有权、分阶段迁移、历史 reader 与重启支持策略，TODO 将核心迁移置于 P1/P2 扩展之前。
+- 新增无 DSH/Cordis 依赖的 `core/workspace/config.js` 和 `core/transaction/outcome.js`，原生执行事实收口到 `plugin/dsh-adapter/turn-outcome.js`。提交、计数恢复、回复与 Worker 共用 Node outcome，删除 `lib/turn-outcome.jq`；保留旧 v1–v6 持久语义和原事务锁。
+- CLI 与 Host overview 共用静态配置解析、环境优先级、首个重复键及空值默认语义；无效配置显式拒绝。overview 摘要预算读取实际 Runtime 值，修正此前未正确生效的默认展示修复。Bash 通过临时数据桥接核心，配置加载增加一次 Node 启动；Worker/恢复/回复的 Node→jq 判定已移除。尚未宣称完整性能提升、纯 Node CLI 或移除全部 jq/flock。
+- 冻结迁移前 162 个 outcome 接受/拒绝样本和 12 个完整审计 meta 样本，新增核心/CLI 兼容与 Runtime 配置专项。7 项核心测试在 Node 24.9.0 / 24.22.3 通过，类型检查通过。
+- Node 24.22.3 完整 Node 回归为 329 通过、1 项真实 API 跳过、1 项恢复测试被 `/proc` 写者检查拒绝。确认 PID 1169526 已消失，并核验原夹具 HEAD、暂存审计/提交意图及 abandoned journal 后，恢复/flush/overview 的 4 项专项复跑全部通过；保留原失败日志与现场，未修改生产写者检查或扩大测试重试。
+- Node 24.9.0 的 64 组 Bash 回归和 source/tarball/Git/Web tarball 四类安装全部通过（`/tmp/mbot-plugin-install.v0iCpp`）。本地文档链接、包资源、Bash 语法及 `git diff --check` 通过；未运行真实 API、GUI 或长期观察。日志为 `/tmp/dsh-mbot-core-refactor-full-clean.log`、`/tmp/dsh-mbot-core-refactor-recovery-retry.log`、`/tmp/dsh-mbot-core-refactor-bash.log`、`/tmp/dsh-mbot-core-refactor-install.log`，拒绝现场核验摘要为 `/tmp/dsh-mbot-core-refactor-refusal-evidence.json`。
 
 ### CI 与兼容基线
 

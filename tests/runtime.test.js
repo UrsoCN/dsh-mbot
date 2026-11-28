@@ -5552,6 +5552,20 @@ test('sleep cohort invalid persistent evidence keeps the Runtime attachment gate
   assert.equal((await ctx.mbotRuntime.wake(bot.botId)).queued.nextTurn, 1)
 })
 
+test('overview reports actual Runtime compaction settings and the same config precedence as CLI', { timeout: 30000 }, async t => {
+  const { ctx, ws, bot } = await app(t, () => response('unused'), { main: true, workers: false, compactMaxBytes: 8192 })
+  const config = join(ws, '.mbot/config')
+  await writeFile(config, 'MBOT_TIMEOUT=41\nMBOT_TIMEOUT=99\nMBOT_MEMORY_MAX_CHARS=\n')
+  const { effectiveBotConfig } = await import('../plugin/sleep.js')
+  const effective = await effectiveBotConfig(ctx.mbotRuntime, bot)
+  assert.deepEqual(effective.runtime.compactMaxBytes, { value: 8192, source: 'cordis' })
+  assert.deepEqual(effective.runtime.workers, { value: false, source: 'cordis' })
+  assert.equal(effective.workspace.MBOT_TIMEOUT.value, 41)
+  assert.equal(effective.workspace.MBOT_MEMORY_MAX_CHARS.value, 3000)
+  await writeFile(config, 'MBOT_TIMEOUT=invalid\n')
+  await assert.rejects(effectiveBotConfig(ctx.mbotRuntime, bot), /positive integer/)
+})
+
 test('sleep/wake blocks turns while retaining native Inbox, persists across journal, recovers interrupted Dreaming, and reports overview', { timeout: 30000 }, async t => {
   const { ctx, ws, bot, agent, requests } = await app(t, () => response('awake reply'), { main: true, persistence: true })
   const originalSessionId = agent.id
@@ -5588,6 +5602,7 @@ test('sleep/wake blocks turns while retaining native Inbox, persists across jour
   assert.ok(item.knowledgeVersion)
   assert.equal(item.budgets.memoryLines.limit, 150)
   assert.equal(item.effectiveConfig.workspace.MBOT_TIMEOUT.value, 300)
+  assert.equal(item.effectiveConfig.runtime.compactMaxBytes.value, ctx.mbotRuntime.compactMaxBytes)
   assert.ok(item.effectiveConfig.credentialRefs.every(ref => ref.masked === null || ref.masked === '[REDACTED]'))
 
   // Wake retains the exact same main Session ID and executes queued input cleanly.

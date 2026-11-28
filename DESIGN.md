@@ -7,7 +7,7 @@
 | 领域 | rc.1 已实现 | 仍待交付 |
 |---|---|---|
 | 实例与原生实体 | 稳定 Bot 登记、独立数据、原生工作区/主 Session、修复/选择/注销、旧 Session 退役 | 缺失/归档实体主动诊断、更多旧版迁移与故障验收 |
-| 执行与恢复 | turn 事务、前台工具、scoped Worker v3、持久私有证据/boot_id、已支持契约恢复、共享 gate ABI 2 模块交接 | Worker Bash/文件/PTC、其他写者及未知/缺日志旧契约、共享 registry 之前旧闸门迁移 |
+| 执行与恢复 | turn 事务、前台工具、scoped Worker v3、持久私有证据/boot_id、已支持契约恢复、共享 gate ABI 2 模块交接 | Worker Bash/文件/PTC、其他写者及未知/缺日志旧契约；旧闸门原位迁移不再扩展 |
 | 上下文与维护 | turn checkpoint、原生自动/手动摘要、普通 turn 旧摘要退役、sleep/wake 和维护冷恢复 | Worker compaction、多 conversation 的维护与可见域扩展 |
 | 消息 | Web 多窗口、所有者私聊准入、本地 IPC、已审计回答查询 | 额外 conversation、IM、异步 peer、外部 outbox/ack |
 | 管理与运行 | 最小 Plugins 面板、只读 overview/effectiveConfig、cron/备份/clone/观察工具 | 完整 P2 编辑、跨层并发保存、至少 7 天实际观察 |
@@ -45,6 +45,18 @@ registry 通过官方 ConfigEditor 按 profile 原子保存 `schemaVersion/revis
 
 数据仓库包括 `AGENTS.md`、`MEMORY.md`、`BOARD.md`、`bots/<role>/{SOUL,MEMORY}.md`、`tasks/`、`inbox/`、`wiki/`、`transcripts/`、`dream-reports/` 和 `.mbot/`。配置入库，锁/PAUSED/原始日志等控制状态忽略，凭据不入库或包。任务 ID 不复用，结果只追加，候选保持原字节前缀；`wiki/ops-log.md` 仅人类可写。
 
+## 核心架构重构
+
+2026-11-29 起按用户授权直接开始，不等待 `0.2.0` 正式发布。当前开发分支以 `93bf2cc` 为重构起点，已发布数据与对外行为仍以 rc.1 及上文开发增量区分；版本/tag 在验收后另行确定。
+
+目标是明确所有权并减少执行路径：DSH 负责 Agent、原生 Inbox、工具生命周期与持久化；MBot 负责任务、资料视图、记忆治理和业务 Git 事务。受管数据写入逐步收口到 Host，每个 Bot 仓库只有一个有效写入所有者，离线 CLI/第二 Host 使用同一互斥协议。撤销租约拒绝新请求，已接受操作必须 drain 和结算；外部工具的文件隔离交给宿主沙箱，进程组/worktree 仅承担执行与变更交付。
+
+核心业务迁至无 DSH/Cordis 依赖的 `core/`，Host 与 CLI 共享；`plugin/dsh-adapter/` 集中宿主执行事实的转换。先迁移配置、outcome、repo/workspace/board，再迁移事务核和写代理，随后统一私人/域 Conversation 与维护，最后收紧 Gate/宿主支持范围。在调用者完成替换前保留原事务锁和薄桥，不提前删除仍被依赖的 Bash。详细迁移顺序见 [实施方案](docs/core-refactor-plan.md)。
+
+支持范围取舍：停止给旧 journal 与跨 ABI HMR 追加新能力，后续更新采用 drain + Host 重启；旧格式读取与活跃执行分开维护，不因清空 active journal 就丢弃历史 checkpoint/摘要/回复的解释能力。迁移前已有保护继续生效，完成替代验收后删除对应旧实现。可靠互斥优先于“零 flock”，结构化来源校验须有上游语义支持。
+
+首批已建立共享配置解析和 outcome 核心：CLI、overview 使用相同的首值/环境/空值默认规则，提交/恢复/回复/Worker 共用结果判定，旧 jq outcome 模块删除；原生事件解释位于适配层。其余事务、Bash CLI、上下文与 HMR 尚未迁移。验收以业务功能涉及的修改范围、执行路径、兼容分支和子进程数为主，代码减半只作为预期。
+
 ## 工程边界
 
 | 路径 | 职责 |
@@ -56,6 +68,8 @@ registry 通过官方 ConfigEditor 按 profile 原子保存 `schemaVersion/revis
 | `plugin/bot-coordinator.js` | Bot 维护屏障、conversation 映射及注销协调 |
 | `plugin/mailbox-facade.js`、`messages.js`、`receipts.js` | 所有者消息准入、去重与收据/回复查询 |
 | `plugin/context*.js`、`compaction*.js`、`sleep.js`、`maintenance-journal.js` | checkpoint、摘要、睡眠与持久维护阶段 |
+| `core/workspace/config.js`、`core/transaction/outcome.js` | 共享静态配置、业务 outcome 与故障计数语义 |
+| `plugin/dsh-adapter/turn-outcome.js` | 原生 DSH 执行事件转换与审计 meta 组装 |
 | `plugin/turn*.js`、`bin/mbot-turn`、`bin/turn-*.mjs`、`lib/turn*.sh`、`permit.sh` | 事务桥、数据许可、快照、Writer 核验和恢复 |
 | `plugin/workers.js`、`actor-lease.js`、`worker-proof.js` | fresh Worker 生命周期、任务许可与子事件证明 |
 | `plugin/ipc*.js`、`bin/botctl-host.mjs` | profile 私有 Unix IPC；只转交给既有 Runtime/Inbox |
@@ -82,7 +96,7 @@ sleep 固定 cutoff，独立 Dreaming 后按需 compact/checkpoint，再持久�
 
 ## 后续路线
 
-原 TODO 中的 P1/P2、架构评审和 P3 大纲迁入本节及下文。按当前授权，R5 延后到稳定发布后集中观察与测量；来源扩展依赖可见域过滤，写工具扩展依赖自己的生命周期/恢复契约，P2 可在既有最小面板上并行完善。0.2.0 正式版推进 P1/P2 与发布配套验收；R5 的 7 天观察、额外性能测量和调度演进继续保留待办，不作为本次正式版出口，也不记为已完成。P3 保持研究阶段。
+原 TODO 中的 P1/P2、架构评审和 P3 大纲迁入本节及下文。按当前授权，R5 延后到稳定发布后集中观察与测量；来源扩展依赖可见域过滤，写工具扩展依赖自己的生命周期/恢复契约。最新授权已将核心重构置于 P1/P2 扩展与正式发布之前；不再要求先完成原定 0.2 正式版范围才开始重构。R5 的 7 天观察、额外性能测量和调度演进继续保留待办；P3 保持研究阶段。
 
 | 阶段 | 设计范围 | 阶段出口 |
 |---|---|---|
@@ -128,7 +142,7 @@ rc.1 已将 1000 轮 checkpoint 恢复从 45.48s 降到 1.05s，优化 Worker ac
 
 纯对话与业务状态提交的分层仍属研究：保持线性 Git 历史，以“Git 状态锚点 + 原生 Session seq/hash”联合锚定，评估在 Dreaming/sleep 打包归档。先证明非法写回滚、单次恢复、故障计数、checkpoint/compaction、Dreaming 增量输入及 reply 核验等价，再减少纯对话 commit；不改写已封存历史，不引入双分支 squash 合并。
 
-常驻 Node 事务桥和短锁也先设计验证。明确写集隔离、共享文件冲突、提交/回滚所有权与旧 CLI 契约；模型等待期缩锁不能只靠提交末尾 CAS，回滚不得覆盖其他回合。缩小同 UID `/proc` 扫描前，进程组/cgroup/租约引用须覆盖全部持许可写者及逃逸/交接路径。
+Node 核心与 Host 写代理按上文核心重构推进；缩短模型等待期的锁持有范围仍需独立验证。明确写集隔离、共享文件冲突、提交/回滚所有权与旧 CLI 契约；模型等待期缩锁不能只靠提交末尾 CAS，回滚不得覆盖其他回合。删除同 UID `/proc` 扫描前，先将全部受管数据写入收口到 Host，验收仓库互斥、已接受请求 drain 与 Git 子进程归属。
 
 Markdown 固定中文标题依赖、MEMORY/BOARD 硬预算和配置分散需逐步治理：评估版本化结构标记/frontmatter、MEMORY 索引到 wiki 的分级归档，以及 Host 统一来源视图。保留旧模板导入与人类编辑兼容。
 

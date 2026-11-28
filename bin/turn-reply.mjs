@@ -7,9 +7,21 @@ import { sealContextAudit } from '../plugin/context-audit.js'
 import { sealCompactionAudit, compactInputType, compactOutputType } from '../plugin/compaction-data.js'
 import { validateDomainHeader, domainJournalVersion } from '../plugin/domain-contract.js'
 import { candidatePath, readCandidateFile, sealDomainCandidates } from '../plugin/domain-candidates.js'
+import { createManagedMeta } from '../plugin/dsh-adapter/turn-outcome.js'
+import { readManagedOutcome } from '../core/transaction/outcome.js'
 
 const [headerFile, eventsFile, finishFile] = process.argv.slice(2)
-if (headerFile === '--seal-meta') {
+if (headerFile === '--outcome') {
+  const meta = JSON.parse(await readFile(eventsFile, 'utf8'))
+  const journal = JSON.parse(await readFile(finishFile, 'utf8'))
+  process.stdout.write(readManagedOutcome(meta, journal.schemaVersion) + '\n')
+} else if (headerFile === '--managed-meta') {
+  const [meta, header, journal, events, reply] = await Promise.all(process.argv.slice(3).map(async (file, index) => {
+    const text = await readFile(file, 'utf8')
+    return index === 3 ? text.trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) : JSON.parse(text)
+  }))
+  process.stdout.write(JSON.stringify(createManagedMeta(meta, header, journal, events, reply)) + '\n')
+} else if (headerFile === '--seal-meta') {
   const raw = JSON.parse(await readFile(eventsFile, 'utf8'))
   const meta = JSON.parse(await readFile(finishFile, 'utf8'))
   if (raw && meta.runtime.reply) {

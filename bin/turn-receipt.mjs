@@ -3,7 +3,6 @@
 import { execFileSync } from 'node:child_process'
 import { readFile, lstat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
 import { processStart, currentBootId, validBootId } from '../plugin/recovery.js'
 import { applyRedactions } from '../plugin/reply-proof.js'
@@ -14,11 +13,11 @@ import { sealCompactionAudit, compactInputType, compactOutputType } from '../plu
 import { validateDomainJournal, validateDomainScope } from '../plugin/domain-contract.js'
 import { validateDomainMessage } from '../plugin/domain-message.js'
 import { verifyCandidateAudit } from '../plugin/domain-candidates.js'
+import { computeManagedOutcome } from '../plugin/dsh-adapter/turn-outcome.js'
 import { nativeReply } from '../plugin/native-reply.js'
 import { readContextEvidence } from '../plugin/context-restore.js'
 import { verifyNativeContextCuts } from '../plugin/native-context.js'
 
-const root = fileURLToPath(new URL('../', import.meta.url))
 const digest = value => createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(value)).digest('hex')
 const hashPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u
 const metaPattern = /^transcripts\/\d{4}-\d{2}-\d{2}\/(\d{8}T\d{6}Z-turn-[a-f0-9]{16})\.meta\.json$/u
@@ -104,8 +103,7 @@ async function prove(input) {
         || meta.reason?.kind !== turn.reason.kind || (meta.reason.kind === 'aborted' && meta.reason.reason?.kind !== turn.reason.reason?.kind)) throw new Error('Audit identity mismatch')
       if (meta.runtime.journal_schema_version === 3) verifyWorkerAudit(meta.runtime.actors, input.workers, { workspace, sessionId, runId: meta.run_id, memoryCommit: meta.base_head })
       else if (meta.runtime.actors !== undefined) throw new Error('Foreground audit unexpectedly contains Worker ownership')
-      const outcome = execFileSync('jq', ['-L', join(root, 'lib'), '-er', 'include "turn-outcome"; . as $x | $x.meta | mbot_outcome(.runtime.journal_schema_version) as $outcome | if .runtime.execution_fault != (mbot_execution_fault($x.events) or any($x.meta.runtime.actors[]?; .native.executionFault==true)) then error("native execution fault mismatch") else $outcome end'],
-        { input: JSON.stringify({ meta, events }), encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 1024 * 1024 }).trim()
+      const outcome = computeManagedOutcome(meta, events, meta.runtime.journal_schema_version)
       found.push({ meta, candidate, outcome, target })
     } catch { invalid = true }
   }

@@ -19,7 +19,7 @@ npm pack --pack-destination /tmp
 dsh plugin --profile web add /tmp/dsh-mbot-0.2.0-rc.1.tgz
 ```
 
-`web` 可替换为目标 profile；也可安装远端可见 tag/commit。安装不运行 build/prepare，Host ESM、公开 `.d.ts`、lazy-CJS client、Bash/Node CLI、模板、prompts/patches、运维资源和文档随包分发。需要 Bash、Git、jq、flock、awk、GNU coreutils 和 C.UTF-8；插件不安装系统依赖。
+`web` 可替换为目标 profile；也可安装远端可见 tag/commit。安装不运行 build/prepare，共享 `core/`、Host ESM、公开 `.d.ts`、lazy-CJS client、Bash/Node CLI、模板、prompts/patches、运维资源和文档随包分发。需要 Bash、Git、jq、flock、awk、GNU coreutils 和 C.UTF-8；插件不安装系统依赖。
 
 `cordis.patch.yml` 自动插入以下五个入口，共用 DSH/Cordis 服务和 peers：
 
@@ -34,6 +34,8 @@ dsh plugin --profile web add /tmp/dsh-mbot-0.2.0-rc.1.tgz
 | `mbot` / `botctl` bin | 安装到 profile 的 `node_modules/.bin`；保留独立 CLI |
 
 `dsh.client` 声明客户端注入和 external；`dsh.bundle` 声明 patch 与 Linux/WSL 平台。关闭/卸载通过 Cordis effects 释放注册和监听，等待已转交操作；数据仓库保留。已有进程按实际 HMR 路径接管或重启，不能把修改同模块开关当作真实模块替换验证。
+
+核心重构已直接启动。当前首批只迁移配置与 outcome，仍保留既有 Gate/锁/journal；后续以 drain + Host 重启作为代码更新路径，停止追加旧 ABI 原位接管能力。共享 `core/` 和行为适配层均随包安装，迁移阶段的 Bash 入口通过薄桥调用它们。
 
 ## Host、工具与客户端边界
 
@@ -55,7 +57,7 @@ npm run test:install
 npm run bench:runtime
 ```
 
-`npm test` 执行公开类型、串行 Host/Runtime 和 Bash 回归，普通模型请求用本地 scripted adapter。`test:install` 默认遍历四种模式，也可用 `npm run test:install -- source`（或 `tarball`、`git`、`web-tarball`）单独复跑。它先检查 node/npm/dsh/pnpm 和系统工具，再使用真实 DSH installer，在 `/tmp` 隔离 source、tarball、无开发依赖 Git fixture 与 Web tarball，验证元数据、服务/工具/命令、主 Session、事务/恢复/checkpoint、内部域 v4 只读/v5 候选事务、v6 原生域摘要、独立手动域 compact 的 Git 审计与回复历史证明、域 mailbox 收信去重与公开模型拒绝、全 Bot 睡眠 cutoff/唤醒及未物化预留保持、bin/资源及卸载；不使用真实用户 profile。域摘要安装夹具显式关闭全局 agent-instructions，公开激活仍须解决默认 profile 的每域贡献者配置；私人目录指令当前会被域闸门拒绝。安装、启动或卸载失败时输出对应日志末尾并保留原退出码，完整日志仍留在产物目录。
+`npm test` 执行公开类型、核心兼容样本、串行 Host/Runtime 和 Bash 回归；`npm run test:core` 可独立验证配置/outcome 核心与 CLI 桥，普通模型请求用本地 scripted adapter。`test:install` 默认遍历四种模式，也可用 `npm run test:install -- source`（或 `tarball`、`git`、`web-tarball`）单独复跑。它先检查 node/npm/dsh/pnpm 和系统工具，再使用真实 DSH installer，在 `/tmp` 隔离 source、tarball、无开发依赖 Git fixture 与 Web tarball，验证元数据、服务/工具/命令、主 Session、事务/恢复/checkpoint、内部域 v4 只读/v5 候选事务、v6 原生域摘要、独立手动域 compact 的 Git 审计与回复历史证明、域 mailbox 收信去重与公开模型拒绝、全 Bot 睡眠 cutoff/唤醒及未物化预留保持、bin/资源及卸载；不使用真实用户 profile。域摘要安装夹具显式关闭全局 agent-instructions，公开激活仍须解决默认 profile 的每域贡献者配置；私人目录指令当前会被域闸门拒绝。安装、启动或卸载失败时输出对应日志末尾并保留原退出码，完整日志仍留在产物目录。
 
 域模型测试覆盖固定视图、多轮知识更新、Runtime 重载、提交失败恢复、私人 canary、迟到 required context、scope-local 冲突、准备阶段改写、未审计历史、额外工具和审批拒绝。安装矩阵另核对域工具的实际 schema 及私人工具不可见；GUI 继续验证公开 reserved 拒绝路径。
 

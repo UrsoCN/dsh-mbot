@@ -1,9 +1,6 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { execFileSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
-import { join } from 'node:path'
-const root = fileURLToPath(new URL('../', import.meta.url))
+import { computeExecutionFault } from './dsh-adapter/turn-outcome.js'
 export const workerAssignmentType = 'plugin:mbot/worker-assignment'
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
@@ -102,8 +99,7 @@ export function workerProof(actor, snapshot, events, input, ownership) {
   if (!input.startupFailed) {
     if (input.result.stopReason !== stopReason) throw new Error('Worker stop reason contradicts its native input accounting')
   }
-  const outcome = execFileSync('jq', ['-L', join(root, 'lib'), '-r', 'include "turn-outcome"; . as $events | mbot_execution_fault($events)'],
-    { input: JSON.stringify(events), encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 }).trim() === 'true'
+  const outcome = computeExecutionFault(events)
   const usage = { scope: 'worker', input_tokens: 0, output_tokens: 0, total_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0 }
   for (const event of events.filter(event => event.type === 'assistant/message' && event.data.usage)) {
     for (const [field, key] of [['input_tokens', 'inputTokens'], ['output_tokens', 'outputTokens'], ['total_tokens', 'totalTokens'],

@@ -35,6 +35,8 @@ export class MBotRuntime extends Service {
 
   constructor(ctx, config = {}) {
     super(ctx, 'mbotRuntime')
+    this.configSources = Object.freeze({ workers: config.workers === undefined ? 'default' : 'cordis',
+      compactMaxBytes: config.compactMaxBytes === undefined ? 'default' : 'cordis' })
     this.workersEnabled = config.workers !== false
     this.compactMaxBytes = config.compactMaxBytes ?? 262144
     this.states = new Map()

@@ -27,7 +27,7 @@
 | 300 | 1,200 | 591,094 | 27,682 | 11,967.93 | 242.36 | 49.4x |
 | 1,000 | 4,000 | 1,975,699 | 88,584 | 45,481.85 | 1,054.98 | 43.1x |
 
-**优化说明（R5）**：将逐轮 `git show`/`git rev-parse`/`jq` 子进程收敛为单次 `git log` + 常驻 `git cat-file --batch` 管道、单趟事件按 turn 建索引及等价进程内 `computeManagedOutcome`（完整校验语义与 `lib/turn-outcome.jq` 保持一致），1000 轮全量恢复由 ~45.5s 降至 ~1.05s（父进程峰值 RSS 72.3 MiB），且未减弱任何密码学或链式证明核验。
+**优化说明（R5）**：将逐轮 `git show`/`git rev-parse`/`jq` 子进程收敛为单次 `git log` + 常驻 `git cat-file --batch` 管道、单趟事件按 turn 建索引及等价进程内 `computeManagedOutcome`（当时与 `lib/turn-outcome.jq` 保持一致；核心重构首批已统一到 Node outcome 并删除 jq 副本），1000 轮全量恢复由 ~45.5s 降至 ~1.05s（父进程峰值 RSS 72.3 MiB），且未减弱任何密码学或链式证明核验。
 
 ### 2. Worker `actor-event` 记录（`bin/turn-actor.mjs`）
 

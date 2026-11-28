@@ -45,22 +45,8 @@ mbot_turn_finalize() {
   request=$(jq -r .request "$MBOT_SCRATCH/header.json")
   mbot_render "$request" "$elapsed" "$rc" "$role" ''
   node "$MBOT_ROOT/bin/turn-reply.mjs" "$MBOT_SCRATCH/header.json" "$events_file" "$finish_file" > "$MBOT_SCRATCH/reply.json"
-  jq -L "$MBOT_ROOT/lib" --slurpfile header "$MBOT_SCRATCH/header.json" --slurpfile journal "$turn_ledger" --slurpfile session "$events_file" --slurpfile reply "$MBOT_SCRATCH/reply.json" '
-    include "turn-outcome";
-    (mbot_execution_fault($session) or any($journal[0].actors[]?; .native.executionFault==true)) as $execution_fault |
-    .success=(.success and ($execution_fault|not)) |
-    (if .success then "completed"
-     elif ($journal[0].schemaVersion==2 or $journal[0].schemaVersion==3 or $journal[0].schemaVersion==4 or $journal[0].schemaVersion==5 or $journal[0].schemaVersion==6) and .reason.kind=="aborted" and .reason.reason.kind=="user" and (.violations|length)==0 and ($execution_fault|not) then "cancelled"
-     else "failed" end) as $outcome |
-    . + {outcome:$outcome, failure_count_effect:(if $outcome=="completed" then "reset" elif $outcome=="cancelled" then "preserve" else "increment" end),
-      runtime:({kind:"managed-turn",schemaVersion:1, outcome_schema_version:1, execution_fault:$execution_fault,
-        bot_id:$header[0].botId,session_id:$header[0].sessionId,turn:$header[0].turn,
-        request_ids:(reduce ($header[0].requestIds[], ($session[] | select(.type=="user/message") | .data.source |
-          select(.kind=="user" or .kind=="retry") | (.rpcId // .requestId) | select(type=="string" and length>0))) as $id
-          ([]; if index($id)==null then . + [$id] else . end))}
-          + (if $reply[0]==null then {} else {writer_scope:"agent-runtime",journal_schema_version:$journal[0].schemaVersion,reply:$reply[0]} end)
-          + (if $journal[0].schemaVersion==3 then {actors:[$journal[0].actors[] | del(.token)]} else {} end))}' \
-    "$MBOT_SCRATCH/meta.json" | mbot_scrub > "$MBOT_SCRATCH/managed-meta.json"
+  node "$MBOT_ROOT/bin/turn-reply.mjs" --managed-meta "$MBOT_SCRATCH/meta.json" "$MBOT_SCRATCH/header.json" "$turn_ledger" "$events_file" "$MBOT_SCRATCH/reply.json" \
+    | mbot_scrub > "$MBOT_SCRATCH/managed-meta.json"
   node "$MBOT_ROOT/bin/turn-reply.mjs" --seal-meta "$MBOT_SCRATCH/reply.json" "$MBOT_SCRATCH/managed-meta.json" "$events_file" "$MBOT_WS" "$MBOT_SCRATCH/header.json" > "$MBOT_SCRATCH/sealed-meta.json"
   mv -- "$MBOT_SCRATCH/sealed-meta.json" "$MBOT_SCRATCH/meta.json"
   mbot_turn_outcome "$MBOT_SCRATCH/meta.json" || return 1
@@ -116,7 +102,7 @@ mbot_turn_outcome() {
   local file=$1
   # Legacy commits keep their original boolean settlement. New outcome records
   # are validated before touching the counter; recovery never guesses from text.
-  turn_outcome=$(jq -L "$MBOT_ROOT/lib" -er --slurpfile journal "$MBOT_SCRATCH/ledger.json" 'include "turn-outcome"; mbot_outcome($journal[0].schemaVersion)' "$file") \
+  turn_outcome=$(node "$MBOT_ROOT/bin/turn-reply.mjs" --outcome "$file" "$MBOT_SCRATCH/ledger.json") \
     || { mbot_error 'invalid managed outcome; retained for recovery'; return 1; }
   case $turn_outcome in
     completed) failure_count_effect=reset ;;

@@ -31,6 +31,8 @@
   - `board`（`todo`/`doing`/`blocked`/`done` 计数）、`memory`（行数/字符数）与 `budgets`（对照 `.mbot/config` 上限）
   - `effectiveConfig`：按来源标注（`env` / `workspace-config` / `cordis` / `default`）的配置视图；凭据仅以 `credentialRefs` 引用及 `[REDACTED]` 掩码返回，不暴露明文 key。
 
+开发分支的配置解析与 CLI 共用 `core/workspace/config.js`：环境变量优先于文件，重复键取首次出现值，选中的空值使用默认值，无效配置拒绝。Runtime 的 `compactMaxBytes` 读取实际生效值（默认 262144 字节），不混用 Dreaming 的 64000 字节预算；`cordis` 来源表示 Host 传入的配置，可能已包含 schema 默认值。
+
 ## 4. 最小管理面板（`plugin/client.js`）
 
 - 保留 lazy-CJS 工厂格式（无构建步骤、兼容 headless Host，Host 永不导入 `client.js`），通过官方 `plugins.bundle.config` 槽位（`key: 'dsh-mbot'`）与 `ctx.configForms.get('mbot')` / `ctx.configForms.get('mbot-runtime')` 挂载在 DSH Plugins 页面内。
