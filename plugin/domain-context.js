@@ -109,7 +109,9 @@ export function validateDomainSurface(surface, state, record, turnText) {
     if (event.type === 'user/message' && event.data.source?.kind === 'compact-checkpoint') {
       const catalog = new Map([...state.compactionCatalog, ...(record.compactions ?? []).map(proof => [proof.compactionId, proof])])
       validateDomainSummary(event, state.domainScope, record.lease.snapshot.knowledge.version, catalog)
-      if (state.domainVerifiedEvents?.get(event.seq) !== contextHash(event) && !record.domainEvents?.has(event.seq)) throw new Error('Domain summary replacement has no audited turn authority')
+      const proof = catalog.get(event.data.source.compactionId)
+      if (proof?.native.replacementSeq !== event.seq && state.domainVerifiedEvents?.get(event.seq) !== contextHash(event)
+        && !record.domainEvents?.has(event.seq)) throw new Error('Domain summary replacement has no audited authority')
       continue
     }
     if (event.type === 'user/message') validateDomainMessage(event.data, state.domainScope)

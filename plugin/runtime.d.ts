@@ -131,7 +131,7 @@ export declare class MBotRuntime extends Service {
   dataLease(agent: Agent): TurnLease | ActorLease
   settled(agent: Agent): Promise<void>
   /** Run audited manual compaction under BotCoordinator barrier, Bot data lock & maintenance journal. */
-  compact(agent: Agent, options?: { signal?: AbortSignal; sourceCommandId?: string }): Promise<{ kind: 'compacted'; maintenanceId: string; compacted: boolean; memoryCommit: string; knowledgeVersion: string; compactionId?: string; shadowedCount?: number; shadowedTokenCount?: number; summarySeq?: number; proofs: CompactionProof[] }>
+  compact(agent: Agent, options?: { signal?: AbortSignal; sourceCommandId?: string; timeoutMs?: number }): Promise<{ kind: 'compacted'; maintenanceId: string; compacted: boolean; memoryCommit: string; knowledgeVersion: string; commit?: string; compactionId?: string; shadowedCount?: number; shadowedTokenCount?: number; summarySeq?: number; proofs: CompactionProof[] }>
   /** Trusted owner maintenance for an attached domain; never activates reserved business admission. */
   dream(agent: Agent, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<DomainDreamResult>
   /** Staged sleep: barrier -> cutoff -> Dreaming -> optional compact -> durable sleeping state. */
@@ -156,6 +156,7 @@ declare module '@deepseek-ai/dsh-session/types' { interface PluginRecordMap {
   'plugin:mbot/domain-dream-input': { schemaVersion: 1; maintenanceId: string; scope: ConversationViewScope; head: string; captureHash: string; requestHash: string }
   'plugin:mbot/domain-dream-output': { schemaVersion: 1; maintenanceId: string; captureHash: string; requestHash: string; planHash: string; rawOutputHash: string; usage: null | { inputTokens?: number; outputTokens?: number; totalTokens?: number } }
   'plugin:mbot/domain-dream-result': { schemaVersion: 1; maintenanceId: string; outcome: 'committed' | 'aborted'; commit?: string; checkpointHash?: string }
+  'plugin:mbot/domain-compact-result': { schemaVersion: 1; maintenanceId: string; outcome: 'committed' | 'aborted'; commit?: string; checkpointHash?: string }
 } }
 declare module '@deepseek-ai/dsh-llm/types' {
   interface LlmRequestPurposeMap { 'mbot-compaction': true; 'mbot-domain-dream': true }

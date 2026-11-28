@@ -44,14 +44,15 @@ export async function readMaintenanceJournal(workspace, env = process.env) {
     throw new Error('Unsafe maintenance journal file')
   }
   const parsed = JSON.parse(await readFile(file, 'utf8'))
-  const domain = parsed?.schemaVersion === 2 && parsed.kind === 'domain-dream'
+  const domain = parsed?.schemaVersion === 2 && ['domain-dream', 'domain-compact'].includes(parsed.kind)
   if (!parsed || (!domain && parsed.schemaVersion !== maintenanceSchemaVersion) || parsed.workspace !== workspace
     || !(domain || ['compact', 'sleep'].includes(parsed.kind))
     || (parsed.bootId !== undefined && !validBootId(parsed.bootId))) {
     throw new Error('Invalid maintenance journal record')
   }
   if (domain && (!['prepared', 'running', 'planned', 'applying', 'committing', 'committed', 'aborting', 'aborted', 'settled'].includes(parsed.phase)
-    || !/^dream-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(parsed.maintenanceId ?? '')
+    || !new RegExp(`^${parsed.kind.slice(7)}-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$`, 'u').test(parsed.maintenanceId ?? '')
+    || parsed.kind === 'domain-compact' && (!Number.isSafeInteger(parsed.baselineSeq) || parsed.baselineSeq < -1)
     || !/^[a-f0-9]{64}$/u.test(parsed.stateHash ?? '') || typeof parsed.directory !== 'string'
     || typeof parsed.botId !== 'string' || !parsed.botId || typeof parsed.sessionId !== 'string' || !parsed.sessionId
     || !Number.isSafeInteger(parsed.ownerPid) || parsed.ownerPid < 1 || !/^[0-9]+$/u.test(parsed.ownerStart ?? '') || !validBootId(parsed.bootId)

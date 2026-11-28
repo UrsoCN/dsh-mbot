@@ -1,13 +1,8 @@
-import { createInterface } from 'node:readline'
-import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { maintenanceConnection as connection, domainMaintenanceOwner as owner } from './domain-maintenance.js'
 import { isDeepStrictEqual } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session'
 import { BlockAssembler } from '@deepseek-ai/dsh-llm'
-import { conversationForSession } from './conversations.js'
-import { conversationViewScope } from './conversation-view.js'
-import { runtimeCells } from './runtime-cells.js'
 import { processStart, currentBootId } from './recovery.js'
 import { readMaintenanceJournal } from './maintenance-journal.js'
 import { validateDomainDreamPlan } from './domain-dream-plan.js'
@@ -15,53 +10,6 @@ import { dreamInputType, dreamOutputType, dreamResultType, dreamUsage } from './
 import { contextHash, freezeContext } from './context-hash.js'
 import { restoreContext } from './context-checkpoint.js'
 import { redact } from './redact.js'
-const packageRoot = fileURLToPath(new URL('../', import.meta.url))
-
-async function connection(runtime, workspace, mode) {
-  const child = runtime.ctx.subprocess.spawn({ argv: [join(packageRoot, 'bin/mbot-maintenance'), '-C', workspace, mode],
-    cwd: packageRoot, graceMs: 5000,
-    env: { DSH_HOME: process.env.DSH_HOME, XDG_STATE_HOME: process.env.XDG_STATE_HOME, MBOT_STATE_DIR: process.env.MBOT_STATE_DIR,
-      PATH: `${join(packageRoot, 'bin')}:${process.env.PATH ?? '/usr/bin:/bin'}` },
-    stdio: { stdin: 'pipe', stdout: 'pipe', stderr: { maxBytes: 8000 } } })
-  runtime.ctx.mbot.active.add(child)
-  child.stdin.on('error', () => {})
-  const lines = createInterface({ input: child.stdout }), frames = lines[Symbol.asyncIterator]()
-  return {
-    child,
-    async request(frame) {
-      const data = JSON.stringify(frame) + '\n'
-      if (Buffer.byteLength(data) > 32 * 1024 * 1024) throw new Error('Maintenance protocol input budget exceeded')
-      let timer
-      const wait = (async () => {
-        await new Promise((resolve, reject) => child.stdin.write(data, error => error ? reject(error) : resolve()))
-        return frames.next()
-      })()
-      let item
-      try {
-        item = await Promise.race([wait, new Promise((_, reject) => {
-          timer = setTimeout(() => { child.terminate(); reject(new Error('Maintenance writer deadline exceeded; recover its journal')) }, 60000)
-        })])
-      } finally { clearTimeout(timer) }
-      if (item.done) throw new Error(await redact(child.collected.stderr.readFrom(0).text || 'Domain maintenance writer disconnected; recover its journal', workspace))
-      const reply = JSON.parse(item.value)
-      if (!reply.ok) throw new Error(reply.error)
-      return reply.result
-    },
-    async close() {
-      child.stdin.end(); child.terminate(); await child.waitForExit(); lines.close(); runtime.ctx.mbot.active.delete(child)
-    },
-  }
-}
-
-function owner(runtime, agent) {
-  const state = runtime.states.get(agent), registration = conversationForSession(runtime.ctx.mbot.registry(), agent.id)
-  if (!state || !state.domainScope || !registration || state.closing || state.initializing || state.retiring
-    || runtime.closed || !runtime.ready || state.botId !== registration.botId
-    || !isDeepStrictEqual(state.domainScope, conversationViewScope(registration))) throw new Error('Domain Dreaming requires the current registered domain owner')
-  const bot = runtime.ctx.mbot.bot({ botId: state.botId })
-  if (!bot || bot.workspacePath !== agent.session.header.cwd) throw new Error('Domain Dreaming Bot workspace changed')
-  return { state, bot, scope: conversationViewScope(registration), cell: runtimeCells.get(agent) }
-}
 
 async function publishResult(runtime, agent, result) {
   const expected = { schemaVersion: 1, maintenanceId: result.maintenanceId, outcome: result.kind,

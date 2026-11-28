@@ -5,7 +5,9 @@ import { contextGit, createGitBatchReader, sealContextAudit } from './context-au
 import { verifyRecoveryAudit } from './recovery-audit.js'
 import { readJournal } from './recovery-proof.js'
 import { validateDomainScope } from './domain-contract.js'
-import { domainHistoryAuthority, verifyCompactionSources } from './compaction-data.js'
+import { domainHistoryAuthority, verifyCompactionSources, compactInputType } from './compaction-data.js'
+import { readDomainCompactAudits } from './domain-compact-audit.js'
+import { readMaintenanceJournal } from './maintenance-journal.js'
 
 export async function readContextEvidence(workspace, { botId, log, conversation }, { head = 'HEAD', requireSettled = false, includeAudits = false } = {}) {
   if (head !== 'HEAD' && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(head)) throw new Error('Context restore requires an exact Git commit')
@@ -123,16 +125,32 @@ export async function readContextEvidence(workspace, { botId, log, conversation 
   }
   const domainTurns = conversation ? proofs.map(proof => ({ turn: proof.turn, startSeq: turnStarts.get(proof.turn).seq,
     endSeq: turnEnds.get(proof.turn).seq, commit: proof.commit })) : undefined
+  const compactions = proofs.flatMap(proof => proof.compactions ?? [])
   if (conversation) {
+    compactions.push(...await readDomainCompactAudits(workspace, conversation, log, head, domainTurns,
+      proofs.map(proof => ({ seq: proof.snapshotSeq, hash: proof.snapshotHash }))))
+    compactions.sort((a, b) => a.native.startSeq - b.native.startSeq)
+    if (new Set(compactions.map(proof => proof.compactionId)).size !== compactions.length) throw new Error('Duplicate domain compaction ownership')
+    const pending = (await readMaintenanceJournal(workspace))?.record
+    const supportedPending = pending?.kind === 'domain-compact' && pending.botId === botId && pending.sessionId === log.session.id
+    for (const event of log.events.filter(event => event.type === 'compaction/start' && event.data.turn === null)) {
+      const id = event.data.compactionId
+      if (compactions.some(proof => proof.compactionId === id)) continue
+      if (supportedPending && event.seq > pending.baselineSeq) continue
+      if (log.events.some(item => [compactInputType, 'compaction/summary'].includes(item.type) && item.data.compactionId === id)
+        || !log.events.some(item => item.type === 'compaction/end' && item.data.compactionId === id && item.data.error)) {
+        throw new Error('Standalone domain compaction has no committed maintenance audit')
+      }
+    }
     const authority = domainHistoryAuthority(log.events, domainTurns), trusted = new Map()
-    for (const proof of proofs.flatMap(proof => proof.compactions ?? [])) {
+    for (const proof of compactions) {
       if (!isDeepStrictEqual(proof.input.conversation, conversation)) throw new Error('Restored summary changed its conversation scope')
       verifyCompactionSources(proof, log.events, trusted, authority)
       trusted.set(proof.compactionId, proof)
     }
   }
   return { checkpoint, snapshots: proofs.map(proof => ({ seq: proof.snapshotSeq, hash: proof.snapshotHash })),
-    compactions: proofs.flatMap(proof => proof.compactions ?? []),
+    compactions,
     ...(conversation ? { domainTurns } : {}),
     ...(includeAudits ? { audits: audits.sort((a, b) => a.meta.runtime.turn - b.meta.runtime.turn) } : {}) }
 }

@@ -22,7 +22,7 @@ export function dreamLimits(options = {}) {
 }
 
 /** Freeze the observed native prefix; a caller must hold maintenance admission. */
-function nativeCut(log, workspace, scope) {
+export function nativeCut(log, workspace, scope) {
   if (log?.session?.id !== scope.sessionId || log.session.cwd !== workspace || log.inheritedEventCount !== 0
     || !Array.isArray(log.events) || log.events.some((event, index) => event.seq !== index)) {
     throw new Error('Domain Dreaming requires its complete ordered native Session')

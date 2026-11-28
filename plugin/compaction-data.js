@@ -80,7 +80,11 @@ export function summarySources(events, shadowedSeqs, trusted, knowledgeVersion, 
     const event = ref(seq), message = eventMessage(event)
     if (['system/message', 'developer/message'].includes(event.type) || !message) return
     if (event.type === 'user/message' && message.source?.kind === 'runtime-context') return
-    authority(event)
+    // A standalone replacement is authorized by its own verified Git proof.
+    // Later retirement markers still require an audited business turn.
+    const direct = event.type === 'user/message' && message.source?.kind === 'compact-checkpoint'
+      && trusted.get(message.source.compactionId)?.native.replacementSeq === event.seq
+    if (!direct) authority(event)
     if (event.type === 'tool/result') {
       const call = calls.get(message.toolCallId)
       if (conversation) {
@@ -193,8 +197,12 @@ export function sealCompactionAudit(meta, events, { standalone = false } = {}) {
   const conversation = meta.runtime.conversation ?? meta.runtime.context?.snapshot?.knowledge?.scope
   if (conversation) {
     validateDomainScope(conversation)
-    if (standalone || meta.runtime.compaction_policy_version !== 2 || meta.runtime.journal_schema_version !== 6
-      || !isDeepStrictEqual(meta.runtime.context?.snapshot?.knowledge?.scope, conversation)) throw new Error('Domain compaction requires its versioned turn audit')
+    if (standalone ? meta.runtime.maintenance_schema_version !== 1 || meta.runtime.compaction_policy_version !== 2
+      || !isDeepStrictEqual(meta.runtime.knowledge?.scope, conversation)
+      : meta.runtime.compaction_policy_version !== 2 || meta.runtime.journal_schema_version !== 6
+        || !isDeepStrictEqual(meta.runtime.context?.snapshot?.knowledge?.scope, conversation)) {
+      throw new Error(standalone ? 'Domain compaction requires its versioned maintenance audit' : 'Domain compaction requires its versioned turn audit')
+    }
   }
   const parentEnd = standalone ? null : events.findLast(event => event.type === 'turn/end' && event.data.turn === meta.runtime.turn)
   const result = starts.map(start => {
@@ -210,6 +218,8 @@ export function sealCompactionAudit(meta, events, { standalone = false } = {}) {
       || (!standalone && (input.runId !== meta.run_id || input.turn !== meta.runtime.turn || input.memoryCommit !== meta.base_head
         || input.knowledgeVersion !== meta.runtime.context?.snapshot.knowledge.version))
       || (standalone && (input.turn !== null || input.maintenance !== true || !/^[a-f0-9]{64}$/u.test(input.knowledgeVersion ?? '')))
+      || (standalone && conversation && (input.runId !== meta.run_id || input.memoryCommit !== meta.base_head
+        || input.knowledgeVersion !== meta.runtime.knowledge.version))
       || input.nativeStartSeq !== start.seq
       || inputEvent.seq <= start.seq || (outputEvent && (outputEvent.ignorable !== true || outputEvent.seq <= inputEvent.seq))
       || (end && (end.data.turn !== turn || end.seq <= (outputEvent?.seq ?? inputEvent.seq)))

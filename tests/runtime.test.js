@@ -53,6 +53,7 @@ import { domainCandidateToolSchema, domainToolSchema, registerDomainBotctl } fro
 import { captureDomainDream } from '../plugin/domain-dream-source.js'
 import { domainDreamRequest, validateDomainDreamPlan } from '../plugin/domain-dream-plan.js'
 import { readMaintenanceJournal } from '../plugin/maintenance-journal.js'
+import { domainCompactResultType, compactReportPath } from '../plugin/domain-compact-audit.js'
 import { restoreDreamCheckpoint, dreamCheckpointPath, dreamReportPath, dreamResultType } from '../plugin/domain-dream-audit.js'
 
 const root = await mkdtemp('/tmp/mbot-runtime-tests.')
@@ -1074,7 +1075,7 @@ test('reserved conversations retain input across Runtime reload and remain gated
   assert.equal(ctx.mbot.leases.size, 0)
   assert.equal(agent.inbox.nextTurn.length, 1)
   assert.equal(await ctx.mbotRuntime.checkpoint(agent), null)
-  await assert.rejects(ctx.mbotRuntime.compact(agent), /visibility filtering/u)
+  await assert.rejects(ctx.mbotRuntime.compact(agent), /ENOENT|domain|Domain|maintenance/u)
   assert.throws(() => ctx.mbotRuntime.ownerMailbox(agent, { visibility: 'owner-private', adapterId: 'test-adapter',
     ownerId: 'alice', conversationKey: 'main', replyRoute: 'owner-route' }), /main Session/u)
   const tool = await ctx.tools.execute({ agent, calls: [{ type: 'tool-call', id: 'denied-domain', name: 'botctl',
@@ -1286,6 +1287,212 @@ test('missing native backends are isolated per Bot Agent and survive Runtime han
   await ctx.mbotRuntime.attach(second.agent, { botId: other.botId })
   assert.equal(runtimeCells.get(agent).compactionFiber, first)
   assert.equal(runtimeCells.get(second.agent).compactionFiber, secondFiber)
+})
+
+async function domainCompactFixture(t, summary) {
+  const f = await domainNativeFixture(t, request => {
+    if (request.purpose === summaryPurpose) {
+      if (summary) return summary(request)
+      const { sources } = JSON.parse(request.messages[1].content[0].text)
+      const source = sources.find(source => source.sender || source.senders?.length)
+      return response(JSON.stringify({ items: [{ text: 'Alice requested domain work.', sourceEventSeqs: source.sourceEventSeqs }] }))
+    }
+    return response('Domain model claim. '.repeat(800))
+  }, { compaction: true, domainCompaction: true })
+  for (const requestId of ['manual-first', 'manual-second']) {
+    await f.mailbox().send({ requestId, text: 'Domain input. '.repeat(600) }); await settle(f.ctx, f.agent)
+  }
+  // The production registry remains reserved even for explicit Host maintenance.
+  f.ctx.mbotRuntime.states.get(f.agent).conversation = Object.freeze({ ...f.ctx.mbotRuntime.states.get(f.agent).conversation, state: 'reserved' })
+  return f
+}
+
+test('domain manual compact commits scoped native proof and restores it across module replacement', { timeout: 60000 }, async t => {
+  const f = await domainCompactFixture(t), { ctx, agent, ws } = f
+  const before = git(ws, 'rev-parse', 'HEAD')
+  const result = await ctx.mbotRuntime.compact(agent)
+  assert.equal(result.compacted, true)
+  assert.equal(result.proofs.length, 1); assert.equal(result.proofs[0].status, 'completed')
+  assert.equal(result.proofs[0].input.maintenance, true)
+  assert.deepEqual(result.proofs[0].input.conversation, f.scope)
+  assert.equal(git(ws, 'rev-list', '--count', `${before}..HEAD`), '1')
+  assert.equal(git(ws, 'status', '--porcelain'), '')
+  assert.equal(await readMaintenanceJournal(ws), null)
+  assert.equal((await ctx.mbotRuntime.status(agent)).state, 'reserved')
+  assert.doesNotMatch(JSON.stringify(f.requests), /PRIVATE_/u)
+  await f.owner.dispose(); await ctx.plugin(await replacementRuntime(), { workers: false })
+  assert.equal(ctx.mbotRuntime.states.get(agent).compactionCatalog.get(result.compactionId).status, 'completed')
+  f.openFixtureGate()
+  await f.mailbox().send({ requestId: 'after-manual', text: 'continue after standalone summary' }); await settle(ctx, agent)
+  assert.equal((await f.mailbox().receipt('after-manual')).result.status, 'completed')
+  const second = await ctx.mbotRuntime.compact(agent)
+  assert.ok(second.proofs[0].input.reusedSummaries.includes(result.compactionId))
+  await writeFile(join(ws, f.policy.memory[0]), 'Updated domain knowledge.\n')
+  git(ws, 'add', f.policy.memory[0]); git(ws, 'commit', '-m', 'human: change domain memory')
+  await f.mailbox().send({ requestId: 'retire-manual', text: 'ordinary turn after knowledge change' }); await settle(ctx, agent)
+  const third = await ctx.mbotRuntime.compact(agent)
+  assert.deepEqual(third.proofs[0].input.reusedSummaries, [])
+})
+
+test('domain manual compact recovers before plan and after commit without replaying its model', { timeout: 120000 }, async t => {
+  for (const stop of ['start', 'plan', 'commit', 'finish']) await t.test(stop, async t => {
+    const f = await domainCompactFixture(t), { ctx, ws, agent, bot } = f
+    const base = git(ws, 'rev-parse', 'HEAD'), undo = interruptDomainWriter(ctx, stop)
+    await assert.rejects(ctx.mbotRuntime.compact(agent), /disconnected/u); undo()
+    const journal = await readMaintenanceJournal(ws), calls = f.requests.length
+    assert.equal(journal.record.phase, { start: 'prepared', plan: 'running', commit: 'planned', finish: 'committed' }[stop])
+    const proof = runtimeCells.get(agent).domainCompactProof
+    delete runtimeCells.get(agent).domainCompactProof
+    await assert.rejects(ctx.mbot.recoverTurn({ botId: bot.botId }), /drained ownership proof/u)
+    runtimeCells.get(agent).domainCompactProof = proof
+    await f.owner.dispose(); await ctx.plugin(await replacementRuntime(), { workers: false })
+    assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).domainCompactRecovered, true)
+    assert.equal(f.requests.length, calls)
+    assert.equal(git(ws, 'rev-list', '--count', `${base}..HEAD`), stop === 'start' ? '0' : '1')
+    assert.equal(await readMaintenanceJournal(ws), null); assert.equal(git(ws, 'status', '--porcelain'), '')
+    assert.equal((await ctx.sessionQuery.readSession(agent.id)).events.filter(event => event.type === domainCompactResultType).length, 1)
+    assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).needed, false)
+  })
+})
+
+test('domain manual compact audits model failure and cancellation while retaining late Inbox', { timeout: 60000 }, async t => {
+  for (const kind of ['invalid', 'cancel']) await t.test(kind, async t => {
+    const entered = Promise.withResolvers(), controller = new AbortController()
+    const f = await domainCompactFixture(t, async request => {
+      entered.resolve()
+      if (kind === 'cancel') await delay(30000, undefined, { signal: request.signal })
+      return response('bad JSON')
+    })
+    const { ctx, ws, agent } = f, base = git(ws, 'rev-parse', 'HEAD')
+    const refused = assert.rejects(ctx.mbotRuntime.compact(agent, { signal: controller.signal }))
+    await entered.promise
+    const late = message('Late queued input stays intact')
+    agent.inbox.splice('next-turn', 0, 0, [late]); await ctx.sessions.flush(agent.session)
+    if (kind === 'cancel') controller.abort(new Error('cancel domain compact'))
+    await refused
+    assert.equal(git(ws, 'rev-list', '--count', `${base}..HEAD`), '1')
+    assert.equal(await readMaintenanceJournal(ws), null)
+    assert.deepEqual(agent.inbox.nextTurn, [late])
+    const proofs = [...ctx.mbotRuntime.states.get(agent).compactionCatalog.values()]
+    assert.equal(proofs.length, 1); assert.equal(proofs[0].status, 'failed')
+    assert.equal(git(ws, 'status', '--porcelain'), '')
+  })
+})
+
+test('domain manual compact recovers Git writer SIGKILL and rejects unknown data changes', { timeout: 90000 }, async t => {
+  for (const phase of ['commit-tree', 'update-ref']) await t.test(phase, async t => {
+    const f = await domainCompactFixture(t), { ctx, ws, bot, agent } = f
+    const base = git(ws, 'rev-parse', 'HEAD'), shim = await mkdtemp(join(root, 'compact-git-crash.'))
+    await writeFile(join(shim, 'git'), `#!/bin/sh\ncrash=0\nfor arg do [ "$arg" != ${phase} ] || crash=1; done\n/usr/bin/git "$@" || exit $?\nif [ "$crash" = 1 ]; then kill -KILL "$PPID"; exit 143; fi\n`)
+    await chmod(join(shim, 'git'), 0o700)
+    const spawn = ctx.subprocess.spawn.bind(ctx.subprocess)
+    ctx.subprocess.spawn = spec => spec.argv[0].endsWith('/bin/mbot-maintenance') && spec.argv.at(-1) === 'begin'
+      ? spawn({ ...spec, env: { ...spec.env, PATH: `${shim}:${spec.env.PATH}` } }) : spawn(spec)
+    await assert.rejects(ctx.mbotRuntime.compact(agent)); ctx.subprocess.spawn = spawn
+    const count = f.requests.length, path = join(ws, 'MEMORY.md'), original = await readFile(path)
+    await writeFile(path, 'unknown concurrent change')
+    await assert.rejects(ctx.mbot.recoverTurn({ botId: bot.botId }), /worktree differs/u)
+    await writeFile(path, original)
+    assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).domainCompactRecovered, true)
+    assert.equal(f.requests.length, count); assert.equal(git(ws, 'rev-list', '--count', `${base}..HEAD`), '1')
+    assert.equal(git(ws, 'status', '--porcelain'), '')
+  })
+})
+
+test('domain manual compact joins a cancelled model before Runtime replacement and cold settlement', { timeout: 30000 }, async t => {
+  const entered = Promise.withResolvers(), cancelled = Promise.withResolvers(), release = Promise.withResolvers()
+  t.after(() => release.resolve())
+  const f = await domainCompactFixture(t, async request => {
+    entered.resolve()
+    await new Promise(resolve => request.signal.aborted ? resolve() : request.signal.addEventListener('abort', resolve, { once: true }))
+    cancelled.resolve(); await release.promise
+    return response(JSON.stringify({ items: [] }))
+  })
+  const { ctx, agent, bot, ws } = f
+  const refused = assert.rejects(ctx.mbotRuntime.compact(agent))
+  await entered.promise
+  const late = message('Late input during cancelled compact')
+  agent.inbox.splice('next-turn', 0, 0, [late]); await ctx.sessions.flush(agent.session)
+  let closed = false
+  const closing = f.owner.dispose().then(() => { closed = true })
+  await cancelled.promise; await delay(20)
+  assert.equal(closed, false); assert.ok(await readMaintenanceJournal(ws))
+  release.resolve(); await refused; await closing
+  await ctx.plugin(await replacementRuntime(), { workers: false })
+  const calls = f.requests.length
+  assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).domainCompactRecovered, true)
+  assert.equal(f.requests.length, calls); assert.deepEqual(agent.inbox.nextTurn, [late])
+  assert.equal((await ctx.mbotRuntime.status(agent)).state, 'reserved')
+  assert.equal(await readMaintenanceJournal(ws), null)
+})
+
+test('domain manual compact repairs receipt flush and refuses modified Git audit evidence', { timeout: 30000 }, async t => {
+  const f = await domainCompactFixture(t), { ctx, ws, agent, bot } = f
+  const flush = ctx.sessions.flush.bind(ctx.sessions)
+  let fail = true
+  ctx.sessions.flush = async session => {
+    const log = await ctx.sessionQuery.readSession(agent.id)
+    if (session.id === agent.id && fail && log.events.some(event => event.type === domainCompactResultType)) {
+      fail = false; throw new Error('fixture compact receipt flush failure')
+    }
+    return flush(session)
+  }
+  await assert.rejects(ctx.mbotRuntime.compact(agent), /flush/u); ctx.sessions.flush = flush
+  const journal = await readMaintenanceJournal(ws), head = git(ws, 'rev-parse', 'HEAD'), calls = f.requests.length
+  assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).domainCompactRecovered, true)
+  assert.equal(git(ws, 'rev-parse', 'HEAD'), head); assert.equal(f.requests.length, calls)
+  const path = compactReportPath(f.scope, journal.record.maintenanceId), original = await readFile(join(ws, path))
+  const forged = JSON.parse(original); forged.proofs[0].input.conversation.conversationId = 'foreign-domain'
+  await writeFile(join(ws, path), JSON.stringify(forged)); git(ws, 'add', path); git(ws, 'commit', '-m', 'fixture: change compact audit')
+  await assert.rejects(ctx.mbotRuntime.checkpoint(agent), /native\/Git/u)
+  await writeFile(join(ws, path), original); git(ws, 'add', path); git(ws, 'commit', '-m', 'fixture: restore exact audit bytes')
+  await assert.rejects(ctx.mbotRuntime.checkpoint(agent), /native\/Git/u, 'Restoring bytes alone does not clear a captured Runtime fault')
+})
+
+test('domain manual compact survives a real Host crash during model or plan and cold-resolves its original Session', { timeout: 90000 }, async t => {
+  for (const stop of ['model', 'plan']) await t.test(stop, async t => {
+    const f = await domainCompactFixture(t), base = git(f.ws, 'rev-parse', 'HEAD')
+    const config = join(root, `dream-cold-${++sequence}.json`), storage = join(root, `dream-native-${sequence}`)
+    await writeFile(config, JSON.stringify({ maintenance: 'compact', stop, workspace: f.ws, registry: f.ctx.mbot.registry(), seed: (await f.ctx.sessionQuery.readSession(f.agent.id)).events }))
+    const run = mode => new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [fileURLToPath(new URL('./domain-dream-host.mjs', import.meta.url)), mode, config, storage], { stdio: ['ignore', 'pipe', 'pipe'] })
+      let stdout = '', stderr = '', ready
+      const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`Cold Dreaming Host timed out: ${stderr}`)) }, 15000)
+      t.after(() => { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') })
+      child.stderr.on('data', data => { stderr += data })
+      child.stdout.on('data', data => {
+        stdout += data
+        const line = stdout.split('\n').find(line => line.startsWith('DREAM_READY '))
+        if (!ready && line && stdout.includes(line + '\n')) {
+          ready = JSON.parse(line.slice('DREAM_READY '.length)); child.kill('SIGKILL')
+        }
+      })
+      child.on('error', reject)
+      child.on('exit', (code, signal) => {
+        clearTimeout(timer)
+        if (signal !== 'SIGKILL' || !ready) reject(new Error(`Cold Dreaming Host exited ${code}/${signal}: ${stderr}`))
+        else resolve(ready)
+      })
+    })
+    const first = await run('create')
+    const deadline = Date.now() + 5000
+    for (;;) {
+      try {
+        const stat = await readFile(`/proc/${first.record.ownerPid}/stat`, 'utf8')
+        if (stat.slice(stat.lastIndexOf(')') + 2).split(/\s+/u)[0] === 'Z') break
+      } catch (error) { if (error.code === 'ENOENT') break; throw error }
+      if (Date.now() > deadline) throw new Error('Original maintenance writer has not exited')
+      await delay(20)
+    }
+    const second = await run('resume')
+    assert.equal(first.requests, 1); assert.equal(second.requests, 0)
+    assert.equal(second.result.domainCompactRecovered, true)
+    assert.equal(second.sessionId, f.agent.id); assert.equal(second.state, 'reserved')
+    assert.deepEqual(second.pendingIds, [first.pendingId])
+    assert.equal(git(f.ws, 'rev-list', '--count', `${base}..HEAD`), '1')
+    assert.equal(git(f.ws, 'status', '--porcelain'), '')
+    assert.equal(await readMaintenanceJournal(f.ws), null)
+  })
 })
 
 test('domain compaction seals scoped native sources, reuses audited summaries and retires them after domain knowledge changes', { timeout: 90000 }, async t => {

@@ -13,6 +13,8 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools from '@deepseek-ai/dsh-tools'
 import * as executor from '@deepseek-ai/dsh-tool-executor-native'
 import LocalSubprocess from '@deepseek-ai/dsh-subprocess-local'
+import BasicCompaction from '@deepseek-ai/dsh-compaction-basic'
+import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import * as host from '../plugin/index.js'
 import * as runtime from '../plugin/runtime.js'
 import { readMaintenanceJournal } from '../plugin/maintenance-journal.js'
@@ -32,6 +34,10 @@ await ctx.plugin(LocalSubprocess)
 await ctx.plugin(Query)
 await ctx.plugin(host, { workspace: config.workspace, registry: config.registry })
 await ctx.plugin(AgentLoop, { agents: [] })
+if (config.maintenance === 'compact') {
+  await ctx.plugin(TokenMeter)
+  await ctx.plugin(BasicCompaction, { auto: false, retainTokens: 0, headroomTokens: 0, maxTokens: 1024 })
+}
 await ctx.plugin(runtime, { workers: false })
 const record = config.registry.conversations[0]
 let requests = 0
@@ -39,8 +45,23 @@ class Model extends LlmAdapter {
   async resolveModel(provider, model) { return { provider, id: model, name: model, context: { contextWindow: 16384 } } }
   async *stream(request) {
     requests++
-    if (mode !== 'create' || request.purpose !== 'mbot-domain-dream') throw new Error('Recovery must never call a model')
+    if (mode !== 'create' || request.purpose !== (config.maintenance === 'compact' ? 'mbot-compaction' : 'mbot-domain-dream')) throw new Error('Recovery must never call a model')
     const input = JSON.parse(request.messages[1].content[0].text)
+    if (config.maintenance === 'compact') {
+      if (config.stop === 'model') {
+        const agent = ctx.agents.get(record.sessionId)
+        const late = createUserMessage({ content: [{ type: 'text', text: 'Late input during cold compact' }], source: { kind: 'user' } })
+        agent.inbox.splice('next-turn', 0, 0, [late]); await ctx.sessions.flush(agent.session)
+        const journal = await readMaintenanceJournal(config.workspace)
+        process.stdout.write('DREAM_READY ' + JSON.stringify({ record: journal.record, requests, pendingId: late.id }) + '\n')
+        await new Promise(() => {})
+      }
+      const source = input.sources.find(source => source.sender || source.senders?.length)
+      yield { type: 'block-start', index: 0, blockType: 'text' }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text: JSON.stringify({ items: [{ text: 'Cold domain summary.', sourceEventSeqs: source.sourceEventSeqs }] }) } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+      return
+    }
     const document = input.documents.find(item => item.kind === 'memory' && item.writable)
     const proposal = { decisions: input.sources.map(source => ({ sourceId: source.id, action: 'merge', reason: 'Retain source attribution' })),
       changes: [{ path: document.path, baseHash: document.textHash, edits: [{ startLine: 1, deleteCount: 0,
@@ -73,7 +94,7 @@ if (mode === 'create') {
     }
     return child
   }
-  await ctx.mbotRuntime.dream(agent)
+  await ctx.mbotRuntime[config.maintenance === 'compact' ? 'compact' : 'dream'](agent)
   throw new Error('Expected parent to kill this Host at the commit boundary')
 } else {
   class Controller extends Service {

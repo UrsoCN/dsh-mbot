@@ -77,4 +77,4 @@
 
 维护专项覆盖无效输出、用户取消、Runtime 卸载等待、晚到 Inbox、计划/提交响应丢失、回执 flush 失败、实际 Git 提交前后 SIGKILL、真实部分写入、整个 Host SIGKILL 后冷恢复、孤立 Git 子写者持锁、CLI mutation/resume 拒绝、checkpoint 改写、重新计算 hash 后的派生写集篡改与未知文件修改拒绝。源码/tarball/Git/Web tarball 安装夹具实际调用包内维护服务并验证消费链与重复无模型调用。
 
-这些测试不代表公开域实体、独立手动域 compact、sleep/wake 或真实 API 验收完成；公开域仍 reserved。具体通过结果与保留的失败证据见 [发布说明](../RELEASE_NOTE.md)。
+这些测试不代表公开域实体、sleep/wake 或真实 API 验收完成；公开域仍 reserved。具体通过结果与保留的失败证据见 [发布说明](../RELEASE_NOTE.md)。

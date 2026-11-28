@@ -94,6 +94,16 @@
 - 最终 tarball/source/Git/Web tarball 四类安装全部通过，实际执行 v6 原生摘要、来源审计与独立回复 helper（`/tmp/mbot-plugin-install.zpcnCf`、`/tmp/dsh-mbot-domain-compaction-install-verified.log`）。368 条本地文档链接、包资源、类型、Node/Bash 语法与 `git diff --check` 通过。
 - 公开 registry/准入继续 reserved；独立手动域 compact、sleep/wake、所有者域命令与公开实体激活仍未完成。未更改包版本/标签，未运行 Chromium、真实 API 或 R5。
 
+### 独立域手动摘要维护
+
+- 可信 Host `runtime.compact(agent)` 已支持附着域的独立手动摘要。公开 `ManualCompactAgentContext` 将原生维护覆盖到 Git 审计、回执 flush 和 helper 退出；BotCoordinator 与双数据锁贯穿操作，普通域命令/业务准入仍 reserved。私人 compact 保留原路径。
+- 域 Dreaming 与 compact 共用持久写集事务，后者采用 journal v2/domain-compact、固定来源 cut/知识版本及域内不可变 Git 报告。上下文、回复与 Dreaming 共同重验原生范围、Git 父 HEAD/写集和来源依赖；失败摘要也封存真实结果，未提交摘要不进入可信 catalog。跨 Runtime/Host 恢复不重调模型或重复提交，未知写者/工作树变化与缺失证明拒绝。
+- Node 24.9.0 完整 Host/Runtime 首轮 312 项通过、3 项失败、1 项真实 API 跳过（`/tmp/dsh-mbot-domain-manual-full.log`）。两项暴露 scoped 原生后端不可见及错误文案兼容问题，已修复；另一项旧恢复测试被不可检查的 `/proc` PID 3961910 拒绝。已确认该 PID 退出，但原插件夹具由清理钩子删除，无法复核原现场；新隔离夹具的专项复验通过，不将其记作原现场恢复证明。
+- 相关 41 项串行专项全部通过（`/tmp/dsh-mbot-domain-manual-final-scope.log`），涵盖 Dreaming 共用事务回归、原生压力摘要、取消/晚到 Inbox、Git 写者 SIGKILL、真实 Host 崩溃、同 Session 冷恢复、模块交接及审计篡改拒绝。后端初始化最终调整后另有 3 项相关复验通过（`/tmp/dsh-mbot-domain-manual-backend-final.log`）。
+- 安装首轮因复用曾被 reserved 闸门拒绝的 Session，触发未审计历史拒绝（`/tmp/mbot-plugin-install.HC8QES`）。夹具改用独立的干净域，保留原拒绝回合与生产校验；源码/tarball/Git/Web tarball 四类实际安装全部通过，包含活动回合摘要、独立手动摘要及 checkpoint 读取（`/tmp/mbot-plugin-install.wwWbqk`、`/tmp/dsh-mbot-domain-manual-install-final.log`）。
+- 64 组 Bash 回归全部通过（`/tmp/dsh-mbot-domain-manual-bash.log`）；公开类型、374 条本地文档链接、包资源、Node/Bash 语法和 `git diff --check` 通过。本阶段没有新增公开 GUI 流程，未运行 Chromium、真实 API 或 R5；域 sleep/wake、所有者域维护命令及公开激活继续列入 TODO。
+- 新验证覆盖多轮复用、知识更新退役、无效模型输出/取消、晚到 Inbox、Runtime 替换、计划/提交/回执丢失、Git SIGKILL、整个 Host 在模型/计划阶段 SIGKILL，以及原生/审计篡改。详细契约见 [独立域手动维护](docs/managed-compaction.md#独立域手动维护)。域 sleep/wake、公开命令及实体准入仍在 TODO；R5 暂缓。
+
 ## 0.2.0-rc.1（2026-11-28）
 
 标签 `v0.2.0-rc.1`，单实例持久运行预发布里程碑，包含 R1–R4 和 R5 首批热点优化。

@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 import { DomainDreamTransaction } from '../plugin/domain-dream-transaction.js'
+import { DomainCompactTransaction } from '../plugin/domain-compact-transaction.js'
 import { redact } from '../plugin/redact.js'
 
 const [workspace, mode, inputBytes, memoryLines, memoryChars, soulChars, wikiLines, timeout] = process.argv.slice(2)
-const transaction = new DomainDreamTransaction(workspace, Object.fromEntries(Object.entries({ inputBytes, memoryLines, memoryChars, soulChars, wikiLines }).map(([key, value]) => [key, Number(value)])))
+let transaction
+const limits = Object.fromEntries(Object.entries({ inputBytes, memoryLines, memoryChars, soulChars, wikiLines }).map(([key, value]) => [key, Number(value)]))
 let pending = '', first = true
 const output = value => process.stdout.write(JSON.stringify(value) + '\n')
 const timer = setTimeout(() => process.exit(1), (Number(timeout) + 60) * 1000)
@@ -20,10 +22,12 @@ try {
         let result
         if (first) {
           if (frame.kind !== mode) throw new Error('Invalid initial maintenance operation')
+          if (frame.maintenanceKind !== undefined && !['domain-dream', 'domain-compact'].includes(frame.maintenanceKind)) throw new Error('Unknown maintenance kind')
+          transaction = frame.maintenanceKind === 'domain-compact' ? new DomainCompactTransaction(workspace, limits) : new DomainDreamTransaction(workspace, limits)
           first = false
           result = await transaction[mode](frame)
         } else {
-          if (!['start', 'plan', 'commit', 'abort', 'finish'].includes(frame.kind)) throw new Error('Invalid maintenance operation')
+          if (!['start', 'plan', 'commit', 'abort', 'finish', ...(mode === 'recover' ? ['recover'] : [])].includes(frame.kind)) throw new Error('Invalid maintenance operation')
           result = await transaction[frame.kind](frame)
         }
         output({ ok: true, result })

@@ -14,6 +14,7 @@ import { readJournal } from './recovery-proof.js'
 import { restoreContext } from './context-checkpoint.js'
 import { createInterface } from 'node:readline'
 import { join } from 'node:path'
+import { ensureNativeCompaction } from './compaction-backend.js'
 
 function nativeRegion(agent, surface, options) {
   const final = options.messages.at(-1)
@@ -83,7 +84,8 @@ export async function* managedCompaction(state, cell, options, next) {
     yield* next(); return
   }
   if (state.worker) throw new Error('Worker compaction needs its own managed lifetime contract')
-  if (state.domainScope && (cell.activeMaintenanceCompaction || state.current?.lease?.compactionPolicyVersion !== 2)) {
+  if (state.domainScope && (cell.activeMaintenanceCompaction
+    ? cell.activeMaintenanceCompaction.schemaVersion !== 2 : state.current?.lease?.compactionPolicyVersion !== 2)) {
     throw new Error('Domain compaction requires its versioned active turn contract')
   }
   const maintenance = cell.activeMaintenanceCompaction
@@ -228,7 +230,7 @@ export async function runManualCompaction(runtime, agent, cell, options = {}) {
   if (!bot) throw new Error('Manual compaction requires a registered Bot')
   const signal = options.signal ?? new AbortController().signal
   signal.throwIfAborted()
-  const compactor = agent.ctx.get('compaction')
+  const compactor = await ensureNativeCompaction(agent, cell)
   if (!compactor) throw new Error('No native compaction backend is available for this Session')
   const barrier = await runtime.coordinator.acquireBarrier(bot.botId, 'compact', { signal })
   try {

@@ -41,7 +41,7 @@ unset MBOT_WS MBOT_RUN_ID MBOT_BOT DEEPSEEK_API_KEY
 cd "$root"
 npm pack "$repo" --json --ignore-scripts --pack-destination "$root" --cache "$root/npm-cache" > "$root/pack.json"
 tarball=$root/$(jq -r '.[0].filename' "$root/pack.json")
-jq -e '.[0].files | any(.path=="DESIGN.md") and any(.path=="PLUGIN.md") and any(.path=="RELEASE_NOTE.md") and any(.path=="TODO.md") and any(.path=="docs/README.md") and any(.path=="docs/archive/0.1-acceptance.md") and any(.path=="templates/workspace/gitignore") and any(.path=="templates/workspace/.mbot/config") and any(.path=="plugin/index.d.ts") and any(.path=="plugin/client.js") and any(.path=="plugin/client.d.ts") and any(.path=="bin/mbot-turn" and (.mode / 64 | floor % 2)==1) and any(.path=="bin/turn-state.mjs" and (.mode / 64 | floor % 2)==1) and any(.path=="plugin/turn-state.js") and any(.path=="lib/permit.sh") and any(.path=="plugin/turn.d.ts") and any(.path=="lib/turn-recovery.sh") and any(.path=="bin/turn-writers.mjs") and any(.path=="bin/turn-snapshot.mjs") and any(.path=="bin/botctl-host.mjs") and any(.path=="plugin/ipc.js") and any(.path=="plugin/ipc.d.ts") and any(.path=="plugin/ipc-protocol.js") and any(.path=="lib/turn-outcome.jq") and any(.path=="bin/turn-reply.mjs") and any(.path=="bin/turn-receipt.mjs") and any(.path=="plugin/reply-proof.js") and any(.path=="plugin/receipts.js") and any(.path=="plugin/removal.js") and any(.path=="bin/turn-actor.mjs") and any(.path=="plugin/actor-lease.js") and any(.path=="plugin/workers.js") and any(.path=="plugin/worker-proof.js") and any(.path=="plugin/runtime-cells.js") and any(.path=="plugin/gate-driver.js") and any(.path=="plugin/conversation-session.js") and any(.path=="plugin/bot-coordinator.js") and any(.path=="plugin/mailbox-facade.js") and any(.path=="plugin/runtime-recovery.js") and any(.path=="plugin/recovery-proof.js") and any(.path=="plugin/recovery-audit.js") and any(.path=="plugin/native-reply.js") and any(.path=="bin/turn-runtime-recovery.mjs") and any(.path=="bin/botctl-migrate.mjs") and any(.path=="plugin/readonly-migration.js") and any(.path=="plugin/native-storage.js") and any(.path=="plugin/native-context.js") and any(.path=="plugin/compaction.js") and any(.path=="plugin/compaction-data.js") and any(.path=="bin/mbot-maintenance" and (.mode / 64 | floor % 2)==1) and any(.path=="bin/domain-maintenance.mjs") and any(.path=="plugin/domain-dream.js") and any(.path=="plugin/domain-dream-transaction.js") and any(.path=="plugin/domain-dream-audit.js") and any(.path=="plugin/maintenance-files.js") and any(.path=="plugin/maintenance-journal.js") and any(.path=="plugin/sleep.js") and any(.path=="docs/managed-compaction.md") and any(.path=="docs/sleep-wake.md") and all(.path != ".env" and (.path | startswith("node_modules/") | not))' "$root/pack.json" >/dev/null
+jq -e '.[0].files | any(.path=="DESIGN.md") and any(.path=="PLUGIN.md") and any(.path=="RELEASE_NOTE.md") and any(.path=="TODO.md") and any(.path=="docs/README.md") and any(.path=="docs/archive/0.1-acceptance.md") and any(.path=="templates/workspace/gitignore") and any(.path=="templates/workspace/.mbot/config") and any(.path=="plugin/index.d.ts") and any(.path=="plugin/client.js") and any(.path=="plugin/client.d.ts") and any(.path=="bin/mbot-turn" and (.mode / 64 | floor % 2)==1) and any(.path=="bin/turn-state.mjs" and (.mode / 64 | floor % 2)==1) and any(.path=="plugin/turn-state.js") and any(.path=="lib/permit.sh") and any(.path=="plugin/turn.d.ts") and any(.path=="lib/turn-recovery.sh") and any(.path=="bin/turn-writers.mjs") and any(.path=="bin/turn-snapshot.mjs") and any(.path=="bin/botctl-host.mjs") and any(.path=="plugin/ipc.js") and any(.path=="plugin/ipc.d.ts") and any(.path=="plugin/ipc-protocol.js") and any(.path=="lib/turn-outcome.jq") and any(.path=="bin/turn-reply.mjs") and any(.path=="bin/turn-receipt.mjs") and any(.path=="plugin/reply-proof.js") and any(.path=="plugin/receipts.js") and any(.path=="plugin/removal.js") and any(.path=="bin/turn-actor.mjs") and any(.path=="plugin/actor-lease.js") and any(.path=="plugin/workers.js") and any(.path=="plugin/worker-proof.js") and any(.path=="plugin/runtime-cells.js") and any(.path=="plugin/gate-driver.js") and any(.path=="plugin/conversation-session.js") and any(.path=="plugin/bot-coordinator.js") and any(.path=="plugin/mailbox-facade.js") and any(.path=="plugin/runtime-recovery.js") and any(.path=="plugin/recovery-proof.js") and any(.path=="plugin/recovery-audit.js") and any(.path=="plugin/native-reply.js") and any(.path=="bin/turn-runtime-recovery.mjs") and any(.path=="bin/botctl-migrate.mjs") and any(.path=="plugin/readonly-migration.js") and any(.path=="plugin/native-storage.js") and any(.path=="plugin/native-context.js") and any(.path=="plugin/compaction-backend.js") and any(.path=="plugin/compaction.js") and any(.path=="plugin/compaction-data.js") and any(.path=="bin/mbot-maintenance" and (.mode / 64 | floor % 2)==1) and any(.path=="bin/domain-maintenance.mjs") and any(.path=="plugin/domain-compact.js") and any(.path=="plugin/domain-compact-audit.js") and any(.path=="plugin/domain-compact-transaction.js") and any(.path=="plugin/domain-maintenance.js") and any(.path=="plugin/domain-maintenance-transaction.js") and any(.path=="plugin/domain-dream.js") and any(.path=="plugin/domain-dream-transaction.js") and any(.path=="plugin/domain-dream-audit.js") and any(.path=="plugin/maintenance-files.js") and any(.path=="plugin/maintenance-journal.js") and any(.path=="plugin/sleep.js") and any(.path=="docs/managed-compaction.md") and any(.path=="docs/sleep-wake.md") and all(.path != ".env" and (.path | startswith("node_modules/") | not))' "$root/pack.json" >/dev/null
 # A committed package tree tests Git installation without linking developer node_modules.
 mkdir "$root/git-source"
 tar -xzf "$tarball" -C "$root/git-source" --strip-components=1
@@ -241,23 +241,29 @@ async function probe(ctx) {
     assert.equal(await readFile(`${bot.workspacePath}/${target.path}`, 'utf8'), target.text)
     assert.equal(execFileSync('git', ['-C', bot.workspacePath, 'status', '--porcelain'], { encoding: 'utf8' }), '')
     assert.equal(ctx.agents.get(conversation.sessionId), undefined)
-    const inboxDomain = await ctx.mbot.reserveConversation(bot.botId, { source: { ...conversation.source, spaceId: 'mailbox-group' },
+    const reservedDomain = await ctx.mbot.reserveConversation(bot.botId, { source: { ...conversation.source, spaceId: 'mailbox-group' },
       allowedSenders: ['alice'], replyRoute: 'mailbox-group-route' })
-    const domainAgent = (await ctx.agents.create({ sessionId: inboxDomain.sessionId, meta: { cwd: bot.workspacePath },
+    const reservedAgent = (await ctx.agents.create({ sessionId: reservedDomain.sessionId, meta: { cwd: bot.workspacePath },
       agentOptions: { provider: 'mbot-installation', model: 'scripted' } })).agent
     const { domainCandidateToolSchema } = await installed('plugin/domain-tools.js')
     const { projectToolSchema } = await import(fromPackage.resolve('@deepseek-ai/dsh-tools'))
-    assert.deepEqual(projectToolSchema(ctx.tools.get('botctl', domainAgent), false), domainCandidateToolSchema)
-    for (const name of ['bash', 'read', 'write', 'spawn_agent']) assert.equal(ctx.tools.get(name, domainAgent), undefined)
-    const domainMailbox = ctx.mbotRuntime.conversationMailbox(domainAgent, { ...inboxDomain.source, senderId: 'alice', replyRoute: inboxDomain.replyRoute })
+    assert.deepEqual(projectToolSchema(ctx.tools.get('botctl', reservedAgent), false), domainCandidateToolSchema)
+    for (const name of ['bash', 'read', 'write', 'spawn_agent']) assert.equal(ctx.tools.get(name, reservedAgent), undefined)
+    const domainMailbox = ctx.mbotRuntime.conversationMailbox(reservedAgent, { ...reservedDomain.source, senderId: 'alice', replyRoute: reservedDomain.replyRoute })
     const domainDelivery = await domainMailbox.send({ requestId: 'install-domain-event', text: 'installed mailbox queued input' })
     const domainRetry = await domainMailbox.send({ requestId: 'install-domain-event', text: 'installed mailbox queued input' })
     assert.equal(domainRetry.messageId, domainDelivery.messageId)
     assert.equal((await domainMailbox.receipt('install-domain-event')).result.status, 'queued')
-    await domainAgent.whenIdle()
-    assert.equal(domainAgent.inbox.nextTurn.length, 1)
-    assert.equal((await ctx.mbotRuntime.status(domainAgent)).state, 'reserved')
+    await reservedAgent.whenIdle()
+    assert.equal(reservedAgent.inbox.nextTurn.length, 1)
+    assert.equal((await ctx.mbotRuntime.status(reservedAgent)).state, 'reserved')
     domainMailbox.dispose()
+    // Reserved admission deliberately leaves an unaudited native rejection.
+    // Use a separate durable domain for fully audited summary maintenance.
+    const inboxDomain = await ctx.mbot.reserveConversation(bot.botId, { source: { ...conversation.source, spaceId: 'summary-group' },
+      allowedSenders: ['alice'], replyRoute: 'summary-group-route' })
+    const domainAgent = (await ctx.agents.create({ sessionId: inboxDomain.sessionId, meta: { cwd: bot.workspacePath },
+      agentOptions: { provider: 'mbot-installation', model: 'scripted' } })).agent
     let runtimeCalls = 0
     let dreamCalls = 0
     let domainSummaryCalls = 0
@@ -269,7 +275,7 @@ async function probe(ctx) {
           const input = JSON.parse(request.messages[1].content[0].text)
           assert.equal(input.conversation.conversationId, inboxDomain.conversationId)
           assert.equal(request.tools, undefined)
-          const source = input.sources.find(item => item.sender?.senderId === 'alice')
+          const source = input.sources.find(item => item.sender?.senderId === 'alice' || item.senders?.some(sender => sender.senderId === 'alice'))
           assert.ok(source)
           yield { type: 'block-start', index: 0, blockType: 'text' }
           yield { type: 'block-end', index: 0, block: { type: 'text', text: JSON.stringify({ items: [{ text: 'Alice requested installation validation.', sourceEventSeqs: source.sourceEventSeqs }] }) } }
@@ -379,6 +385,13 @@ async function probe(ctx) {
     assert.equal(domainCheckpoint.compactions[0].status, 'completed')
     assert.equal((await summaryMailbox.receipt('installed-domain-summary')).result.status, 'completed')
     assert.equal(domainSummaryCalls, 1)
+    state.conversation = Object.freeze({ ...state.conversation, state: 'reserved' })
+    const manual = await ctx.mbotRuntime.compact(domainAgent)
+    assert.equal(manual.compacted, true)
+    assert.equal(manual.proofs[0].input.maintenance, true)
+    assert.equal(manual.proofs[0].status, 'completed')
+    assert.equal(domainSummaryCalls, 2)
+    await ctx.mbotRuntime.checkpoint(domainAgent)
     summaryHook(); await summaryBinding.dispose(); summaryMailbox.dispose(); ctx.mbot.beginTurn = begin
     state.conversation = Object.freeze({ ...state.conversation, state: 'reserved' })
     const managed = native ? await ctx.get('sessionController').resolveAgent(bound.mainSessionId)
@@ -481,7 +494,7 @@ for mode in "${modes[@]}"; do
   if [[ $mode == web-tarball ]]; then app_args=(--no-open --host 127.0.0.1 --port 0); fi
   MBOT_INSTALL_RESULT="$root/$mode.result.json" MBOT_INSTALL_PACKAGE_JSON="$DSH_HOME/profiles/$profile/node_modules/dsh-mbot/package.json" run_logged "$root/$mode.runtime.log" timeout --kill-after=5s 60 dsh --profile "$profile" "${app_args[@]}"
   jq -e '.success and .runtimeCalls==(if .native then 3 else 2 end) and (.output|test("^[0-9]{3,9}")) and (.status.text|contains("todo=1"))' "$root/$mode.result.json" >/dev/null
-  jq -e '.registry.schemaVersion==3 and (.registry.conversations|length)==2 and all(.registry.conversations[]; .state=="reserved") and (.registry.bots|length)==1 and .registry.bots[0].name=="Installed Bot" and .registry.bots[0].botId==.registry.selectedBotId' "$root/$mode.result.json" >/dev/null
+  jq -e '.registry.schemaVersion==3 and (.registry.conversations|length)==3 and all(.registry.conversations[]; .state=="reserved") and (.registry.bots|length)==1 and .registry.bots[0].name=="Installed Bot" and .registry.bots[0].botId==.registry.selectedBotId' "$root/$mode.result.json" >/dev/null
   if [[ $mode == web-tarball ]]; then jq -e '.native and .registry.bots[0].binding.state=="ready" and (.registry.bots[0].mainSessionId|startswith("session-"))' "$root/$mode.result.json" >/dev/null; fi
   [[ -z $(git -C "$ws" status --porcelain) ]]
   installed_task_id=$(jq -r '.output | rtrimstr("\n")' "$root/$mode.result.json")

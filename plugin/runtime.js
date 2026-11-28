@@ -9,8 +9,7 @@ import { redact } from './redact.js'
 import { recoverRuntime, repairNativeReceipt } from './runtime-recovery.js'
 import { runtimeCells as cells } from './runtime-cells.js'
 import { restoreContext } from './context-checkpoint.js'
-import BasicCompaction from '@deepseek-ai/dsh-compaction-basic'
-import * as CompactCommand from '@deepseek-ai/dsh-command-compact'
+import { ensureNativeCompaction } from './compaction-backend.js'
 import { foregroundTools, installGates, createGateCell } from './gate-driver.js'
 import { ConversationSession, runtimeRecordType, validReceipt } from './conversation-session.js'
 import { BotCoordinator } from './bot-coordinator.js'
@@ -20,6 +19,7 @@ import { runManualCompaction, recoverMaintenanceCompaction } from './compaction.
 import { sleepBot, wakeBot, recoverSleepMaintenance, botOverview } from './sleep.js'
 import { readMaintenanceJournal } from './maintenance-journal.js'
 import { runDomainDream, recoverDomainDream } from './domain-dream.js'
+import { runDomainCompact, recoverDomainCompact } from './domain-compact.js'
 import { botSessionIds, conversationForSession } from './conversations.js'
 
 export const name = 'mbot-runtime'
@@ -91,6 +91,7 @@ export class MBotRuntime extends Service {
     if (this.shutdown) return this.shutdown
     this.closed = true
     for (const controller of this.domainDreamControllers ?? []) controller.abort(new Error('MBot Runtime disposed during domain maintenance'))
+    for (const controller of this.domainCompactControllers ?? []) controller.abort(new Error('MBot Runtime disposed during domain maintenance'))
     const states = [...this.states.values()]
     const completion = Promise.withResolvers()
     this.shutdown = completion.promise
@@ -212,13 +213,7 @@ export class MBotRuntime extends Service {
         cell.bashFiber = await agent.ctx.plugin(nativeBash, { enableRunInBackground: false, promoteOnTimeout: false })
         cell.bashInstalled = true
       }
-      if (!cell.compactionFiber && !agent.ctx.get('compaction') && agent.ctx.get('tokenMeter')) {
-        // Web may disable the root backend. The official engine is scoped to
-        // this managed Agent, whose LLM gate owns and audits its summaries.
-        const composition = agent.ctx.isolate('compaction')
-        cell.compactionFiber = await composition.plugin(BasicCompaction)
-        if (agent.ctx.get('commands')) cell.compactionCommandFiber = await composition.plugin(CompactCommand)
-      }
+      await ensureNativeCompaction(agent, cell)
       if (!cell.compactCommandGate && agent.ctx.get('commands')) {
         // Route native `/compact` on managed main Sessions through MBot's
         // audited maintenance barrier/lock/journal lifecycle instead of raw compactNow.
@@ -229,6 +224,7 @@ export class MBotRuntime extends Service {
             handler: async invocation => {
               if (invocation.rawInput.trim().length > 0) return { kind: 'error', text: 'Usage: /compact (no arguments)' }
               try {
+                if (conversationForSession(this.ctx.mbot.registry(), agent.id)) throw new Error('Reserved conversation commands require public domain maintenance admission')
                 const res = await this.compact(agent, { signal: invocation.signal, sourceCommandId: invocation.commandId })
                 if (!res.compacted) return { kind: 'success', text: 'No compactable history yet.' }
                 return { kind: 'success', text: `Compacted ${res.shadowedCount} history items (~${res.shadowedTokenCount} tokens).`, sourceEventSeq: res.summarySeq }
@@ -336,6 +332,8 @@ export class MBotRuntime extends Service {
     if (journal) return recoverRuntime(this, bot, journal, options)
     const dreamRecovered = await recoverDomainDream(this, bot, options)
     if (dreamRecovered) return dreamRecovered
+    const domainCompactRecovered = await recoverDomainCompact(this, bot, options)
+    if (domainCompactRecovered) return domainCompactRecovered
     const repaired = await repairNativeReceipt(this, bot, options)
     if (repaired) return repaired
     const compactRecovered = await recoverMaintenanceCompaction(this, bot, options)
@@ -345,7 +343,7 @@ export class MBotRuntime extends Service {
 
   /** Managed manual compaction through BotCoordinator barrier, lock & maintenance journal. */
   async compact(agent, options = {}) {
-    if (conversationForSession(this.ctx.mbot.registry(), agent.id)) throw new Error('Reserved conversation cannot compact before visibility filtering is available')
+    if (conversationForSession(this.ctx.mbot.registry(), agent.id)) return runDomainCompact(this, agent, options)
     const cell = cells.get(agent)
     if (!cell) throw new Error('Session is not managed by the active MBot Runtime')
     return runManualCompaction(this, agent, cell, options)

@@ -80,7 +80,7 @@ if (ownership.schemaVersion === 5) {
 declare const compaction: runtime.CompactionProof
 const compactionVersion: 1 | 2 = compaction.schemaVersion
 void compactionVersion
-const compactedResult = ctx.mbotRuntime.compact(managedAgent)
+const compactedResult = ctx.mbotRuntime.compact(managedAgent, { timeoutMs: 30000 })
 const dreamedResult: Promise<runtime.DomainDreamResult> = ctx.mbotRuntime.dream(managedAgent, { timeoutMs: 30000 })
 void dreamedResult
 void compactedResult

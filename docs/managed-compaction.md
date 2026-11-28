@@ -45,7 +45,7 @@ Agent 的共享 gate ABI 升为 2。已关闭且带共享 registry 的 ABI 1 Run
 ## 尚未完成
 
 - Worker 自动摘要、原生日志丢失及其他 Writer 契约未接齐；不能凭展示记录推定它们已静止或已完成。
-- 单私人主 Session 的 sleep/wake 已交付，见 [睡眠维护](sleep-wake.md)；额外域的独立手动 compact、sleep/wake、所有者命令和公开激活仍按 [DESIGN](../DESIGN.md#后续路线) 扩展。
+- 单私人主 Session 的 sleep/wake 已交付，见 [睡眠维护](sleep-wake.md)；额外域的 sleep/wake、所有者命令和公开激活仍按 [DESIGN](../DESIGN.md#后续路线) 扩展。
 
 ## 活动域回合摘要
 
@@ -57,7 +57,21 @@ Agent 的共享 gate ABI 升为 2。已关闭且带共享 registry 的 ABI 1 Run
 
 原生输入/输出、策略/请求 hash、范围、replacement、知识版本和候选随本次 Git 审计封存，只有 journal 结算和 flush 后才发布 checkpoint。v6 恢复使用 `recorded-domain-compaction-v1`，不能沿用候选或只读证明；提交失败、提交后结算中断或 flush 失败仅补缺失阶段，不重复模型/summary/Git。域回复查询重新读取可达历史审计，使用官方 `foldSurface` 验证来源 cut/Inbox，再发布终态；独立 helper 复用已验证的 DSH SDK 定位器，不读取用户 profile。
 
-公开 registry 仍为 reserved，公开 beginTurn 仍拒绝域执行。目前真实 Agent/安装测试只在夹具内接通该 v6 许可；安装夹具显式关闭全局 agent-instructions，默认 profile 的私人目录指令注入仍被域闸门拒绝，需要在公开激活阶段提供每域原生配置；独立手动域 compact、sleep/wake、域维护命令和公开实体准入不属于此阶段交付。
+公开 registry 仍为 reserved，公开 beginTurn 仍拒绝域执行。目前真实 Agent/安装测试只在夹具内接通该 v6 许可；安装夹具显式关闭全局 agent-instructions，默认 profile 的私人目录指令注入仍被域闸门拒绝，需要在公开激活阶段提供每域原生配置；sleep/wake、域维护命令和公开实体准入不属于此阶段交付。
+
+## 独立域手动维护
+
+开发分支提供可信 Host `ctx.mbotRuntime.compact(agent, { signal?, sourceCommandId?, timeoutMs? })`，对已经附着且有已审计历史的域执行手动摘要。registry 仍为 `reserved`；域 `/compact`、`/mbot compact`、实体激活与 sleep/wake 尚未开放。私人主 Session 继续使用原有维护路径。
+
+原生 `compactNow` 通过公开 `ManualCompactAgentContext` 接口委托真正的 `agent.runMaintenance`。同一原生维护回调内完成来源捕获、模型/原生 replacement、Git 审计、result flush 和 helper 退出；没有替换 Agent 或增加队列。整个操作持有 BotCoordinator 屏障，helper 持有 `.mbot/lock` 与 `.mbot/botctl.lock`，Git 子进程继承两个锁。晚到消息留在原生 Inbox；Runtime 关闭先取消模型并等待退出，未结算现场交由恢复。
+
+与域 Dreaming 共用 `domain-maintenance-transaction.js` 的原子快照、完整工作树基线、私有 index、明确 commit intent 与阶段恢复。维护 journal schema 2 使用 `kind: domain-compact`，工作树外快照固定完整 scope、原生 seq/hash cut、已验证 turn checkpoint 和当时知识版本；工作树 marker 阻止 CLI/run/其他写者绕过。摘要只取已审计域历史，复用活动回合的 policy 2 过滤、预算、发送者与凭据校验。
+
+每次维护将来源与原生 input/output/start/summary/replacement/end 证明写入 `memory/conversations/<conversationId>/compact-<uuid>.compact.json`，单独 Git 提交，只写该审计文件。无有效压缩范围返回 `compacted: false`；失败/取消仍审计真实原生失败，不伪造成功。原生 result 是展示回执，独立的可达 Git 报告与完整原生证明才授权摘要。后续上下文、回复和 Dreaming 读取共同重验报告原始提交、父 HEAD、写集、知识、来源 cut 与摘要依赖；未提交的替换不能进入可信 catalog。手动与活动回合摘要可互相复用，知识更新后按原有规则退役并展开来源。
+
+`/mbot recover` 解析同一原生 Session，不重启模型。原 helper 必须退出，旧 Host 存活时需要共享 cell 中已 drain 的捕获证明；冷 Host 通过原生 writer resolve 和双锁接管。无原生尝试的准备阶段可中止；已有原生尝试则重验并封存审计，已保存计划复用，已提交只补 flush/结算。未闭合 start 只有在来源、基线与结果证明通过后才补 end；存在 summary 而缺 replacement 时拒绝。修改审计、伪造 scope/来源、未知工作树变动和仍活的写者保留现场，不通过删 journal 放行。
+
+验收涵盖真实 Host 在模型流/计划阶段被 SIGKILL 后同 Session 冷恢复、Git 引用更新前后 SIGKILL、模块替换、取消/晚到 Inbox、失败摘要、flush 修复和篡改拒绝。模型均为本地 scripted adapter；当前没有新增公开 GUI 流程。具体结果见 [发布说明](../RELEASE_NOTE.md)。
 
 ## 验证
 

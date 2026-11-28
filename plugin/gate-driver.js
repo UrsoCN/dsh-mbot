@@ -7,6 +7,8 @@ import { runtimeCells as cells, gateSchemaVersion } from './runtime-cells.js'
 import { domainPresentation, maskForeignDomainContexts, validateDomainStep, validateDomainSurface } from './domain-context.js'
 import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import { domainMaintenanceOwner } from './domain-maintenance.js'
 
 export const foregroundTools = ['botctl', 'bash', 'read', 'read_image', 'write', 'edit', 'apply_patch', 'glob', 'grep',
   'web_search', 'web_fetch', 'ask_user_question', 'session_search', 'session_event_search', 'session_trace', 'session_event_trace', 'session_event_read']
@@ -71,7 +73,14 @@ export function installGates(agent, cell) {
     }
     if (options.purpose === 'compaction' || options.purpose === 'mbot-compaction') {
       const allowMaintenance = Boolean(cell.activeMaintenanceCompaction)
-      if (state?.domainScope && (allowMaintenance || state.current?.lease?.compactionPolicyVersion !== 2)) throw new Error('Domain compaction requires its versioned active turn contract')
+      if (state?.domainScope && allowMaintenance) {
+        const owned = domainMaintenanceOwner(state.runtime, agent)
+        if (cell.activeMaintenanceCompaction.schemaVersion !== 2
+          || !isDeepStrictEqual(cell.activeMaintenanceCompaction.conversation, owned.scope)
+          || state.runtime.coordinator.maintenanceState(state.botId) !== 'domain-compact') throw new Error('Domain compaction has no maintenance owner')
+        return managedCompaction(state, cell, options, next)
+      }
+      if (state?.domainScope && state.current?.lease?.compactionPolicyVersion !== 2) throw new Error('Domain compaction requires its versioned active turn contract')
       return managedCompaction(requireState(cell, { allowMaintenance }), cell, options, next)
     }
     if (state?.domainScope) requireState(cell)

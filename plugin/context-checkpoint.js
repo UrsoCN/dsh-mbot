@@ -29,7 +29,7 @@ function contextEvidence(restored, log, botId) {
   // Rejected unmanaged compactNow attempts produce a compaction/start+end(error) with no
   // summary and no MBot compact-input; skip those failed non-replacement attempts while
   // still validating every standalone compaction that produced MBot input or a summary.
-  if (botId) {
+  if (botId && !restored.domainTurns) {
     const standaloneStarts = log.events.filter(event => event.type === 'compaction/start' && event.data.turn === null)
     const ownedIds = new Set(standaloneStarts
       .filter(start => {
@@ -41,7 +41,6 @@ function contextEvidence(restored, log, botId) {
       })
       .map(start => start.data.compactionId))
     if (ownedIds.size) {
-      if (restored.domainTurns) throw new Error('Standalone domain compaction has no supported maintenance proof')
       const standaloneEvents = log.events.filter(event =>
         (event.type === 'compaction/start' && ownedIds.has(event.data.compactionId))
         || (event.type === 'compaction/end' && ownedIds.has(event.data.compactionId))
@@ -63,6 +62,7 @@ function contextEvidence(restored, log, botId) {
 export async function recoverCompactionCatalog(runtime, bot, agent, log, { withAuthority = false } = {}) {
   if (!runtime.recoveries.has(bot.botId) || runtime.closed || log.session.id !== agent.id || log.session.cwd !== bot.workspacePath) throw new Error('Detached compaction evidence requires its held recovery owner')
   const child = runtime.ctx.subprocess.spawn({ argv: [process.execPath, join(packageRoot, 'bin/context-checkpoint.mjs'), '--restore', bot.workspacePath],
+    env: { DSH_HOME: process.env.DSH_HOME, XDG_STATE_HOME: process.env.XDG_STATE_HOME, MBOT_STATE_DIR: process.env.MBOT_STATE_DIR },
     cwd: packageRoot, graceMs: 5000, stdio: { stdin: { data: JSON.stringify({ botId: bot.botId, log,
       ...(conversationForSession(runtime.ctx.mbot.registry(), agent.id) ? { conversation: conversationViewScope(conversationForSession(runtime.ctx.mbot.registry(), agent.id)) } : {}) }) },
       stdout: { maxBytes: 16 * 1024 * 1024 }, stderr: { maxBytes: 8000 } } })
@@ -126,6 +126,7 @@ async function restoreContextNow(state, { update = true } = {}, attempt = 0) {
   const workspace = runtime.ctx.mbot.bot({ botId }).workspacePath
   if (log.session.id !== agent.id || log.session.cwd !== workspace) throw new Error('Context restore Session identity changed')
   const child = runtime.ctx.subprocess.spawn({ argv: [process.execPath, join(packageRoot, 'bin/context-checkpoint.mjs'), '--restore', workspace],
+    env: { DSH_HOME: process.env.DSH_HOME, XDG_STATE_HOME: process.env.XDG_STATE_HOME, MBOT_STATE_DIR: process.env.MBOT_STATE_DIR },
     cwd: packageRoot, graceMs: 5000, stdio: { stdin: { data: JSON.stringify({ botId, log, ...(state.domainScope ? { conversation: state.domainScope } : {}) }) },
       stdout: { maxBytes: 16 * 1024 * 1024 }, stderr: { maxBytes: 8000 } } })
   runtime.ctx.mbot.active.add(child)
