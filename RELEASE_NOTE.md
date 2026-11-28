@@ -4,9 +4,21 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
-- 将 DESIGN、PLUGIN、RELEASE_NOTE 迁至根目录，更新所有引用及包资源；README 按 rc.1 能力更新，TODO 仅保留未完成事务，架构评审/P3 规划迁入 DESIGN。
-- M0、M2–M5、P0 和早期插件验收合并为历史档案，当前说明整理为 headless、记忆、运维模块；新增 docs 索引，将 Runtime 架构文档改为稳定名称，纠正各模块过时的发布/生命周期描述。
-- 本地 Markdown 文件/锚点、历史正文保留、`git diff --check`、包资源检查和四类安装验收通过（产物 `/tmp/mbot-plugin-install.jnGyL7`）。本次未修改 Runtime 行为，未重跑真实模型/GUI 或完整业务回归，包版本与既有标签保留。
+### 核心重构第四至六批、文档整理与 0.2 发布前置交付（2026-11-29）
+
+- **核心模块收口与热路径进程内化**：
+  - 下沉 `core/repo/batch.js`（常驻 `git cat-file --batch` 与 blob hash 缓存）、`core/conversation/profile.js`（统一 `ConversationProfile` 与纯 Node 域视图/策略/知识版本校验）、`core/transaction/{state,process,reply-proof,guard,render,botctl-exec}.js`（持久状态、进程出生/`boot_id`、回执脱敏跨度、纯 Node Guard/Render 与进程内 `botctl` 执行），以及 `core/maintenance/index.js`（transcript 月归档 `archiveTranscripts`、持锁 `runRepoGc` 与原子 `.mbot/config` 编辑 `updateWorkspaceConfig`）。
+  - `plugin/dsh-adapter/` 扩展为 `{index,compat,sessions,agents,tools,turn-outcome}.js`，收口 DSH 能力探测（`probeHostCapabilities`/`resolveDshPackage`/`VERIFIED_DSH_VERSIONS`）与宿主 Session/Agent/Tool 封装；`MBotService` 挂载 `HostWriteProxy` 生命周期并按进程内直调执行常规 `botctl` 数据命令；`inspectConversationView`、checkpoint 恢复（`plugin/context-checkpoint.js`）、回执证明（`plugin/receipt-proof.js`）与审计修复（`plugin/runtime-recovery.js`）均消除常规子进程 spawn。
+  - `MBotManagement` 新增 revision 校验的 `config` 动作，支持通过 `core/maintenance/index.js` 原子更新 `.mbot/config` 并生成 `human: update config` 审计提交。
+- **文档清理与归档**：
+  - 将已停止扩展的 `docs/legacy-migration.md` 与 `docs/runtime-handoff.md` 归档至 `docs/archive/`，更新 `README.md`、`DESIGN.md`、`PLUGIN.md`、`TODO.md`、`AGENTS.md`、`docs/README.md` 与 `docs/core-refactor-plan.md`，核验全部 38 份 Markdown 文档 0 断链。
+- **0.2 发布前置与配套交付（R5 暂缓）**：
+  - 新增 Golden `0.1` / `rc.1` / `dev` 数据仓库夹具（`tests/fixtures/core-compat/golden-repo.js`），覆盖自定义角色/协议/记忆保留、已归档任务 ID 不复用、域 `VIEW.json` 隔离、transcript 月归档/`git gc`、以及无原生 Session 时的 `data-subprocesses` 独立恢复。
+  - 随包交付 `skills/mbot/SKILL.md` 并在 `package.json`、`ops/release-package.mjs`、`tests/release-package.test.js`、`tests/install-plugin.sh` 中纳入打包校验。
+- **验证结果（Node `v22.23.2`、DSH `0.2.2-rc.5`）**：
+  - `npm run check:types` 通过；`tests/core.test.js` 14/14 通过；`tests/release-package.test.js` 通过。
+  - 完整串行回归（`core` + `plugin` + `runtime` + `release-package`）337/338 通过（1 项真实 API 跳过）；1 项恢复测试首次遭遇短命进程 PID `2140935` `/proc` 保守写者拒绝，确认该 PID 退出后复跑通过（无放宽生产写者检查）。
+  - `bash tests/run.sh` 全部 64 组 Bash 集成测试通过；`npm run test:install` 四类安装（`tarball` / `source` / `git` / `web-tarball`）全部通过（产物 `/tmp/mbot-plugin-install.enwrEy`）。本次未运行真实模型 API、Chromium GUI 或 R5 7 天观察，未创建或推送新 tag。
 
 ### 核心重构第三批：共享仓库锁、核心脱敏/哈希与 Host 写代理原型（2026-11-29）
 
