@@ -11,9 +11,14 @@ import { checkBoard, countChars, countLines, lintWorkspace, parseBoardRows } fro
 import { addBoardTask, appendRememberCandidate, appendTaskResult, setBoardTask, showBoard, showTask } from '../core/board/index.js'
 import { safeRepoPath, safeRepoPathSync } from '../core/repo/index.js'
 import { acquireFlock, buildFlockExecArgs, withRepoLock } from '../core/repo/lock.js'
+import { createGitBatchReader } from '../core/repo/batch.js'
+import { createConversationProfile } from '../core/conversation/profile.js'
+import { applyRedactions, redactionSpans } from '../core/transaction/reply-proof.js'
+import { currentBootId, processStart, validBootId } from '../core/transaction/process.js'
 import { HostWriteProxy, sendProxyRequest } from '../core/transaction/write-proxy.js'
 import { readManagedOutcome, createManagedOutcome } from '../core/transaction/outcome.js'
 import { computeExecutionFault, computeManagedOutcome, createManagedMeta } from '../plugin/dsh-adapter/turn-outcome.js'
+import { probeHostCapabilities, VERIFIED_DSH_VERSIONS } from '../plugin/dsh-adapter/compat.js'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const golden = JSON.parse(await readFile(new URL('./fixtures/core-compat/outcomes.json', import.meta.url), 'utf8'))
@@ -273,6 +278,71 @@ test('HostWriteProxy enforces hostGeneration, idempotent retries, revoke drainin
   const postRestart = await sendProxyRequest(newSocket, { ...req, requestId: 'req-post-restart' })
   assert.equal(postRestart.ok, false)
   assert.equal(postRestart.error.code, 'STALE_HOST_GENERATION')
+})
+
+test('conversation profile, git batch reader, reply redaction spans, process identity, and host capability probe work consistently', async t => {
+  const dir = await mkdtemp('/tmp/mbot-batch-profile.')
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const ws = join(dir, 'ws')
+  const env = { ...process.env, DSH_HOME: join(dir, 'dsh'), XDG_CONFIG_HOME: join(dir, 'xdg'),
+    GIT_AUTHOR_NAME: 'core tests', GIT_AUTHOR_EMAIL: 'core@example.invalid',
+    GIT_COMMITTER_NAME: 'core tests', GIT_COMMITTER_EMAIL: 'core@example.invalid' }
+  for (const key of [...Object.keys(workspaceDefaults), 'MBOT_WS', 'MBOT_RUN_ID']) delete env[key]
+  initWorkspace(ws, { templateDir: join(root, 'templates/workspace'), frameworkRoot: root, env })
+
+  // Git batch reader reads committed blobs and caches content hashes
+  const reader = createGitBatchReader(ws)
+  t.after(() => reader.close())
+  const blob = await reader.readBlob('HEAD:BOARD.md')
+  assert.equal(blob.type, 'blob')
+  assert.match(blob.body.toString('utf8'), /# 看板/u)
+  const h1 = reader.hashBlob(blob.oid, blob.body)
+  const h2 = reader.hashBlob(blob.oid, blob.body)
+  assert.equal(h1, h2)
+  assert.match(h1, /^[a-f0-9]{64}$/u)
+
+  // Unified ConversationProfile for owner-private and domain scopes
+  const ownerProfile = createConversationProfile({
+    botId: 'bot-00000000-0000-4000-8000-000000000001',
+    sessionId: 'session-00000000-0000-4000-8000-000000000002',
+    role: 'chief',
+  })
+  assert.equal(ownerProfile.kind, 'owner-private')
+  assert.equal(ownerProfile.knowledgeSchemaVersion, 1)
+  assert.equal(ownerProfile.toolMode, 'owner-full')
+  const domainProfile = createConversationProfile({
+    botId: 'bot-00000000-0000-4000-8000-000000000001',
+    sessionId: 'session-00000000-0000-4000-8000-000000000003',
+    role: 'chief',
+    conversationScope: {
+      botId: 'bot-00000000-0000-4000-8000-000000000001',
+      conversationId: 'conversation-00000000-0000-4000-8000-000000000004',
+      sessionId: 'session-00000000-0000-4000-8000-000000000003',
+      conversationKey: `domain:${'a'.repeat(64)}`,
+      visibility: 'group',
+      accessHash: 'b'.repeat(64),
+    },
+    state: 'reserved',
+  })
+  assert.equal(domainProfile.kind, 'domain')
+  assert.equal(domainProfile.knowledgeSchemaVersion, 2)
+  assert.equal(domainProfile.toolMode, 'domain-scoped')
+
+  // Reply redaction spans round-trip
+  const spans = redactionSpans('token sk-secret1234567890 ok', 'token [REDACTED] ok')
+  assert.equal(spans.length, 1)
+  assert.equal(applyRedactions('token sk-secret1234567890 ok', spans), 'token [REDACTED] ok')
+
+  // Process birth identity & boot ID
+  assert.equal(validBootId(await currentBootId()), true)
+  assert.ok(await processStart(process.pid))
+
+  // DSH adapter capability probe
+  assert.ok(VERIFIED_DSH_VERSIONS.includes('0.2.2-rc.5'))
+  const caps = probeHostCapabilities({ get: name => (name === 'agents' || name === 'tools' ? {} : null) })
+  assert.equal(caps.agents, true)
+  assert.equal(caps.tools, true)
+  assert.equal(caps.coldWakeApi, false)
 })
 
 test('core remains independent of the Host and SDK', async () => {

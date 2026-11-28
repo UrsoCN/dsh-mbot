@@ -1,9 +1,8 @@
-import { join } from 'node:path'
 import { appendPluginRecord, foldSurface } from '@deepseek-ai/dsh-session'
-import { packageRoot } from './index.js'
 import { contextSnapshotType, contextHash, contextReferences, verifyContextCut, validateKnowledge } from './context-state.js'
 import { verifyWorkerAudit } from './worker-recovery-proof.js'
 import { verifyCompactionSources, sealCompactionAudit, compactInputType, compactOutputType, domainHistoryAuthority } from './compaction-data.js'
+import { readContextEvidence } from './context-restore.js'
 import { isDeepStrictEqual } from 'node:util'
 import { conversationForSession } from './conversations.js'
 import { conversationViewScope } from './conversation-view.js'
@@ -61,26 +60,24 @@ function contextEvidence(restored, log, botId) {
 /** Recovery may inspect a retired Bot without making it an active Runtime state. */
 export async function recoverCompactionCatalog(runtime, bot, agent, log, { withAuthority = false } = {}) {
   if (!runtime.recoveries.has(bot.botId) || runtime.closed || log.session.id !== agent.id || log.session.cwd !== bot.workspacePath) throw new Error('Detached compaction evidence requires its held recovery owner')
-  const child = runtime.ctx.subprocess.spawn({ argv: [process.execPath, join(packageRoot, 'bin/context-checkpoint.mjs'), '--restore', bot.workspacePath],
-    env: { DSH_HOME: process.env.DSH_HOME, XDG_STATE_HOME: process.env.XDG_STATE_HOME, MBOT_STATE_DIR: process.env.MBOT_STATE_DIR },
-    cwd: packageRoot, graceMs: 5000, stdio: { stdin: { data: JSON.stringify({ botId: bot.botId, log,
-      ...(conversationForSession(runtime.ctx.mbot.registry(), agent.id) ? { conversation: conversationViewScope(conversationForSession(runtime.ctx.mbot.registry(), agent.id)) } : {}) }) },
-      stdout: { maxBytes: 16 * 1024 * 1024 }, stderr: { maxBytes: 8000 } } })
-  runtime.ctx.mbot.active.add(child)
+  const reg = conversationForSession(runtime.ctx.mbot.registry(), agent.id)
+  let restored
   try {
-    const result = await child.done, output = child.collected.stdout.readFrom(0)
-    if (result.exitCode !== 0 || output.lossy) throw new Error('Detached compaction catalog does not match native/Git evidence')
-    const restored = JSON.parse(output.text), catalog = contextEvidence(restored, log, bot.botId)
-    if (restored.checkpoint?.actors) {
-      const checkpoint = restored.checkpoint
-      const start = log.events.find(event => event.type === 'turn/start' && event.data.turn === checkpoint.turn)
-      const end = log.events.find(event => event.type === 'turn/end' && event.data.turn === checkpoint.turn)
-      const workers = await runtime.workerLogs(log.events.filter(event => event.seq >= start.seq && event.seq <= end.seq))
-      verifyWorkerAudit(checkpoint.actors, workers, { workspace: bot.workspacePath, sessionId: agent.id,
-        runId: checkpoint.snapshot.runId, memoryCommit: checkpoint.snapshot.memoryCommit })
-    }
-    return withAuthority ? { catalog, authority: restored.domainTurns ? domainHistoryAuthority(log.events, restored.domainTurns) : undefined } : catalog
-  } finally { child.terminate(); await child.waitForExit(); runtime.ctx.mbot.active.delete(child) }
+    restored = await readContextEvidence(bot.workspacePath, { botId: bot.botId, log,
+      ...(reg ? { conversation: conversationViewScope(reg) } : {}) })
+  } catch {
+    throw new Error('Detached compaction catalog does not match native/Git evidence')
+  }
+  const catalog = contextEvidence(restored, log, bot.botId)
+  if (restored.checkpoint?.actors) {
+    const checkpoint = restored.checkpoint
+    const start = log.events.find(event => event.type === 'turn/start' && event.data.turn === checkpoint.turn)
+    const end = log.events.find(event => event.type === 'turn/end' && event.data.turn === checkpoint.turn)
+    const workers = await runtime.workerLogs(log.events.filter(event => event.seq >= start.seq && event.seq <= end.seq))
+    verifyWorkerAudit(checkpoint.actors, workers, { workspace: bot.workspacePath, sessionId: agent.id,
+      runId: checkpoint.snapshot.runId, memoryCommit: checkpoint.snapshot.memoryCommit })
+  }
+  return withAuthority ? { catalog, authority: restored.domainTurns ? domainHistoryAuthority(log.events, restored.domainTurns) : undefined } : catalog
 }
 
 export async function captureContext(state, record) {
@@ -125,20 +122,18 @@ async function restoreContextNow(state, { update = true } = {}, attempt = 0) {
   const log = await runtime.ctx.sessionQuery.readSession(agent.id)
   const workspace = runtime.ctx.mbot.bot({ botId }).workspacePath
   if (log.session.id !== agent.id || log.session.cwd !== workspace) throw new Error('Context restore Session identity changed')
-  const child = runtime.ctx.subprocess.spawn({ argv: [process.execPath, join(packageRoot, 'bin/context-checkpoint.mjs'), '--restore', workspace],
-    env: { DSH_HOME: process.env.DSH_HOME, XDG_STATE_HOME: process.env.XDG_STATE_HOME, MBOT_STATE_DIR: process.env.MBOT_STATE_DIR },
-    cwd: packageRoot, graceMs: 5000, stdio: { stdin: { data: JSON.stringify({ botId, log, ...(state.domainScope ? { conversation: state.domainScope } : {}) }) },
-      stdout: { maxBytes: 16 * 1024 * 1024 }, stderr: { maxBytes: 8000 } } })
-  runtime.ctx.mbot.active.add(child)
   let retry = false
   try {
-    const result = await child.done, output = child.collected.stdout.readFrom(0)
-    if (result.exitCode === 2 && !output.lossy && JSON.parse(output.text).kind === 'context-observation-changed'
-      && agent.session.seq - 1 > (log.events.at(-1)?.seq ?? -1)) {
-      throw new ContextObservationChanged('Native/Git observations crossed a new context commit')
+    let restored
+    try {
+      restored = await readContextEvidence(workspace, { botId, log, ...(state.domainScope ? { conversation: state.domainScope } : {}) })
+    } catch (error) {
+      if (error.code === 'MBOT_CONTEXT_OBSERVATION_CHANGED' && agent.session.seq - 1 > (log.events.at(-1)?.seq ?? -1)) {
+        throw new ContextObservationChanged('Native/Git observations crossed a new context commit')
+      }
+      throw new Error('Context checkpoint does not match native/Git evidence; preserve it for recovery', { cause: error })
     }
-    if (result.exitCode !== 0 || output.lossy) throw new Error('Context checkpoint does not match native/Git evidence; preserve it for recovery')
-    const restored = JSON.parse(output.text), checkpoint = restored.checkpoint
+    const checkpoint = restored.checkpoint
     const compactions = contextEvidence(restored, log, botId)
     if (checkpoint) {
       if (checkpoint.actors) {
@@ -172,8 +167,6 @@ async function restoreContextNow(state, { update = true } = {}, attempt = 0) {
       if (!state.closing && !runtime.closed) state.error ??= error
       throw error
     }
-  } finally {
-    child.terminate(); await child.waitForExit(); runtime.ctx.mbot.active.delete(child)
   }
   if (retry) return restoreContextNow(state, { update }, attempt + 1)
 }

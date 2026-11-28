@@ -1,9 +1,7 @@
-import { access, readFile, realpath } from 'node:fs/promises'
-import { constants } from 'node:fs'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
-import { createRequire } from 'node:module'
+import { isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { homedir } from 'node:os'
+import { resolveDshPackage } from './dsh-adapter/compat.js'
 
 export function defaultSessionRoot(env = process.env) {
   let home = env.DSH_HOME?.trim() ? env.DSH_HOME : join(homedir(), '.dsh')
@@ -14,29 +12,9 @@ export function defaultSessionRoot(env = process.env) {
 
 /** Resolve the installed Harness, without evaluating shell text or profile code. */
 export async function nativeSdk(command = process.env.MBOT_DSH || 'dsh') {
-  if (typeof command !== 'string' || !command || /[\0\r\n]/u.test(command)) throw new Error('Invalid Harness executable')
-  const choices = command.includes('/') ? [resolve(command)] : (process.env.PATH || '/usr/bin:/bin').split(':').map(path => join(path || '.', command))
-  let executable
-  for (const path of choices) {
-    try { await access(path, constants.X_OK); executable = await realpath(path); break }
-    catch (error) { if (!['ENOENT', 'ENOTDIR', 'EACCES'].includes(error.code)) throw error }
-  }
-  if (!executable) throw new Error('Harness executable is unavailable; specify --dsh with the installed dsh path')
-  let directory = dirname(executable)
-  for (let level = 0; level < 8; level++) {
-    const file = join(directory, 'package.json')
-    try {
-      const pkg = JSON.parse(await readFile(file, 'utf8'))
-      if (pkg.name === '@deepseek-ai/dsh') {
-        if (pkg.version !== '0.2.2-rc.5') throw new Error('Readonly migration currently requires the verified Harness 0.2.2-rc.5 SDK')
-        return createRequire(file)
-      }
-    } catch (error) { if (!['ENOENT', 'ENOTDIR'].includes(error.code)) throw error }
-    const parent = dirname(directory)
-    if (parent === directory) break
-    directory = parent
-  }
-  throw new Error('Cannot resolve the native Harness SDK from its executable')
+  const resolved = await resolveDshPackage(command)
+  if (!resolved.verified) throw new Error('Readonly migration currently requires the verified Harness 0.2.2-rc.5 SDK')
+  return resolved.require
 }
 
 /** Native read handles never acquire a Session writer, append, flush or resume. */

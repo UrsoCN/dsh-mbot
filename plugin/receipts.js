@@ -1,9 +1,8 @@
-import { join } from 'node:path'
 import { MessageIndex, deliveryReceipt } from './messages.js'
-import { packageRoot } from './index.js'
 import { redactValue } from './redact.js'
 import { contextAuditEvent } from './context-state.js'
 import { validateDomainMessage, domainMessageScope } from './domain-message.js'
+import { proveTurnReceipt, pendingReceipt } from './receipt-proof.js'
 import { isDeepStrictEqual } from 'node:util'
 
 /** Caller has confirmed its bound route; query never trusts presentation cards. */
@@ -28,27 +27,20 @@ export async function messageReceipt(runtime, agent, botId, rpcId, binding, conf
   if (!turn || turn.endSeq !== record.endSeq) return result('unverified')
   const events = log.events.filter(event => event.seq >= turn.startSeq && event.seq <= turn.endSeq && contextAuditEvent(event))
   const workers = await runtime.workerLogs(events)
-  const child = runtime.ctx.mbot.ctx.subprocess.spawn({ argv: [process.execPath, join(packageRoot, 'bin/turn-receipt.mjs')],
-    cwd: packageRoot, graceMs: 5000, stdio: { stdin: { data: JSON.stringify({ workspace: bot.workspacePath, botId, sessionId: agent.id,
-      record, turn, confirmation, events, workers, ...(conversation ? { conversation, log } : {}) }) },
-      stdout: { maxBytes: 1600000 }, stderr: { maxBytes: 8000 } } })
-  runtime.ctx.mbot.active.add(child)
+  let proved
   try {
-    const exited = await child.done
-    const output = child.collected.stdout.readFrom(0)
-    if (exited.exitCode !== 0 || output.lossy) return result('unverified')
-    const verified = { ...receipt, result: { ...JSON.parse(output.text), observedThroughSeq } }
-    const safe = await redactValue(verified, bot.workspacePath)
-    // A later credential registration can redact an already sealed answer or
-    // route. Never release altered bytes under the original verified replyId.
-    if (verified.result.final && !isDeepStrictEqual(safe, verified)) {
-      return { ...await redactValue(receipt, bot.workspacePath), result: { schemaVersion: 1, status: 'unverified', final: false,
-        observedThroughSeq, error: 'Current redaction policy changes the sealed reply or delivery identity' } }
-    }
-    return safe
-  } finally {
-    child.terminate()
-    await child.waitForExit()
-    runtime.ctx.mbot.active.delete(child)
+    proved = await proveTurnReceipt({ workspace: bot.workspacePath, botId, sessionId: agent.id,
+      record, turn, confirmation, events, workers, ...(conversation ? { conversation, log } : {}) })
+  } catch {
+    proved = pendingReceipt('unverified', 'Audit proof could not be validated')
   }
+  const verified = { ...receipt, result: { ...proved, observedThroughSeq } }
+  const safe = await redactValue(verified, bot.workspacePath)
+  // A later credential registration can redact an already sealed answer or
+  // route. Never release altered bytes under the original verified replyId.
+  if (verified.result.final && !isDeepStrictEqual(safe, verified)) {
+    return { ...await redactValue(receipt, bot.workspacePath), result: { schemaVersion: 1, status: 'unverified', final: false,
+      observedThroughSeq, error: 'Current redaction policy changes the sealed reply or delivery identity' } }
+  }
+  return safe
 }

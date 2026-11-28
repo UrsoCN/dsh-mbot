@@ -1,18 +1,18 @@
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { journalDigest, readJournal, recoveryInput, validateOwnership } from './recovery-proof.js'
+import { verifyRecoveryAudit } from './recovery-audit.js'
 import { processStart, currentBootId } from './recovery.js'
-import { fileURLToPath } from 'node:url'
 import { readonlyLegacy } from './readonly-migration.js'
-import { workerRecoveryContract, workerRecoveryInput } from './worker-recovery-proof.js'
+import { workerRecoveryContract, workerRecoveryInput, verifyWorkerAudit } from './worker-recovery-proof.js'
 import { restoreContext, recoverCompactionCatalog } from './context-checkpoint.js'
 import { contextAuditEvent, contextHash } from './context-state.js'
 import { sealCompactionAudit, verifyCompactionSources, compactInputType, compactOutputType } from './compaction-data.js'
 import { botSessionIds, conversationForSession } from './conversations.js'
 import { conversationViewScope } from './conversation-view.js'
 import { validateDomainJournal } from './domain-contract.js'
+import { gitSync } from '../core/repo/index.js'
 import { isDeepStrictEqual } from 'node:util'
-const packageRoot = fileURLToPath(new URL('../', import.meta.url))
 
 function awaited(signal, operation) {
   if (signal?.aborted) { void Promise.resolve(operation).catch(() => {}); return Promise.reject(signal.reason) }
@@ -41,17 +41,15 @@ export async function repairNativeReceipt(runtime, bot, options) {
       if (!start || !end || log.session.id !== state.agent.id || log.session.cwd !== bot.workspacePath) throw new Error('Native receipt recovery identity changed')
       const events = log.events.filter(event => event.seq >= start.seq && event.seq <= end.seq && contextAuditEvent(event))
       const workers = await runtime.workerLogs(events)
-      const check = runtime.ctx.mbot.ctx.subprocess.spawn({ argv: [process.execPath, join(packageRoot, 'bin/turn-runtime-recovery.mjs'), '--audit-input'],
-        cwd: packageRoot, signal: options.signal, graceMs: 5000, stdio: { stdin: { data: JSON.stringify({ workspace: bot.workspacePath,
-          header: { botId: bot.botId, sessionId: state.agent.id, turn: record.turn, writerScope: 'agent-runtime', messages: record.messages,
-            ...(state.domainScope ? { conversation: state.domainScope } : {}) },
-          events, workers, result }) },
-          stdout: { maxBytes: 8000 }, stderr: { maxBytes: 8000 } } })
-      runtime.ctx.mbot.active.add(check)
       try {
-        const exit = await check.done
-        if (exit.exitCode !== 0) throw new Error('Git audit could not confirm the pending native receipt')
-      } finally { check.terminate(); await check.waitForExit(); runtime.ctx.mbot.active.delete(check) }
+        const meta = JSON.parse(gitSync(bot.workspacePath, ['show', `${result.head}:${result.meta}`]))
+        const actors = meta.runtime?.journal_schema_version === 3 ? verifyWorkerAudit(meta.runtime.actors, workers,
+          { workspace: bot.workspacePath, sessionId: state.agent.id, runId: result.runId, memoryCommit: meta.base_head }) : undefined
+        verifyRecoveryAudit(bot.workspacePath, { botId: bot.botId, sessionId: state.agent.id, turn: record.turn, writerScope: 'agent-runtime',
+          messages: record.messages, ...(state.domainScope ? { conversation: state.domainScope } : {}) }, events, result, actors)
+      } catch (error) {
+        throw new Error('Git audit could not confirm the pending native receipt', { cause: error })
+      }
       await state.publish(record, result.success ? 'committed' : 'rejected', { runId: result.runId,
         ...(record.memoryCommit || record.lease?.snapshot.head ? { memoryCommit: record.memoryCommit ?? record.lease.snapshot.head } : {}) })
       await awaited(options.signal, runtime.ctx.sessions.flush(state.agent.session))

@@ -1,78 +1,17 @@
 // Pure Node/Git proof shared by standalone helpers; no Harness peer imports.
-import { spawn } from 'node:child_process'
 import { isDeepStrictEqual } from 'node:util'
 import { contextSnapshotType, contextHash, contentHash, knowledgeFiles, validateContextSnapshot } from './context-state.js'
 import { readDomainView } from './domain-view.js'
 import { validateDomainScope } from './domain-contract.js'
+import { createGitBatchReader as createRawBatchReader } from '../core/repo/batch.js'
 
 export { contextGit } from './context-git.js'
 import { contextGit } from './context-git.js'
 
-/**
- * Batch-load Git objects via a single `git cat-file --batch` subprocess.
- * Avoids spawning thousands of per-commit `git show`/`git rev-parse` processes
- * while preserving exact raw Git object hashes and bytes.
- */
+/** Batch-load Git objects and knowledge snapshots via core/repo/batch.js. */
 export function createGitBatchReader(workspace) {
-  const blobCache = new Map()
+  const raw = createRawBatchReader(workspace)
   const knowledgeCache = new Map()
-  let child = null
-  let buffer = Buffer.alloc(0)
-  let waiters = []
-  let closed = false
-
-  const start = () => {
-    if (child) return
-    child = spawn('git', ['--no-replace-objects', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-C', workspace, 'cat-file', '--batch'],
-      { stdio: ['pipe', 'pipe', 'pipe'] })
-    child.stdout.on('data', chunk => {
-      buffer = buffer.length ? Buffer.concat([buffer, chunk]) : chunk
-      drain()
-    })
-    const failAll = err => {
-      closed = true
-      for (const w of waiters) w.reject(err)
-      waiters = []
-    }
-    child.on('error', failAll)
-    child.on('exit', () => {
-      if (waiters.length) failAll(new Error('git cat-file exited unexpectedly'))
-    })
-  }
-
-  const drain = () => {
-    while (waiters.length) {
-      const nl = buffer.indexOf(10)
-      if (nl === -1) return
-      const header = buffer.subarray(0, nl).toString('utf8')
-      if (header.endsWith(' missing')) {
-        buffer = buffer.subarray(nl + 1)
-        waiters.shift().reject(new Error(`Git object missing: ${header}`))
-        continue
-      }
-      const parts = header.split(' ')
-      const size = Number(parts[2])
-      const need = nl + 1 + size + 1
-      if (buffer.length < need) return
-      const body = buffer.subarray(nl + 1, nl + 1 + size)
-      buffer = buffer.subarray(need)
-      waiters.shift().resolve({ oid: parts[0], type: parts[1], size, body: Buffer.from(body) })
-    }
-  }
-
-  const readObject = spec => new Promise((resolve, reject) => {
-    if (closed) { reject(new Error('git cat-file reader is closed')); return }
-    start()
-    waiters.push({ resolve, reject })
-    child.stdin.write(`${spec}\n`)
-  })
-
-  const readBlob = async spec => {
-    const obj = await readObject(spec)
-    if (obj.type !== 'blob') throw new Error(`Expected blob for ${spec}, got ${obj.type}`)
-    return obj
-  }
-
   const readKnowledgeAsync = async (commit, role, conversation) => {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(commit)) throw new Error('Invalid knowledge Git commit')
     const cacheKey = `${commit}:${role}:${conversation ? contextHash(validateDomainScope(conversation)) : 'private'}`
@@ -83,30 +22,13 @@ export function createGitBatchReader(workspace) {
       return knowledge
     }
     const files = knowledgeFiles(role)
-    const objs = await Promise.all(files.map(path => readBlob(`${commit}:${path}`)))
-    const documents = files.map((path, index) => {
-      const { oid, body } = objs[index]
-      let hash = blobCache.get(oid)
-      if (!hash) {
-        hash = contentHash(body)
-        blobCache.set(oid, hash)
-      }
-      return { path, blob: oid, contentHash: hash }
-    })
+    const objs = await Promise.all(files.map(path => raw.readBlob(`${commit}:${path}`)))
+    const documents = files.map((path, index) => ({ path, blob: objs[index].oid, contentHash: raw.hashBlob(objs[index].oid, objs[index].body) }))
     const result = { schemaVersion: 1, role, documents, version: contextHash({ role, documents }) }
     knowledgeCache.set(cacheKey, result)
     return result
   }
-
-  const close = () => {
-    if (child && !closed) {
-      closed = true
-      child.stdin.end()
-      child.kill('SIGTERM')
-    }
-  }
-
-  return { readObject, readBlob, readKnowledge: readKnowledgeAsync, close }
+  return { readObject: raw.readObject, readBlob: raw.readBlob, readKnowledge: readKnowledgeAsync, close: raw.close }
 }
 
 export function readKnowledge(workspace, commit, role, conversation) {
