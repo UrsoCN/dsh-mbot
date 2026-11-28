@@ -8,6 +8,14 @@
 - M0、M2–M5、P0 和早期插件验收合并为历史档案，当前说明整理为 headless、记忆、运维模块；新增 docs 索引，将 Runtime 架构文档改为稳定名称，纠正各模块过时的发布/生命周期描述。
 - 本地 Markdown 文件/锚点、历史正文保留、`git diff --check`、包资源检查和四类安装验收通过（产物 `/tmp/mbot-plugin-install.jnGyL7`）。本次未修改 Runtime 行为，未重跑真实模型/GUI 或完整业务回归，包版本与既有标签保留。
 
+### 核心重构第二批：repo / workspace / board / lint 迁入 core（2026-11-29）
+
+- 新增纯 Node 无宿主依赖模块：`core/repo/index.js`（安全路径/防 symlink、`gitSync`、定向文件回滚事务）、`core/workspace/index.js`（路径校验/选择/加载/init/角色/boot）、`core/workspace/lint.js`（看板一致性、行/字符预算与 wikilink 校验）、`core/board/index.js`（`board show/add/set`、`task show/result`、`remember`）。
+- 补强 `core/workspace/config.js` 的 `lstat` 软链拒绝与 `readWorkspaceConfigFile` 路径检查，显式规范化环境变量/配置值类型；`plugin/sleep.js` 的 `botOverview` 改为通过 `core/` 读取看板/记忆并捕获损坏配置输出 `configError` 与 `needsRepair: true`，避免损坏 `.mbot/config` 阻断只读诊断面板。
+- 切换 `bin/botctl` 数据命令至 `bin/botctl-core.mjs` 统一执行，Host `importBot`、`botOverview` 与 `contextGit` 改为进程内直调 `core/`；`lib/lint.sh` 与 `lib/config.sh` 瘦身为薄桥，删除 `lib/board.sh`、`lib/ws.sh` 中的 `mbot_boot` 以及上批过渡桥 `bin/mbot-config.mjs`。
+- 重写 `tests/install-plugin.sh` 中过长的单行 `jq` 包文件清单为可读 Node 校验脚本，并补充 `core` 端到端读写/软链拒绝及 `botOverview` 坏配置诊断测试。
+- 验证结果（Node `v22.23.2`）：类型检查、`npm run test:core`（8/8）、`tests/run.sh`（64 组 Bash 回归）、串行 `plugin.test.js` + `runtime.test.js` + `release-package.test.js`（323 通过、1 项真实 API 跳过、0 失败）以及 `npm run test:install`（tarball/source/git/web-tarball 四类安装，产物 `/tmp/mbot-plugin-install.Eleuix`）全部通过。未运行真实 API、GUI 或 R5 观察。
+
 ### 核心重构首批（2026-11-29）
 
 - 按最新授权立即启动重构，撤去等待 0.2 正式发布的前置条件；根 DESIGN 明确所有权、分阶段迁移、历史 reader 与重启支持策略，TODO 将核心迁移置于 P1/P2 扩展之前。

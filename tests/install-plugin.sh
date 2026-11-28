@@ -41,7 +41,35 @@ unset MBOT_WS MBOT_RUN_ID MBOT_BOT DEEPSEEK_API_KEY
 cd "$root"
 npm pack "$repo" --json --ignore-scripts --pack-destination "$root" --cache "$root/npm-cache" > "$root/pack.json"
 tarball=$root/$(jq -r '.[0].filename' "$root/pack.json")
-jq -e '.[0].files | any(.path=="DESIGN.md") and any(.path=="PLUGIN.md") and any(.path=="RELEASE_NOTE.md") and any(.path=="TODO.md") and any(.path=="docs/README.md") and any(.path=="docs/archive/0.1-acceptance.md") and any(.path=="templates/workspace/gitignore") and any(.path=="templates/workspace/.mbot/config") and any(.path=="plugin/index.d.ts") and any(.path=="plugin/client.js") and any(.path=="plugin/client.d.ts") and any(.path=="bin/mbot-turn" and (.mode / 64 | floor % 2)==1) and any(.path=="bin/turn-state.mjs" and (.mode / 64 | floor % 2)==1) and any(.path=="plugin/turn-state.js") and any(.path=="lib/permit.sh") and any(.path=="plugin/turn.d.ts") and any(.path=="lib/turn-recovery.sh") and any(.path=="bin/turn-writers.mjs") and any(.path=="bin/turn-snapshot.mjs") and any(.path=="bin/botctl-host.mjs") and any(.path=="plugin/ipc.js") and any(.path=="plugin/ipc.d.ts") and any(.path=="plugin/ipc-protocol.js") and any(.path=="core/transaction/outcome.js") and any(.path=="core/workspace/config.js") and any(.path=="plugin/dsh-adapter/turn-outcome.js") and any(.path=="bin/mbot-config.mjs") and any(.path=="bin/turn-reply.mjs") and any(.path=="bin/turn-receipt.mjs") and any(.path=="plugin/reply-proof.js") and any(.path=="plugin/receipts.js") and any(.path=="plugin/removal.js") and any(.path=="bin/turn-actor.mjs") and any(.path=="plugin/actor-lease.js") and any(.path=="plugin/workers.js") and any(.path=="plugin/worker-proof.js") and any(.path=="plugin/runtime-cells.js") and any(.path=="plugin/gate-driver.js") and any(.path=="plugin/conversation-session.js") and any(.path=="plugin/bot-coordinator.js") and any(.path=="plugin/mailbox-facade.js") and any(.path=="plugin/runtime-recovery.js") and any(.path=="plugin/recovery-proof.js") and any(.path=="plugin/recovery-audit.js") and any(.path=="plugin/native-reply.js") and any(.path=="bin/turn-runtime-recovery.mjs") and any(.path=="bin/botctl-migrate.mjs") and any(.path=="plugin/readonly-migration.js") and any(.path=="plugin/native-storage.js") and any(.path=="plugin/native-context.js") and any(.path=="plugin/compaction-backend.js") and any(.path=="plugin/compaction.js") and any(.path=="plugin/compaction-data.js") and any(.path=="bin/mbot-maintenance" and (.mode / 64 | floor % 2)==1) and any(.path=="bin/domain-maintenance.mjs") and any(.path=="plugin/domain-compact.js") and any(.path=="plugin/domain-compact-audit.js") and any(.path=="plugin/domain-compact-transaction.js") and any(.path=="plugin/domain-maintenance.js") and any(.path=="plugin/domain-maintenance-transaction.js") and any(.path=="plugin/domain-dream.js") and any(.path=="plugin/domain-dream-transaction.js") and any(.path=="plugin/domain-dream-audit.js") and any(.path=="plugin/maintenance-files.js") and any(.path=="plugin/maintenance-journal.js") and any(.path=="plugin/sleep.js") and any(.path=="plugin/sleep-cohort.js") and any(.path=="docs/managed-compaction.md") and any(.path=="docs/sleep-wake.md") and all(.path != ".env" and (.path | startswith("node_modules/") | not))' "$root/pack.json" >/dev/null
+node -e '
+import { readFileSync } from "node:fs";
+const pack = JSON.parse(readFileSync(process.argv[1], "utf8"))[0];
+const byPath = new Map(pack.files.map(file => [file.path, file]));
+const required = [
+  "DESIGN.md", "PLUGIN.md", "RELEASE_NOTE.md", "TODO.md",
+  "docs/README.md", "docs/archive/0.1-acceptance.md", "docs/managed-compaction.md", "docs/sleep-wake.md", "docs/core-refactor-plan.md",
+  "templates/workspace/gitignore", "templates/workspace/.mbot/config",
+  "plugin/index.js", "plugin/index.d.ts", "plugin/client.js", "plugin/client.d.ts",
+  "plugin/runtime.js", "plugin/runtime.d.ts", "plugin/ipc.js", "plugin/ipc.d.ts", "plugin/ipc-protocol.js",
+  "plugin/turn.d.ts", "plugin/turn-state.js", "plugin/dsh-adapter/turn-outcome.js",
+  "core/repo/index.js", "core/workspace/config.js", "core/workspace/index.js", "core/workspace/lint.js",
+  "core/board/index.js", "core/transaction/outcome.js",
+  "bin/botctl-core.mjs", "bin/botctl-host.mjs", "bin/botctl-migrate.mjs",
+  "bin/turn-reply.mjs", "bin/turn-receipt.mjs", "bin/turn-actor.mjs", "bin/turn-writers.mjs", "bin/turn-snapshot.mjs",
+  "bin/turn-runtime-recovery.mjs", "bin/domain-maintenance.mjs",
+  "lib/permit.sh", "lib/turn-recovery.sh",
+];
+for (const path of required) {
+  if (!byPath.has(path)) { console.error("Missing packaged file:", path); process.exit(1); }
+}
+for (const path of ["bin/mbot", "bin/botctl", "bin/botctl-core.mjs", "bin/mbot-turn", "bin/turn-state.mjs", "bin/mbot-maintenance"]) {
+  const file = byPath.get(path);
+  if (!file || (file.mode & 0o111) === 0) { console.error("Expected executable file:", path); process.exit(1); }
+}
+for (const path of byPath.keys()) {
+  if (path === ".env" || path.startsWith("node_modules/")) { console.error("Forbidden packaged file:", path); process.exit(1); }
+}
+' "$root/pack.json"
 # A committed package tree tests Git installation without linking developer node_modules.
 mkdir "$root/git-source"
 tar -xzf "$tarball" -C "$root/git-source" --strip-components=1

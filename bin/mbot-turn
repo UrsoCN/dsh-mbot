@@ -4,7 +4,7 @@ set -Eeuo pipefail
 shopt -s nullglob globstar
 umask 077
 MBOT_ROOT=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd -P)
-for library in config ws lint board guard render run dream schedule ops permit turn turn-recovery; do source "$MBOT_ROOT/lib/$library.sh"; done
+for library in config ws lint guard render run dream schedule ops permit turn turn-recovery; do source "$MBOT_ROOT/lib/$library.sh"; done
 [[ $# == 3 && $1 == -C ]] || { mbot_error 'usage: mbot-turn -C directory role (Host protocol on stdin)'; exit 2; }
 [[ ! -v MBOT_RUN_ID ]] || { mbot_error 'nested managed turn is forbidden'; exit 1; }
 MBOT_CLI_WS=$2 role=$3

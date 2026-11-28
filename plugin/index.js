@@ -13,6 +13,8 @@ import { recoverSelected } from './runtime-recovery.js'
 import { conversationAccess, conversationKey, reserveConversationRecord, authorizeConversationSource, conversationForSession, botSessionIds } from './conversations.js'
 import { isDeepStrictEqual } from 'node:util'
 import { MBotManagement } from './management.js'
+import { loadWorkspace, renderBootContext } from '../core/workspace/index.js'
+import { lintWorkspace } from '../core/workspace/lint.js'
 
 export const name = 'mbot'
 export const inject = ['subprocess']
@@ -159,10 +161,10 @@ export class MBotService extends Service {
       const { editor, entry } = this.configurationEntry()
       const path = await realpath(this.workspace({ workspace: directory }))
       const candidate = registration(path, options)
-      const checked = await this.execute('botctl', ['lint'], { signal: options.signal, workspace: path })
-      if (checked.exitCode) throw new Error(checked.stderr || checked.stdout)
-      const role = await this.execute('botctl', ['boot', candidate.defaultRole], { signal: options.signal, workspace: path })
-      if (role.exitCode) throw new Error(role.stderr || role.stdout)
+      const loaded = loadWorkspace({ cliWorkspace: path, frameworkRoot: packageRoot, env: { ...process.env, MBOT_WS: path } })
+      const lint = lintWorkspace(loaded.workspace, loaded.config)
+      if (!lint.ok) throw new Error(lint.errors.join('\n'))
+      renderBootContext(loaded.workspace, candidate.defaultRole)
       options.signal?.throwIfAborted()
       if (this.closed) throw new Error('mbot plugin is disposed')
       let imported

@@ -1,4 +1,6 @@
-import { readFile, stat } from 'node:fs/promises'
+import { readFileSync, lstatSync } from 'node:fs'
+import { lstat, readFile } from 'node:fs/promises'
+import { safeRepoPath, safeRepoPathSync } from '../repo/index.js'
 
 export const workspaceDefaults = Object.freeze({
   MBOT_MEMORY_MAX_LINES: 150, MBOT_MEMORY_MAX_CHARS: 3000, MBOT_SOUL_MAX_CHARS: 5000,
@@ -28,7 +30,9 @@ export function parseConfig(text, { scope = 'workspace', file = '<config>' } = {
 
 export async function readConfigFile(file, scope = 'workspace') {
   try {
-    if (!(await stat(file)).isFile()) return {}
+    const info = await lstat(file)
+    if (info.isSymbolicLink()) throw new Error(`symlink not allowed: ${file}`)
+    if (!info.isFile()) return {}
     return parseConfig(await readFile(file, 'utf8'), { scope, file })
   } catch (error) {
     if (error.code === 'ENOENT') return {}
@@ -36,13 +40,35 @@ export async function readConfigFile(file, scope = 'workspace') {
   }
 }
 
+export function readConfigFileSync(file, scope = 'workspace') {
+  try {
+    const info = lstatSync(file)
+    if (info.isSymbolicLink()) throw new Error(`symlink not allowed: ${file}`)
+    if (!info.isFile()) return {}
+    return parseConfig(readFileSync(file, 'utf8'), { scope, file })
+  } catch (error) {
+    if (error.code === 'ENOENT') return {}
+    throw error
+  }
+}
+
+export async function readWorkspaceConfigFile(workspace) {
+  const file = await safeRepoPath(workspace, '.mbot/config')
+  return readConfigFile(file, 'workspace')
+}
+
+export function readWorkspaceConfigFileSync(workspace) {
+  const file = safeRepoPathSync(workspace, '.mbot/config')
+  return readConfigFileSync(file, 'workspace')
+}
+
 /** Environment > first file value > default; empty selected values use defaults. */
 export function resolveWorkspaceConfig(fileValues, environment = {}) {
   const result = {}
   for (const [key, fallback] of Object.entries(workspaceDefaults)) {
     let raw, source
-    if (Object.hasOwn(environment, key) && environment[key] !== undefined) { raw = environment[key]; source = 'env' }
-    else if (Object.hasOwn(fileValues, key)) { raw = fileValues[key]; source = 'workspace-config' }
+    if (Object.hasOwn(environment, key) && environment[key] !== undefined) { raw = String(environment[key]); source = 'env' }
+    else if (Object.hasOwn(fileValues, key)) { raw = String(fileValues[key]); source = 'workspace-config' }
     if (raw === undefined || raw === '') { raw = String(fallback); source = 'default' }
     if (key === 'MBOT_PUSH_AFTER_DREAM') {
       if (!/^[01]$/u.test(raw)) throw new Error('MBOT_PUSH_AFTER_DREAM must be 0 or 1')

@@ -137,8 +137,8 @@
 
 | 现有路径 | 处置方式 | 目标位置 / 说明 |
 |---|---|---|
-| `lib/config.sh`, `lib/ws.sh`, `lib/lint.sh`, `lib/ops.sh` | **重写后删除** | `core/workspace/` |
-| `lib/board.sh` | **重写后删除** | `core/board/` |
+| `lib/config.sh`, `lib/ws.sh`, `lib/lint.sh`, `lib/ops.sh` | **核心已迁至 `core/`，旧事务退出前保留薄桥；`lib/ops.sh` 待迁** | `core/repo/index.js`, `core/workspace/{config,index,lint}.js` |
+| `lib/board.sh` | **已迁移并删除** | `core/board/index.js` + `bin/botctl-core.mjs` |
 | `lib/guard.sh`, `lib/turn.sh`, `lib/turn-recovery.sh`, `lib/render.sh` | **重写后删除** | `core/transaction/` |
 | `lib/turn-outcome.jq` | **首批已迁移并删除** | `core/transaction/outcome.js` + `plugin/dsh-adapter/turn-outcome.js` |
 | `lib/dream.sh` | **重写后删除** | `core/maintenance/dream.js` |
@@ -165,9 +165,11 @@
 
 ### Phase 1 · 共享 Node 核心与宿主适配边界（进行中）
 
-首批建立 `core/workspace/config.js`、`core/transaction/outcome.js` 和 `plugin/dsh-adapter/turn-outcome.js`。Host 与 CLI 共用静态配置规则；提交、恢复、回复查询和 Worker 共用 outcome 判定。旧 Bash 只通过数据协议调用核心，原有事务和锁继续生效。
+首批建立 `core/workspace/config.js`、`core/transaction/outcome.js` 和 `plugin/dsh-adapter/turn-outcome.js`。Host 与 CLI 共用静态配置规则；提交、恢复、回复查询和 Worker 共用 outcome 判定，删除 `lib/turn-outcome.jq`。
 
-随后抽取 repo/workspace/board 等低风险模块，逐条切换调用路径。**本阶段不要求删除仍被事务依赖的全部 Bash**；出口是迁移部分只有一套实现、Host 可直接调用、CLI 结果兼容、包内资源完整。
+第二批建立 `core/repo/index.js`（安全路径/防 symlink/Git 封装/定向回滚事务）、`core/workspace/index.js`（路径选择/加载/init/角色/boot）、`core/workspace/lint.js`（看板一致性/预算/wikilink）与 `core/board/index.js`（board/task/remember 读写），并补齐 `core/workspace/config.js` 的软链拒绝与 `botOverview` 配置错误诊断。`bin/botctl` 的数据命令与 `lib/lint.sh`/`lib/config.sh` 通过 `bin/botctl-core.mjs` 统一调用 `core/`，Host 的 `importBot`、`botOverview` 与 `contextGit` 改为进程内直调 `core/`，删除 `lib/board.sh`、`lib/ws.sh` 中的 `mbot_boot` 与过渡桥 `bin/mbot-config.mjs`。
+
+**本阶段不要求删除仍被事务依赖的全部 Bash**；原有事务与双锁继续生效，下一步进入 Phase 2 的仓库互斥原型与 Node 事务核。
 
 ### Phase 2 · 事务核与 Host 写代理
 

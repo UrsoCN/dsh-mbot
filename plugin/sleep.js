@@ -7,7 +7,9 @@
 //   5. Optional conversation compact/checkpoint refresh (skips Dreaming on recovery if Git commit already landed)
 //   6. Mark Bot sleeping (durable sleeping marker + release live Agent if requested; Session ID & Inbox preserved)
 //   7. Wake: clear sleeping state, resolve original main Session (never create a replacement), restore context
-import { readConfigFile, resolveWorkspaceConfig } from '../core/workspace/config.js'
+import { readWorkspaceConfigFile, resolveWorkspaceConfig } from '../core/workspace/config.js'
+import { parseBoardRows, countLines, countChars } from '../core/workspace/lint.js'
+import { safeRepoPath } from '../core/repo/index.js'
 import { execFileSync } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { lstat, readFile } from 'node:fs/promises'
@@ -339,7 +341,7 @@ export async function recoverSleepMaintenance(runtime, bot, options = {}) {
 /** Read-only effective config with source attribution; credentials are referenced/masked, never returned plaintext. */
 export async function effectiveBotConfig(runtime, bot) {
   const ws = bot.workspacePath
-  const workspace = resolveWorkspaceConfig(await readConfigFile(join(ws, '.mbot/config')), process.env)
+  const workspace = resolveWorkspaceConfig(await readWorkspaceConfigFile(ws), process.env)
   const runtimeConfig = {
     workers: { value: runtime.workersEnabled, source: runtime.configSources.workers },
     compactMaxBytes: { value: runtime.compactMaxBytes, source: runtime.configSources.compactMaxBytes },
@@ -362,6 +364,7 @@ export async function botOverview(runtime, bot) {
   let memory = { lines: 0, chars: 0 }
   let workspaceExists = false
   let config = null
+  let configError = null
   try {
     workspaceExists = (await lstat(ws)).isDirectory()
   } catch {}
@@ -375,17 +378,17 @@ export async function botOverview(runtime, bot) {
     try { hasTurnJournal = Boolean(await readJournal(ws)) } catch { hasTurnJournal = true }
     try { maintenance = (await readMaintenanceJournal(ws))?.record ?? null } catch { maintenance = { kind: 'corrupt', phase: 'unknown' } }
     try {
-      const boardText = await readFile(join(ws, 'BOARD.md'), 'utf8')
-      for (const line of boardText.split('\n')) {
-        const cols = line.split('|').map(c => c.trim())
-        if (cols.length >= 6 && /^[0-9]{3,9}$/u.test(cols[1]) && cols[2] in board) board[cols[2]]++
+      const boardText = await readFile(await safeRepoPath(ws, 'BOARD.md'), 'utf8')
+      for (const row of parseBoardRows(boardText)) {
+        if (row.state in board) board[row.state]++
       }
     } catch {}
     try {
-      const memText = await readFile(join(ws, 'MEMORY.md'), 'utf8')
-      memory = { lines: memText ? memText.split('\n').length - (memText.endsWith('\n') ? 1 : 0) : 0, chars: [...memText].length }
+      const memText = await readFile(await safeRepoPath(ws, 'MEMORY.md'), 'utf8')
+      memory = { lines: countLines(memText), chars: countChars(memText) }
     } catch {}
-    try { config = await effectiveBotConfig(runtime, bot) } catch {}
+    try { config = await effectiveBotConfig(runtime, bot) }
+    catch (error) { configError = error?.message ?? String(error) }
   }
   const stateObj = [...runtime.states.values()].find(s => s.botId === bot.botId && !s.worker)
   const runtimeStatus = stateObj ? await runtime.status(stateObj.agent).catch(() => null) : null
@@ -405,7 +408,7 @@ export async function botOverview(runtime, bot) {
     mainSessionId: bot.mainSessionId ?? null,
     bindingState: bot.binding?.state ?? 'unbound',
     bindingError: bot.binding?.error ?? null,
-    needsRepair: !workspaceExists || bot.binding?.state !== 'ready' || Boolean(paused) || hasTurnJournal || Boolean(maintenance && !(maintenance.kind === 'sleep' && maintenance.phase === 'sleeping')),
+    needsRepair: !workspaceExists || bot.binding?.state !== 'ready' || Boolean(paused) || hasTurnJournal || Boolean(configError) || Boolean(maintenance && !(maintenance.kind === 'sleep' && maintenance.phase === 'sleeping')),
     runtimeState: sleeping ? 'sleeping' : (runtimeStatus?.state ?? 'cold'),
     queued: runtimeStatus?.queued ?? { nextTurn: 0, nextStep: 0 },
     paused,
@@ -418,5 +421,6 @@ export async function botOverview(runtime, bot) {
     memory,
     budgets,
     effectiveConfig: config,
+    ...(configError ? { configError } : {}),
   }
 }

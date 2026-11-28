@@ -5564,6 +5564,10 @@ test('overview reports actual Runtime compaction settings and the same config pr
   assert.equal(effective.workspace.MBOT_MEMORY_MAX_CHARS.value, 3000)
   await writeFile(config, 'MBOT_TIMEOUT=invalid\n')
   await assert.rejects(effectiveBotConfig(ctx.mbotRuntime, bot), /positive integer/)
+  const badOverview = (await ctx.mbotRuntime.overview()).bots.find(item => item.botId === bot.botId)
+  assert.equal(badOverview.effectiveConfig, null)
+  assert.equal(badOverview.needsRepair, true)
+  assert.match(badOverview.configError, /positive integer/u)
 })
 
 test('sleep/wake blocks turns while retaining native Inbox, persists across journal, recovers interrupted Dreaming, and reports overview', { timeout: 30000 }, async t => {

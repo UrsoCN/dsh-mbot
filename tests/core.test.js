@@ -1,10 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile, rm, symlink } from 'node:fs/promises'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseConfig, readConfigFile, resolveWorkspaceConfig, workspaceDefaults } from '../core/workspace/config.js'
+import { parseConfig, readConfigFile, readWorkspaceConfigFile, resolveWorkspaceConfig, workspaceDefaults } from '../core/workspace/config.js'
+import { initWorkspace, loadWorkspace, renderBootContext } from '../core/workspace/index.js'
+import { checkBoard, countChars, countLines, lintWorkspace, parseBoardRows } from '../core/workspace/lint.js'
+import { addBoardTask, appendRememberCandidate, appendTaskResult, setBoardTask, showBoard, showTask } from '../core/board/index.js'
+import { safeRepoPath, safeRepoPathSync } from '../core/repo/index.js'
 import { readManagedOutcome, createManagedOutcome } from '../core/transaction/outcome.js'
 import { computeExecutionFault, computeManagedOutcome, createManagedMeta } from '../plugin/dsh-adapter/turn-outcome.js'
 
@@ -92,8 +96,53 @@ test('CLI load and Host config agree on defaults, nonexported overrides and mult
   const actual = execFileSync('bash', ['-c', shell, 'config-test', ws, grants], { env }).toString().split('\0')
   const host = resolveWorkspaceConfig(await readConfigFile(file), { MBOT_TIMEOUT: '42', MBOT_GRANTS: grants })
   assert.deepEqual(actual, [String(host.MBOT_TIMEOUT.value), host.MBOT_GRANTS.value, String(host.MBOT_MEMORY_MAX_LINES.value), ''])
-  const bridge = execFileSync(process.execPath, [join(root, 'bin/mbot-config.mjs'), 'resolve', file], { env }).toString().split('\0')
+  const bridge = execFileSync(process.execPath, [join(root, 'bin/botctl-core.mjs'), '--config-resolve', file], { env }).toString().split('\0')
   assert.equal(bridge[bridge.indexOf('MBOT_TIMEOUT') + 1], '41')
+})
+
+test('core repo/workspace/board/lint perform end-to-end mutations, symlink rejection, and rollback', async t => {
+  const dir = await mkdtemp('/tmp/mbot-core-e2e.')
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const ws = join(dir, 'ws')
+  const env = { ...process.env, DSH_HOME: join(dir, 'dsh'), XDG_CONFIG_HOME: join(dir, 'xdg'),
+    GIT_AUTHOR_NAME: 'core tests', GIT_AUTHOR_EMAIL: 'core@example.invalid',
+    GIT_COMMITTER_NAME: 'core tests', GIT_COMMITTER_EMAIL: 'core@example.invalid' }
+  for (const key of [...Object.keys(workspaceDefaults), 'MBOT_WS', 'MBOT_RUN_ID']) delete env[key]
+
+  const initialized = initWorkspace(ws, { templateDir: join(root, 'templates/workspace'), frameworkRoot: root, env })
+  assert.equal(initialized, ws)
+  const loaded = loadWorkspace({ cliWorkspace: ws, frameworkRoot: root, env })
+  assert.equal(loaded.workspace, ws)
+  assert.equal(loaded.config.MBOT_BOARD_MAX_LINES, 80)
+  assert.equal(lintWorkspace(ws, loaded.config).ok, true)
+
+  const id = addBoardTask(ws, { title: '核心 | 测试', owner: 'coder', boardMaxLines: loaded.config.MBOT_BOARD_MAX_LINES, env })
+  assert.equal(id, '001')
+  assert.match(showBoard(ws), /\| 001 \| todo \| coder \| 核心 &#124; 测试 \|/u)
+  assert.equal(setBoardTask(ws, { id, state: 'doing', actor: 'human', env }).changed, true)
+  assert.equal(setBoardTask(ws, { id, state: 'doing', actor: 'human', env }).changed, false)
+  assert.match(showBoard(ws, { status: 'doing' }), /\| 001 \| doing \| coder \|/u)
+  appendTaskResult(ws, { id, actor: 'coder', body: '完成\n## 非结构标题\n', env })
+  assert.match(showTask(ws, id), /> ## 非结构标题/u)
+  const inboxRel = appendRememberCandidate(ws, { fact: '共享规则', actor: 'coder', taskId: id, env })
+  assert.match(await readFile(join(ws, inboxRel), 'utf8'), /共享规则 \[by: coder; run: human; task: 001;/u)
+  const boot = renderBootContext(ws, 'coder', { taskId: id })
+  assert.match(boot, /<context file="bots\/coder\/SOUL\.md">/u)
+  assert.match(boot, /<context file="tasks\/001\.md">/u)
+  assert.equal(checkBoard(ws).ok, true)
+  assert.equal(parseBoardRows(showBoard(ws)).length, 1)
+  assert.equal(countLines('a\nb\n'), 2)
+  assert.equal(countLines('a\nb'), 2)
+  assert.equal(countChars('中文a\n'), 4)
+
+  // Symlink protection on config and repo paths
+  const outside = join(dir, 'outside-config')
+  await writeFile(outside, 'MBOT_TIMEOUT=55\n')
+  await rm(join(ws, '.mbot/config'))
+  await symlink(outside, join(ws, '.mbot/config'))
+  assert.throws(() => safeRepoPathSync(ws, '.mbot/config'), /symlink not allowed/u)
+  await assert.rejects(safeRepoPath(ws, '.mbot/config'), /symlink not allowed/u)
+  await assert.rejects(readWorkspaceConfigFile(ws), /symlink not allowed/u)
 })
 
 test('core remains independent of the Host and SDK', async () => {

@@ -8,7 +8,7 @@ mbot_config_file() { printf '%s/mbot/config\n' "${XDG_CONFIG_HOME:-$HOME/.config
 mbot_read_config() {
   local key i field
   local -a values=()
-  while IFS= read -r -d '' field; do values+=("$field"); done < <(node "$MBOT_ROOT/bin/mbot-config.mjs" read "$1" "$2")
+  while IFS= read -r -d '' field; do values+=("$field"); done < <(node "$MBOT_ROOT/bin/botctl-core.mjs" --config-read "$1" "$2")
   ((${#values[@]} > 0)) && [[ ${values[-1]} == MBOT_CONFIG_OK && $((${#values[@]} % 2)) == 1 ]] || return 1
   for ((i=0; i<${#values[@]}-1; i+=2)); do
     key=${values[i]}
@@ -87,7 +87,7 @@ mbot_load_workspace() {
     export MBOT_MEMORY_MAX_LINES MBOT_MEMORY_MAX_CHARS MBOT_SOUL_MAX_CHARS
     export MBOT_WIKI_MAX_LINES MBOT_BOARD_MAX_LINES MBOT_TIMEOUT MBOT_DREAM_MAX_BYTES
     export MBOT_GRANTS MBOT_DSH MBOT_PUSH_AFTER_DREAM MBOT_PUSH_TIMEOUT
-    node "$MBOT_ROOT/bin/mbot-config.mjs" resolve "$MBOT_WS/.mbot/config"
+    node "$MBOT_ROOT/bin/botctl-core.mjs" --config-resolve "$MBOT_WS/.mbot/config"
   )
   ((${#values[@]} > 0)) && [[ ${values[-1]} == MBOT_CONFIG_OK && $((${#values[@]} % 2)) == 1 ]] || return 1
   for ((i=0; i<${#values[@]}-1; i+=2)); do

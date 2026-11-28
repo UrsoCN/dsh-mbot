@@ -4,7 +4,7 @@ set -Eeuo pipefail
 umask 077
 shopt -s nullglob globstar
 MBOT_ROOT=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd -P)
-for library in config ws lint board guard permit; do source "$MBOT_ROOT/lib/$library.sh"; done
+for library in config ws lint guard permit; do source "$MBOT_ROOT/lib/$library.sh"; done
 [[ $# == 3 && $1 == -C && ( $3 == begin || $3 == recover ) ]] || { mbot_error 'Host maintenance requires -C workspace begin|recover'; exit 2; }
 [[ ! -v MBOT_RUN_ID && ! -v MBOT_PERMIT_TOKEN ]] || { mbot_error 'running tools cannot enter maintenance'; exit 1; }
 MBOT_CLI_WS=$2

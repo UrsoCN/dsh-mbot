@@ -8,7 +8,6 @@ source "$MBOT_ROOT/lib/shell-permit.sh"
 mbot_import_shell_permit
 source "$MBOT_ROOT/lib/ws.sh"
 source "$MBOT_ROOT/lib/lint.sh"
-source "$MBOT_ROOT/lib/board.sh"
 source "$MBOT_ROOT/lib/guard.sh"
 source "$MBOT_ROOT/lib/render.sh"
 source "$MBOT_ROOT/lib/run.sh"
