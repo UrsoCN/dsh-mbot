@@ -61,7 +61,7 @@ npm run bench:runtime
 
 域 Dreaming 使用真实原生 Agent/内部候选桥夹具；可信 Host `ctx.mbotRuntime.dream(agent)` 执行独立模型请求、持锁 helper 写集与消费审计，`/mbot recover` 复用持久计划或结算既有提交。覆盖取消、Runtime 卸载、Git/Host SIGKILL、原生 flush、部分写入、孤立 Git 写者和篡改拒绝；安装矩阵实际调用包内服务并验证幂等。公开域准入、所有者域命令、sleep/wake 仍待接线；活动回合内摘要的 v6/policy 2 来源、恢复与测试范围见 [受管理摘要](docs/managed-compaction.md#活动域回合摘要)。可信 Host `runtime.compact(agent)` 的独立域维护另覆盖原生取消、Git/Host SIGKILL、同 Session 冷恢复、晚到 Inbox、回执修复与来源篡改拒绝。契约见 [独立域 Dreaming](docs/domain-dreaming.md) 和 [手动域摘要](docs/managed-compaction.md#独立域手动维护)。
 
-`bench:runtime` 测量 100/300/1000 轮恢复、Worker 事件与 ignored 快照；`--quick` 供 CI 冒烟。数据及局限见 [Runtime 架构与基准](docs/runtime-architecture.md)。仓库已配置 `.github/workflows/ci.yml`：Node 24.9.0 / 24 各执行串行回归与四种安装模式，安装任务显式准备 DSH `0.2.2-rc.5` 和 pnpm `12.23.0`，失败保留日志。随包镜像见 [ops/ci.yml.example](ops/ci.yml.example)，兼容范围与发布核对见 [发布检查](docs/plugin-standard-review.md)。R5 基准暂缓，不纳入本次 CI。
+`bench:runtime` 测量 100/300/1000 轮恢复、Worker 事件与 ignored 快照；`--quick` 供 CI 冒烟。数据及局限见 [Runtime 架构与基准](docs/runtime-architecture.md)。仓库已配置 `.github/workflows/ci.yml`，在 tag push、PR 和手动运行时执行：Node 24.9.0 / 24 各执行串行回归与四种安装模式，安装任务显式准备 DSH `0.2.2-rc.5` 和 pnpm `12.23.0`，失败保留日志。随包镜像见 [ops/ci.yml.example](ops/ci.yml.example)，兼容范围与发布核对见 [发布检查](docs/plugin-standard-review.md)。完整版本 tag 在全部矩阵通过后另行生成 tgz、SHA256SUMS 与版本/commit 清单，保留为 Actions artifact；不会自动发布 npm 或创建 GitHub Release。`npm run test:release` 验证产物身份与拒绝路径。R5 基准暂缓，不纳入本次 CI。
 
 ## 浏览器验收
 

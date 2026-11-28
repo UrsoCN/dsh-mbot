@@ -52,6 +52,27 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  release-artifact:
+    name: Verified release artifact
+    needs: [verify, install]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.9.0'
+      - name: Bind tag, verify package and generate checksums
+        run: node ops/release-package.mjs --tag "$GITHUB_REF_NAME" --output /tmp/mbot-release
+      - name: Upload release candidates
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: dsh-mbot-${{ github.ref_name }}
+          path: /tmp/mbot-release/
+          if-no-files-found: error
+          retention-days: 30
+
   install:
     name: Install ${{ matrix.mode }} / Node ${{ matrix.node }}
     runs-on: ubuntu-24.04

@@ -35,8 +35,21 @@ npm pack --ignore-scripts --pack-destination /tmp
 
 `engines.dsh` 与 DSH peers 均固定 `0.2.2-rc.5`；扩大支持前补对应版本验收。Node 下限对齐该 DSH 发布包的 `>=24.9.0`，CI 覆盖最低版本 24.9.0 与 24 系列。历史 Node 22 验收只代表当时结果，不作为正式支持声明。Linux/WSL 与 GNU/Bash 工具依赖继续保留。
 
-`.github/workflows/ci.yml` 已配置 push（main/dev）、pull_request 与手动触发；[随包模板](../ops/ci.yml.example) 与其保持同步。Node 24.9.0 / 24 各运行 `npm test`，以及 source/tarball/Git/Web tarball 四种安装任务；每个任务独立 runner，Host/Runtime 保持串行。安装任务显式安装 DSH `0.2.2-rc.5` 与 pnpm `12.23.0`，不依赖开发机已有命令或 Corepack。checkout/setup-node/upload-artifact 使用固定 commit 的 v6（Node 24 runtime），只读仓库权限，失败日志保留 14 天。工作流本地验证与 GitHub 远端运行分别记录，推送后检查实际 Actions 结果。R5 性能测试暂缓；真实模型与浏览器作为专项，避免恢复全进程检查与 Chromium 并行。
+`.github/workflows/ci.yml` 已配置 tag push、pull_request 与手动触发；[随包模板](../ops/ci.yml.example) 与其保持同步。Node 24.9.0 / 24 各运行 `npm test`，以及 source/tarball/Git/Web tarball 四种安装任务；每个任务独立 runner，Host/Runtime 保持串行。安装任务显式安装 DSH `0.2.2-rc.5` 与 pnpm `12.23.0`，不依赖开发机已有命令或 Corepack。checkout/setup-node/upload-artifact 使用固定 commit 的 v6（Node 24 runtime），只读仓库权限，失败日志保留 14 天。工作流本地验证与 GitHub 远端运行分别记录，推送后检查实际 Actions 结果。R5 性能测试暂缓；真实模型与浏览器作为专项，避免恢复全进程检查与 Chromium 并行。
 
 2026-11-28 的 `npm audit` 检出 DSH `0.2.2-rc.5` 的 `dsh-http-proxy → undici@8.11.2` 固定依赖存在已知漏洞（修复版本 8.12.2）；当前包仍沿用该上游版本，发布前须核实实际 Host 的依赖与修复兼容性。已发布候选 `0.2.3-alpha.2` 使用 `undici@8.12.4`，同时将 Node 要求改为 `^24.22.3 || >=26.13.1`，不能未经 SDK/安装回归直接切换。插件根目录的开发用 override 不会自动更新 DSH 宿主，不能作为安装环境已经修复的证据。
 
-可选 Release Action 在授权 tag/手动触发后验证版本、测试和打包，再上传 tgz/校验和；不隐含 npm 发布或外部推送授权。新增 client 构建链时重新验收 Git/source/tarball 与脚本授权，不为当前纯 JS 入口增加空 build 步骤。
+## Tag 候选产物与校验和
+
+CI 的 `release-artifact` 只在 `refs/tags/v…` 上执行（含选择该 tag 的手动运行），并依赖两个回归与八个安装任务全部成功。产物包含 `dsh-mbot-VERSION.tgz`、`SHA256SUMS` 和 `release.json`，作为 Actions artifact 保留 30 天；GitHub Release 附件和 npm 发布仍是另行授权的操作。branch/PR 运行不生成版本产物。
+
+[ops/release-package.mjs](../ops/release-package.mjs) 核验 tag、HEAD、package/lock 版本与干净工作树，使用 `npm pack --ignore-scripts`，检查核心文档、入口/执行权限及私有文件排除，并从实际包字节计算 SHA-256 和 npm SHA-512 integrity。`release.json` 保存版本、tag、commit、文件名/数量/大小和 hash；这些是产物身份，不替代 CI 回归证据。目录必须位于仓库外且尚不存在，避免覆盖旧产物。
+
+```bash
+# 仅在已获授权、tag 与 HEAD 匹配的干净检出中运行
+node ops/release-package.mjs --tag v0.2.0 --output /tmp/mbot-release-0.2.0
+# 下载或解压 Actions artifact 后，在产物目录检查
+sha256sum -c SHA256SUMS
+```
+
+`npm run test:release` 通过隔离 Git/tag 与真实 npm pack 核验版本/HEAD/脏树/缺失文件/私有文件拒绝、禁用 pack 脚本、checksum 及重复输出保护，并纳入 `npm test`。新增 client 构建链时重新验收 Git/source/tarball 与脚本授权，不为当前纯 JS 入口增加空 build 步骤。

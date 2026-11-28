@@ -122,7 +122,7 @@ npm run test:install
 npm run bench:runtime
 ```
 
-默认回归使用隔离数据与本地 scripted adapter，Host/Runtime 文件串行执行；安装覆盖源码链接、tarball、Git fixture 与 Web tarball。仓库 CI 在 Node 24.9.0 和 24 系列分别执行回归与安装矩阵，DSH 固定为 0.2.2-rc.5。真实模型、GUI 和长跑按需另验，不能由类型/schema 检查替代。浏览器与恢复的全进程核验不要并行，复跑命令及环境见 [PLUGIN](PLUGIN.md)。
+默认回归使用隔离数据与本地 scripted adapter，Host/Runtime 文件串行执行；安装覆盖源码链接、tarball、Git fixture 与 Web tarball。仓库 CI 在 Node 24.9.0 和 24 系列分别执行回归与安装矩阵，DSH 固定为 0.2.2-rc.5。 CI 由 tag push、PR 或手动运行触发，完整版本 tag 在矩阵通过后生成包与校验和供发布核对。真实模型、GUI 和长跑按需另验，不能由类型/schema 检查替代。浏览器与恢复的全进程核验不要并行，复跑命令及环境见 [PLUGIN](PLUGIN.md)。
 
 规划新增和范围调整先更新 [DESIGN](DESIGN.md)，可执行事项列入 [TODO](TODO.md)，交付后归入 [RELEASE_NOTE](RELEASE_NOTE.md)。模块契约见 [文档索引](docs/README.md)，早期验收合并保存在 [历史档案](docs/archive/0.1-acceptance.md)。
 

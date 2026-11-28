@@ -13,7 +13,7 @@
 ## P1：对话域、消息与写者扩展
 
 - [ ] 在 [原生域上下文](docs/conversations.md#原生提示读工具与历史隔离) 基础上接通域信封的公开回合准入及实体激活；复用 conversationMailbox 和域回复证明，为实际 DSH profile 的 agent-instructions 等前置贡献者提供每域隔离配置（当前内部安装夹具显式关闭该全局贡献者），将当前内部模型夹具改为公开完整流程，覆盖不同用户/群/线程、跨域拒绝、重载与中断；与域维护一起验收后才开放 reserved 闸门。
-- [ ] 在已实现的 [域摘要与独立手动维护](docs/managed-compaction.md#独立域手动维护) 及 [全 Bot cutoff/唤醒基础](docs/sleep-wake.md#多对话-cutoff-与唤醒基础) 上接通默认多域 sleep 的 Dreaming/compact 阶段串联、所有者域维护命令与联合恢复；复用 [域 Dreaming 维护服务](docs/domain-dreaming.md)，接齐原生暂停/唤醒以避免睡眠收信生成未审计拒绝回合或依赖下一条输入驱动，验证 cutoff、记忆更新、原 Session 唤醒及各阶段崩溃，完整验收后才开放额外域。
+- [ ] 在已实现的 [域摘要与独立手动维护](docs/managed-compaction.md#独立域手动维护) 及 [全 Bot cutoff/唤醒基础](docs/sleep-wake.md#多对话-cutoff-与唤醒基础) 上接通默认多域 sleep 的 Dreaming/compact 阶段串联、所有者域维护命令与联合恢复；复用 [域 Dreaming 维护服务](docs/domain-dreaming.md)，接齐原生暂停/唤醒以避免睡眠收信生成未审计拒绝回合或依赖下一条输入驱动。固定 SDK 和候选均缺独立唤醒已有 Inbox 的公开入口，先补 [原生生命周期依赖](docs/sleep-wake.md#原生生命周期依赖)，再验证 cutoff、记忆更新、原 Session 唤醒及各阶段崩溃，完整验收后才开放额外域。
 - [ ] 接入真实 IM 适配器：所有者专用私聊可绑定主 Session，群/其他用户隔离；验证 QQ `@alias`、附件/路由恢复和回复不串域。
 - [ ] 实现按已验证 replyRoute 的 outbox、ack 与投递不确定状态；覆盖 IM 重试、断连和提交前/后崩溃。
 - [ ] 接入独立 Bot 的异步 peer 信封、目标权限、correlation/causation 与 hops/TTL；验证 A/B 互相请求不持锁等待。
@@ -31,10 +31,9 @@
 
 ## 发布与配套交付
 
-- [ ] 按发布渠道需要增加 tag 产物/校验和的 Release Action；CI 回归与安装矩阵已在远端通过，证据见 [RELEASE_NOTE](RELEASE_NOTE.md#首次-ci-修复)。
 - [ ] 验证旧 `0.1` 数据/profile、登记及配置版本迁移，不覆盖自定义角色/协议；Node/DSH 声明与安装矩阵以 [兼容范围](docs/plugin-standard-review.md#兼容范围与-ci) 为准。
 - [ ] 核验上游 DSH 固定 `undici@8.11.2` 的已知漏洞与修复版本兼容性；候选 `0.2.3-alpha.2` 已采用 `undici@8.12.4`，但须验证 SDK/Node 要求与实际 Host 安装，不以本仓库开发环境 override 代替宿主修复。
-- [ ] 完成上述正式版范围的联合回归和发布核对，再推进 `0.2.0`；版本/lock/tag 与验收证据一致，发布规则见 [发布检查](docs/plugin-standard-review.md)。
+- [ ] 完成上述正式版范围的联合回归和发布核对，再推进 `0.2.0`；版本/lock/tag 与验收证据一致，并在获授权的新 tag 上核验远端候选产物 job，发布规则见 [发布检查](docs/plugin-standard-review.md)。
 - [ ] 验证 Worker 结果文件隔离、数据仓库恢复与原生 Session 丢失的解耦，以及 transcript 月归档/`git gc` 流程。
 - [ ] 打包 mbot skill；将“源”/“u”作为真实 Bot 恢复，tether 等入口复用同一消息门面。
 - [ ] 建立 50–100 条私有记忆评测，再决定全文索引/检索方案。

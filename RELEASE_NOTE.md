@@ -113,6 +113,13 @@
 - 新增 `test:gui-sleep`，tarball Chromium 验证睡眠/唤醒控制卡片、原 Inbox 字节与 MessageId、刷新、Host SIGKILL 后同 Session 恢复、零睡眠模型调用和醒后单次消费/审计（`/tmp/mbot-gui-sleep.dNEKDs`、`/tmp/dsh-mbot-sleep-cohort-gui3.log`）；实际截图已检查。前两轮修正夹具对 Controller 附着时序及原生逐条取信的假设，失败证据保留 `/tmp/mbot-gui-sleep.TXrbSe`、`/tmp/mbot-gui-sleep.UN64kD`。现阶段 wake 仅恢复准入，后续真实输入驱动原队列，睡眠 Web 输入会产生被闸门拒绝的回合；原生暂停/自动唤醒与完整多域维护仍列待办。
 - 共用 GUI 模型夹具的原生摘要回归通过（`/tmp/mbot-gui-compaction.T7DZzl`、`/tmp/dsh-mbot-sleep-cohort-gui-compaction.log`）。类型、377 条本地文档链接、包资源、语法与 `git diff --check` 通过；未运行真实 API 或 R5，不更改版本/标签。
 
+### Tag 候选包与校验和
+
+- CI 新增依赖全部回归/安装任务成功的 `release-artifact`，只对完整版本 tag 生成 tgz、SHA256SUMS 与绑定 tag/commit 的 release.json，保留为 Actions artifact 30 天；不创建 GitHub Release 或发布 npm。同步随包 CI 模板的 tag push 触发和说明，保留 PR/手动触发。
+- `ops/release-package.mjs` 拒绝版本/lock/tag/HEAD 不一致、脏工作树、缺失入口、无执行权限、私有/生成文件与已有输出目录，使用实际包字节生成并验证 hash。`test:release` 纳入串行 `npm test`，真实 npm pack 的正反向验收通过（`/tmp/dsh-mbot-release-artifact-test-final.log`）；当前完整包在独立 Git/tag 夹具打包并通过 `sha256sum -c`（`/tmp/mbot-release-smoke.1xmcf83v`），夹具 tag/commit 不是本仓库发布证明。
+- 另核对睡眠的 SDK 依赖：rc.5 及候选 alpha.2 的公开 Agent API 尚无独立唤醒已有 Inbox 的入口；完整冷唤醒仍保留待办与 reserved 边界，见 [原生生命周期依赖](docs/sleep-wake.md#原生生命周期依赖)。
+- 四类实际安装全部通过（`/tmp/mbot-plugin-install.RyQ3nJ`、`/tmp/dsh-mbot-release-artifact-install.log`）；类型、actionlint、工作流/随包模板一致性、文档与包链接、Node 语法和 `git diff --check` 通过。此阶段未修改 Runtime/GUI，不重复完整业务或浏览器回归；新产物 job 的远端验收需等待获授权的新 tag，R5 继续暂缓。
+
 ## 0.2.0-rc.1（2026-11-28）
 
 标签 `v0.2.0-rc.1`，单实例持久运行预发布里程碑，包含 R1–R4 和 R5 首批热点优化。
