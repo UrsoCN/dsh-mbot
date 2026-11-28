@@ -1,6 +1,8 @@
-# 旧只读回合迁移
+# 旧只读回合迁移（归档）
 
-当前基线 `0.2.0-rc.1`。旧 Host 可能不认识新 recover 命令，旧 journal 也没有 runtimeOwnership；直接重启会丢失原 Host 的内存记录。对已经由原生日志证明只执行核心只读操作的回合，可以先迁移数据审计，再加载新 Runtime。其他旧写者继续沿 [Runtime 恢复](runtime-recovery.md) 的所有权规则核实。
+> 状态：**历史兼容工具文档（已归档）**。`botctl -C <dir> migrate-readonly` 仍保留用于迁移早期无 `runtimeOwnership` 的旧 Host 只读回合，但不再扩展新契约；现行恢复流程见 [Runtime 恢复](../runtime-recovery.md)。
+
+当前基线 `0.2.0-rc.1`。旧 Host 可能不认识新 recover 命令，旧 journal 也没有 runtimeOwnership；直接重启会丢失原 Host 的内存记录。对已经由原生日志证明只执行核心只读操作的回合，可以先迁移数据审计，再加载新 Runtime。其他旧写者继续沿 [Runtime 恢复](../runtime-recovery.md) 的所有权规则核实。
 
 ## 使用
 

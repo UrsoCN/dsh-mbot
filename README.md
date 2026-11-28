@@ -6,7 +6,7 @@ DeepSeek Harness 的 Cordis 插件，以 Markdown/Git 管理任务和长期记�
 
 开发分支已增加 [conversation 身份与来源权限预留](docs/conversations.md)，registry v3 兼容 v1/v2；显式域资料清单可按固定 Git 版本检查。内部域事务已支持隔离资料快照、只读 boot/view、预算/脱敏与 checkpoint 恢复；原生提示和工具已接线，核验最终模型请求及历史来源；新 v5 契约支持本域候选写入、脱敏与原生/Git 审计，保留 v4 只读恢复。可信 Host 可通过 conversationMailbox 向已存在的域原生 Inbox 收信并去重。[独立域 Dreaming](docs/domain-dreaming.md) 已接通可信 Host 的无工具模型请求、持久维护、记忆/报告/checkpoint 同次提交及中断恢复。[活动域回合摘要](docs/managed-compaction.md#活动域回合摘要) 已增加 journal v6/policy 2、发送者来源、摘要复用/退役和单次恢复；[独立域手动 compact](docs/managed-compaction.md#独立域手动维护) 已接通可信 Host、Git 审计与冷恢复；额外域仍保持 `reserved`。全 Bot 睡眠 cutoff 与唤醒前校验已接入；默认多域 Dreaming/compact 串联、公开回合准入与实体激活、实际适配器继续开发。
 
-开发分支已开始 [核心架构重构](DESIGN.md#核心架构重构)，不等待 0.2 正式发布。首批配置和回合结果判定已迁入共享 Node 核心，Host 与 CLI 共用；完整事务、纯 Node CLI 和统一 Conversation 仍在迁移计划中，当前系统依赖继续按下文安装。
+开发分支已推进 [核心架构重构](DESIGN.md#核心架构重构)，不等待 0.2 正式发布：共享核心 `core/` 已落地 `repo`（安全路径/防 symlink/Git 封装/`flock` 适配器/批处理读取）、`workspace`（静态配置/初始化/boot/lint/Secret 脱敏）、`board`、`conversation`（统一 `ConversationProfile` 与视图读取）、`transaction`（outcome/持久状态/进程身份/回执脱敏跨度/Node guard/render/进程内 `botctl` 执行与 `HostWriteProxy` 单写者代理）及 `maintenance`（transcript 月归档/`git gc`/原子 `.mbot/config` 编辑）；`plugin/dsh-adapter/` 已收口能力探测与 Session/Agent/Tool 适配。常规 Host 数据操作与证明校验已转为进程内直调 `core/`，保留双 CLI 入口与独立 Git 数据兼容。
 
 | 文档 | 内容 |
 |---|---|
@@ -106,7 +106,7 @@ botctl receipt --profile web --bot <Bot-ID> --request-id manual-001 --wait
 
 同 ID 重试复用原消息；断连只结束等待。`confirmed/ended` 与 Git 事务成功是不同状态，回复查询联合核验原生/Git/journal。详见 [本地 IPC](docs/host-ipc.md) 和 [请求结果](docs/request-replies.md)。IM 投递/ack 和独立 Bot 通信尚未开放。
 
-注销使用 `/mbot remove <Bot>`，`/mbot removed` 查看退役身份。注销保留数据、日志、Inbox 和恢复证据，旧 Session 继续受闸门保护；重新 import 同一目录创建新身份。旧只读回合可先用 `botctl -C <目录> migrate-readonly --check` 核验，见 [Bot 退役](docs/bot-removal.md) 与 [旧回合迁移](docs/legacy-migration.md)。
+注销使用 `/mbot remove <Bot>`，`/mbot removed` 查看退役身份。注销保留数据、日志、Inbox 和恢复证据，旧 Session 继续受闸门保护；重新 import 同一目录创建新身份。旧只读回合可先用 `botctl -C <目录> migrate-readonly --check` 核验，见 [Bot 退役](docs/bot-removal.md) 与 [旧回合迁移归档](docs/archive/legacy-migration.md)。
 
 ## Dreaming、调度与运维
 

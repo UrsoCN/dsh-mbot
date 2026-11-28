@@ -171,23 +171,21 @@
 
 **本阶段不要求删除仍被事务依赖的全部 Bash**；原有事务与双锁继续生效，下一步进入 Phase 2 的仓库互斥原型与 Node 事务核。
 
-### Phase 2 · 事务核与 Host 写代理（进行中）
+### Phase 2 · 事务核与 Host 写代理（主干已落地）
 
-首批已完成仓库互斥与 Host 写代理故障原型：
-- `core/repo/lock.js` 封装内核 `flock` 适配器（进程组清理、锁丢失检测、子进程 FD 继承参数构造），并统一收口 `plugin/sleep.js`、`plugin/compaction.js` 与 `plugin/removal.js` 中的重复 `flock` 逻辑；`core/workspace/redact.js` 与 `core/conversation/hash.js` 下沉核心，原 `plugin/` 模块保留兼容重导出。
-- `core/transaction/write-proxy.js` 实现单写者 `HostWriteProxy` 与独立 `turn-proxy.sock` 客户端/服务端协议，在故障原型测试中验证了 Host/第二 Host/离线 CLI 互斥、父进程 SIGKILL 后子进程继承锁、`hostGeneration` 代次防旧宿主、可吊销租约 drain 已接受写入以及 `requestId` 幂等重试/冲突拒绝。
+- **仓库互斥与 Host 写代理**：`core/repo/lock.js` 封装内核 `flock` 适配器（进程组清理、锁丢失检测、子进程 FD 继承参数构造），统一收口 `plugin/sleep.js`、`plugin/compaction.js` 与 `plugin/removal.js`；`core/workspace/redact.js`、`core/conversation/hash.js`、`core/repo/batch.js`、`core/transaction/{state,process,reply-proof}.js` 下沉核心。`core/transaction/write-proxy.js` 实现单写者 `HostWriteProxy` 与独立 `turn-proxy.sock` 协议并在 `MBotService` 挂载生命周期，验证了 Host/第二 Host/离线 CLI 互斥、父进程 SIGKILL 后子进程继承锁、`hostGeneration` 代次防旧宿主、可吊销租约 drain 已接受写入与 `requestId` 幂等重试/冲突拒绝。
+- **Node Guard、Render 与热路径进程内化**：新增纯 Node `core/transaction/guard.js`（ignored 快照、symlink 安全父目录修复、HEAD/记忆/看板回滚、锁 inode 校验）、`core/transaction/render.js`（凭据捕获/脱敏与 meta/transcript 渲染）及 `core/transaction/botctl-exec.js`（受管与离线 `botctl` 进程内直调 `core/`）。`MBotService.execute('botctl', ...)`、视图检查（`inspectConversationView`）、checkpoint 恢复（`context-checkpoint.js`）、回执证明（`plugin/receipt-proof.js`）与审计修复（`runtime-recovery.js`）均已消除常规子进程 spawn。
+- **兼容性保留**：现有 `bin/mbot-turn`、`lib/turn*.sh`、`lib/permit.sh` 与 `bin/turn-writers.mjs` 在历史恢复夹具与独立 headless 运行期仍保留兼容，待运行内 Bash CLI 全部经 `turn-proxy.sock` 切换验收后再统一移除。
 
-下一步实现 Node Guard、快照、审计、提交意图与恢复事务核，逐步将 `plugin/turn.js`、原生工具与运行内 CLI 切换至进程内直调与 Host 代理，所有调用者切换后删除旧 `lib/turn*.sh`、permit 与 helper，再移除旧 `/proc` 扫描。
+### Phase 3 · 统一 Conversation 与维护（基础已落地）
 
-出口：正常工具/回合无 botctl/mbot-turn 子进程，已接受操作和崩溃恢复可结算一次，旧 Markdown 数据可读写。
+- `core/conversation/profile.js` 提供统一的 `ConversationProfile` 与纯 Node 域视图/策略/知识版本校验（零 DSH 依赖）；`plugin/domain-contract.js` 与 `plugin/domain-view.js` 收口为薄重导出。
+- `core/maintenance/index.js` 实现纯 Node transcript 月归档（`archiveTranscripts`）、持锁 `git gc`（`runRepoGc`）与原子 `.mbot/config` 校验编辑（`updateWorkspaceConfig`，生成 `human: update config` 提交），并接入 `MBotManagement` 面板 `config` 动作。
 
-### Phase 3 · 统一 Conversation 与维护
+### Phase 4 · 收紧宿主支持范围（适配层已收口）
 
-将私人主会话建模为内置 owner-private 视图，统一 context / compaction / Dreaming / 工具策略。采用明确允许组合的统一 journal，旧历史 reader 集中隔离。私人/域权限差异仍须各自验收，共享流程避免双份实现。
-
-### Phase 4 · 收紧宿主支持范围
-
-完成行为适配层收口；在替代能力具备后移除宿主文案断言和跨 ABI 热切换。支持 drain → 重启 → 原 Session 续聊/恢复，停止扩展旧闸门原位接管。按能力与实际安装矩阵评估 SDK 兼容，不以“存在同名方法”证明语义兼容。上游全局 instructions 隔离与 Cold Wake 缺失时保留对应能力关闭，不阻塞其他核心迁移。
+- 新增 `plugin/dsh-adapter/{index,compat,sessions,agents,tools,turn-outcome}.js` 收口 DSH 能力探测（`probeHostCapabilities` / `resolveDshPackage` / `VERIFIED_DSH_VERSIONS`）与 Session/Agent/Tool 封装。
+- 停止扩展跨 ABI HMR 与旧只读迁移新契约，相关历史文档已归档至 `docs/archive/{runtime-handoff,legacy-migration}.md`；代码更新推荐路径定为优雅 drain → Host 重启 → 沿原 Session/Inbox 续用。上游全局 `agent-instructions` 隔离与 Cold Wake 缺失时继续保留对应能力关闭。
 
 ### Phase 5 · 新架构上的 P1/P2
 

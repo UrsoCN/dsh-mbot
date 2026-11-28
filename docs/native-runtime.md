@@ -16,7 +16,7 @@ managed(agent) 查询是否已接入；dataLease(agent) 只在本轮活动期间
 - SOUL、AGENTS 和共享/角色 MEMORY 放入 Agent-scoped 系统段，禁止变量插值。近期对话继续使用 DSH 当前 surface；动态必需上下文记录 Bot/Session/turn、memoryCommit 和 runId，许可不进入提示。
 - 原生 providers 的求值先于 assembly waterfall，所以首次占位求值不等于准入。Runtime 在返回 presentation 时覆盖自己的段，再于 prepend 的 pre-step 闸门核实最终组装结果，防止 complete prompt 或其他提供者丢弃 MBot 段。
 - 使用公开 sessionQuery 与 Session.append 的 surface replacement 更新系统头、清空旧系统尾部，退役旧 runtime-context 中的 MBot 段并保留其他运行信息；原始 log 保持 append-only。下一轮先等待上轮审计，不能拿未提交目录组装新快照。
-- 准入失败时，未取消的已 claim 输入放回 DSH Inbox。Runtime 关闭时保留 Agent-owned 闸门，拒绝模型执行并暂存新输入；真正替换 ESM 模块时通过版本化共享 cell/driver 接管；先等待旧写者、审计与消息 flush，全部 attachment ready 后才开放业务，保留失败证明。Agent 释放时这些注册随 scope 清理；详见 [模块交接](runtime-handoff.md)。
+- 准入失败时，未取消的已 claim 输入放回 DSH Inbox。Runtime 关闭时保留 Agent-owned 闸门，拒绝模型执行并暂存新输入；先等待旧写者、审计与消息 flush，全部 attachment ready 后才开放业务，保留失败证明。Agent 释放时这些注册随 scope 清理；早期跨 ABI 模块替换记录已归档至 [Runtime 交接归档](archive/runtime-handoff.md)。
 
 这证明模型请求中的旧人格/记忆快照可以物理退役，不证明任意历史发言或模型摘要中的旧规则已经被语义清除。原生 compaction 的取材、知识版本与来源证明由 [摘要模块](managed-compaction.md) 管理，[checkpoint](context-checkpoints.md) 联合封存原生/Git 输入基准；来源 hash 仍不保证模型归纳在语义上完全正确。
 

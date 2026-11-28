@@ -55,7 +55,7 @@ registry 通过官方 ConfigEditor 按 profile 原子保存 `schemaVersion/revis
 
 支持范围取舍：停止给旧 journal 与跨 ABI HMR 追加新能力，后续更新采用 drain + Host 重启；旧格式读取与活跃执行分开维护，不因清空 active journal 就丢弃历史 checkpoint/摘要/回复的解释能力。迁移前已有保护继续生效，完成替代验收后删除对应旧实现。可靠互斥优先于“零 flock”，结构化来源校验须有上游语义支持。
 
-首批已建立共享配置解析和 outcome 核心：CLI、overview 使用相同的首值/环境/空值默认规则，提交/恢复/回复/Worker 共用结果判定，旧 jq outcome 模块删除；原生事件解释位于适配层。其余事务、Bash CLI、上下文与 HMR 尚未迁移。验收以业务功能涉及的修改范围、执行路径、兼容分支和子进程数为主，代码减半只作为预期。
+核心重构已完成主干模块迁入与热路径进程内化：`core/` 已建立 `repo/{index,lock,batch}.js`、`workspace/{config,index,lint,redact}.js`、`board/index.js`、`conversation/{hash,profile}.js`、`transaction/{outcome,state,process,reply-proof,guard,render,botctl-exec,write-proxy}.js` 与 `maintenance/index.js`；`plugin/dsh-adapter/` 已收口 `compat/turn-outcome/sessions/agents/tools`。Host 的 `botctl` 数据工具、视图检查、checkpoint 恢复、回执证明、审计核验、`importBot` 与 `botOverview` 均改为进程内直调 `core/`，并接入 `MBotManagement` 原子 `.mbot/config` 编辑；原有 `bin/mbot-turn`、`lib/` 事务桥与旧历史 reader 继续保留兼容，待后续切换完所有运行期 CLI 调用者后再整体移除。验收以业务功能涉及的修改范围、执行路径、兼容分支和子进程数为主，代码减半只作为预期。
 
 ## 工程边界
 

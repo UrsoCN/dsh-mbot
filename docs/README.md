@@ -48,11 +48,14 @@
 | [Worker 恢复](worker-recovery.md) | 原生 closers、子事件证明、恢复 ledger 与模块交接 |
 | [持久恢复证据](durable-recovery.md) | 私有状态位置/权限/fsync、PID 与 boot_id |
 | [Runtime 恢复](runtime-recovery.md) | 前台协调、原生/Git/journal 单次结算及拒绝边界 |
-| [Runtime 交接](runtime-handoff.md) | Agent-owned 闸门、共享 registry/ABI、关闭和模块替换 |
-| [旧只读回合迁移](legacy-migration.md) | 独立迁移入口、只读证明、旧 Host 与 PAUSED 保留 |
 
-## 历史记录与维护规则
+## 历史记录与归档
 
-原 M0、M2–M5、P0 和 `0.1` 插件验收已合并为 [0.1/0.1.1 历史档案](archive/0.1-acceptance.md)。其中真实调用样本、临时路径、提交及未完成观察保留；现行操作已提取到上面的模块文档。旧开发阶段的逐次发布草稿由 Git 历史保留，当前交付摘要统一在根 RELEASE_NOTE。
+原 M0、M2–M5、P0 和 `0.1` 插件验收已合并为 [0.1/0.1.1 历史档案](archive/0.1-acceptance.md)；已停止扩展的旧机制文档已归档至 `docs/archive/`：
+
+- [旧只读回合迁移](archive/legacy-migration.md)：早期无 `runtimeOwnership` 旧 Host 只读回合迁移入口（独立兼容工具，不再扩展）。
+- [Runtime 模块交接（跨 ABI HMR）](archive/runtime-handoff.md)：早期 ABI 1→2 原位模块替换记录（核心重构后代码更新路径改为 drain + Host 重启，不再扩展跨 ABI HMR）。
+
+旧开发阶段的逐次发布草稿由 Git 历史保留，当前交付摘要统一在根 RELEASE_NOTE。
 
 后续文档按稳定职责命名，避免再以 M/R/P 阶段编号新建实现说明。细致的许可、恢复、来源与维护契约仍分文档保留；它们有不同的版本和拒绝条件，不能用一个笼统“支持恢复”替代。模块文档维护当前行为/限制，并将早期测试数量标明为历史证据；规划大纲只在 DESIGN 维护，事务清单只在 TODO 维护。

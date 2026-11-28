@@ -159,7 +159,7 @@
 |---|---|
 | Bot 实例、主 Session 与退役 | profile 内稳定登记、独立数据、原生工作区/主 Session、创建/导入/选择/修复/安全注销；旧 Session 归属和数据保留。见 [实例](docs/bot-instances.md)、[主会话](docs/main-session.md)、[退役](docs/bot-removal.md) |
 | 原生 Runtime 与审计反馈 | 模型组装前取得 lease，固定上下文，前台工具/取消/guard/Git/flush 闭合；独立卡片与正常停止计数，创建失败不死锁。见 [Runtime](docs/native-runtime.md)、[反馈](docs/runtime-feedback.md)、[outcome](docs/turn-outcomes.md) |
-| 持久恢复与模块交接 | 工作树外私有快照、原子写/fsync、PID 出生身份和内核 boot_id；前台/Worker 支持范围内单次恢复、旧只读回合迁移、共享 gate ABI 2 交接。见 [持久证据](docs/durable-recovery.md)、[恢复](docs/runtime-recovery.md)、[迁移](docs/legacy-migration.md)、[交接](docs/runtime-handoff.md) |
+| 持久恢复与模块交接 | 工作树外私有快照、原子写/fsync、PID 出生身份和内核 boot_id；前台/Worker 支持范围内单次恢复、旧只读回合迁移、共享 gate ABI 2 交接。见 [持久证据](docs/durable-recovery.md)、[恢复](docs/runtime-recovery.md)、[迁移归档](docs/archive/legacy-migration.md)、[交接归档](docs/archive/runtime-handoff.md) |
 | 四层 Runtime 与基准 | gate-driver、conversation-session、bot-coordinator、mailbox-facade；Bot 维护屏障、规模基准与 CI 模板。见 [架构与基准](docs/runtime-architecture.md) |
 | 消息、IPC 与已审计回答 | 所有者私聊准入、原生 Inbox 去重、profile 私有 Unix 端点、`receipt --wait` 联合核验原生/Git/journal。见 [准入](docs/message-admission.md)、[IPC](docs/host-ipc.md)、[请求结果](docs/request-replies.md) |
 | 原生 Worker v3 | 默认开启 scoped botctl，固定角色/任务/子 Session、派生许可、连续事件证明和一次父审计；中断恢复不重启子模型。见 [许可](docs/worker-leases.md)、[执行](docs/native-workers.md)、[恢复](docs/worker-recovery.md) |

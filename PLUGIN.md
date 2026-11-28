@@ -35,7 +35,7 @@ dsh plugin --profile web add /tmp/dsh-mbot-0.2.0-rc.1.tgz
 
 `dsh.client` 声明客户端注入和 external；`dsh.bundle` 声明 patch 与 Linux/WSL 平台。关闭/卸载通过 Cordis effects 释放注册和监听，等待已转交操作；数据仓库保留。已有进程按实际 HMR 路径接管或重启，不能把修改同模块开关当作真实模块替换验证。
 
-核心重构已直接启动。当前首批只迁移配置与 outcome，仍保留既有 Gate/锁/journal；后续以 drain + Host 重启作为代码更新路径，停止追加旧 ABI 原位接管能力。共享 `core/` 和行为适配层均随包安装，迁移阶段的 Bash 入口通过薄桥调用它们。
+核心重构已按 [实施方案](docs/core-refactor-plan.md) 持续落地：共享 `core/` 已覆盖配置、outcome、repo/lock/batch、workspace/lint/redact、board、conversation profile、Node guard/render、进程内 `botctl` 执行、`HostWriteProxy` 与维护归档/config 编辑；`plugin/dsh-adapter/` 收口能力探测与宿主封装。Host 侧工具、视图检查、checkpoint 恢复、回执证明与审计核验已改为进程内直调 `core/`；旧事务桥与 CLI 薄桥保留兼容，代码更新以 drain + Host 重启为准，停止追加旧 ABI 原位接管能力。
 
 ## Host、工具与客户端边界
 
@@ -45,7 +45,7 @@ Host 通过官方 ConfigEditor 保存 profile 配置，操作开始时固定 Bot
 
 client 复用 DSH 命令事件和聊天视图，在主 Session 展示独立审计/控制卡片；结果默认不进入模型 role content。开发分支的 Plugins 面板已接通 Bot 实例管理与只读实体诊断，使用 owner-only Typert Remote、ConfigEditor revision 和已有绑定/退役流程；不要求预先存在管理 Session，完整配置编辑仍在 P2。注册、订阅、重连、开关/卸载和真实渲染须联合验证，见 [反馈](docs/runtime-feedback.md) 与 [管理面板](docs/management.md)。
 
-Runtime 不可用时 Agent-owned 闸门继续阻止业务执行；同 Agent 的共享 registry/driver 按 ABI 接管，关闭先等待写者、Git 审计和消息/reply flush。中断恢复使用原生 writer/closers 与持久证据，未知契约拒绝，见 [模块交接](docs/runtime-handoff.md) 与 [恢复](docs/runtime-recovery.md)。
+Runtime 不可用时 Agent-owned 闸门继续阻止业务执行；关闭先等待写者、Git 审计和消息/reply flush。中断恢复使用原生 writer/closers 与持久证据，未知契约拒绝，见 [恢复](docs/runtime-recovery.md) 与早期 [模块交接归档](docs/archive/runtime-handoff.md)。
 
 额外 conversation 安装独立的 scoped botctl，声明显式域快照的 boot/view 和只投本域候选的 remember；原生工具限制与最终请求校验共同排除私人工具、PTC 和外来上下文。域上下文掩码随 Agent 保留，Runtime 重载刷新工具 handler。当前公开域仍为 reserved，原生模型链路只在内部夹具中验收，详见 [域上下文](docs/conversations.md#原生提示读工具与历史隔离)。
 
