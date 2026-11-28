@@ -9,9 +9,8 @@
 //   7. Wake: clear sleeping state, resolve original main Session (never create a replacement), restore context
 import { readWorkspaceConfigFile, resolveWorkspaceConfig } from '../core/workspace/config.js'
 import { parseBoardRows, countLines, countChars } from '../core/workspace/lint.js'
-import { safeRepoPath } from '../core/repo/index.js'
-import { execFileSync } from 'node:child_process'
-import { createInterface } from 'node:readline'
+import { safeRepoPath, gitSync } from '../core/repo/index.js'
+import { withRepoLock } from '../core/repo/lock.js'
 import { lstat, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -26,38 +25,19 @@ import { resolveSleepCohort, captureSleepCohort } from './sleep-cohort.js'
 const gitHash = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u
 
 function gitHead(workspace) {
-  return execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-C', workspace, 'rev-parse', 'HEAD'],
-    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  return gitSync(workspace, ['rev-parse', 'HEAD']).trim()
 }
 
 function gitIsAncestor(workspace, ancestor, descendant) {
   try {
-    execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-C', workspace,
-      'merge-base', '--is-ancestor', ancestor, descendant], { stdio: 'ignore' })
+    gitSync(workspace, ['merge-base', '--is-ancestor', ancestor, descendant])
     return true
   } catch { return false }
 }
 
-async function withBotLock(runtime, workspace, signal, operation) {
-  const lockPath = join(workspace, '.mbot/lock')
-  const child = runtime.ctx.subprocess.spawn({
-    argv: ['flock', '-n', lockPath, 'sh', '-c', 'printf "ready\\n"; cat >/dev/null'],
-    cwd: workspace, signal, graceMs: 5000, stdio: { stdin: 'pipe', stdout: 'pipe', stderr: { maxBytes: 8000 } },
-  })
-  runtime.ctx.mbot.active.add(child)
-  child.stdin.on('error', () => {})
-  const reader = createInterface({ input: child.stdout })
-  try {
-    const first = await reader[Symbol.asyncIterator]().next()
-    if (first.done || first.value !== 'ready') throw new Error('Bot data lock is busy; settle active writers before sleep')
-    return await operation()
-  } finally {
-    child.stdin.end()
-    child.terminate()
-    await child.waitForExit()
-    reader.close()
-    runtime.ctx.mbot.active.delete(child)
-  }
+async function withBotLock(_runtime, workspace, signal, operation) {
+  return withRepoLock(workspace, { kind: 'data', nonBlocking: true, signal,
+    busyMessage: 'Bot data lock is busy; settle active writers before sleep' }, operation)
 }
 
 /**

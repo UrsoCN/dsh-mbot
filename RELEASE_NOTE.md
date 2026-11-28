@@ -8,6 +8,14 @@
 - M0、M2–M5、P0 和早期插件验收合并为历史档案，当前说明整理为 headless、记忆、运维模块；新增 docs 索引，将 Runtime 架构文档改为稳定名称，纠正各模块过时的发布/生命周期描述。
 - 本地 Markdown 文件/锚点、历史正文保留、`git diff --check`、包资源检查和四类安装验收通过（产物 `/tmp/mbot-plugin-install.jnGyL7`）。本次未修改 Runtime 行为，未重跑真实模型/GUI 或完整业务回归，包版本与既有标签保留。
 
+### 核心重构第三批：共享仓库锁、核心脱敏/哈希与 Host 写代理原型（2026-11-29）
+
+- 新增 `core/repo/lock.js`（内核 `flock` 适配器，支持进程组清理、锁丢失检测与子进程 FD 继承参数构造），将 `plugin/sleep.js`、`plugin/compaction.js` 与 `plugin/removal.js` 三处重复 `flock` 子进程逻辑统一收口，并移除 `plugin/sleep.js`/`plugin/compaction.js` 中的冗余 `git` 直接调用。
+- 将 `redact` 与 `context-hash` 下沉至 `core/workspace/redact.js` 与 `core/conversation/hash.js`，`plugin/redact.js` 与 `plugin/context-hash.js` 保持兼容薄重导出。
+- 新增 Phase 2 故障原型 `core/transaction/write-proxy.js`（`HostWriteProxy` 与独立 `turn-proxy.sock` Unix 端点）：绑定 `hostGeneration` 防止重启后旧宿主写入、内存租约撤销立即拒绝新请求并 drain 已接受写入、`requestId` 幂等重试与冲突拒绝、按仓库串行执行 `core/` 数据操作。
+- `tests/core.test.js` 扩充至 10 项：覆盖 Host/第二 Host/离线 CLI 互斥、父进程 SIGKILL 后子进程继承 `flock`、锁丢失检测，以及 `HostWriteProxy` 的代次/幂等/冲突/撤销 drain/重启验证。
+- 验证结果（Node `v22.23.2`）：`npm run test:core`（10/10）、`npm run check:types`、`plugin.test.js`、sleep/compact/overview/removal 相关 `runtime.test.js` 专项以及 `tests/run.sh`（64 组 Bash 回归）全部通过。
+
 ### 核心重构第二批：repo / workspace / board / lint 迁入 core（2026-11-29）
 
 - 新增纯 Node 无宿主依赖模块：`core/repo/index.js`（安全路径/防 symlink、`gitSync`、定向文件回滚事务）、`core/workspace/index.js`（路径校验/选择/加载/init/角色/boot）、`core/workspace/lint.js`（看板一致性、行/字符预算与 wikilink 校验）、`core/board/index.js`（`board show/add/set`、`task show/result`、`remember`）。

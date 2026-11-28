@@ -7,8 +7,7 @@
 不等待 0.2 正式发布；按 [DESIGN](DESIGN.md#核心架构重构) 和 [实施方案](docs/core-refactor-plan.md) 逐阶段迁移。
 
 - [ ] 扩充 0.1/rc.1/当前开发分支数据仓库夹具，覆盖任务归档、记忆、域 VIEW、历史审计的“读取 → 写入 → Dreaming → 恢复”。配置/outcome 的首批冻结样本已进入核心回归。
-- [ ] 用故障原型确定每仓库唯一写者、Host/离线 CLI/第二 Host 的互斥与 Git 子进程锁继承；明确租约撤销、已接受请求 drain、重试幂等及重启代次。
-- [ ] 实现 Node 事务核并切换受管工具与运行内 IPC；覆盖 guard、提交意图、取消/崩溃后单次结算，再删除旧 permit/helper 和全进程扫描。
+- [ ] 基于已验证的 `core/repo/lock.js` 互斥与 `core/transaction/write-proxy.js` 原型，实现完整 Node 事务核并切换受管工具与运行内 IPC；覆盖 guard、提交意图、取消/崩溃后单次结算，再删除旧 permit/helper 和全进程扫描。
 - [ ] 统一私人/域 Conversation 的资料、工具、候选、摘要与 Dreaming 管道；定义下一版 journal 和集中旧历史 reader，验证升级前遗留事务处理。
 - [ ] 收口 DSH 行为适配，验收 drain → Host 重启 → 原 Session/Inbox 续用；替代具备后移除跨 ABI HMR 与宿主文案断言。
 

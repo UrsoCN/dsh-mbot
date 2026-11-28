@@ -171,9 +171,13 @@
 
 **本阶段不要求删除仍被事务依赖的全部 Bash**；原有事务与双锁继续生效，下一步进入 Phase 2 的仓库互斥原型与 Node 事务核。
 
-### Phase 2 · 事务核与 Host 写代理
+### Phase 2 · 事务核与 Host 写代理（进行中）
 
-实现仓库级互斥、Guard、快照、审计、提交意图与恢复。覆盖 Host、离线 CLI、第二 Host 和 Git 子进程的归属；运行内 IPC 与所有者 mailbox 分开，撤销后拒绝新请求并 drain 已接受写入。逐步将 `plugin/turn.js` 与工具改为进程内调用，所有调用者切换后删除旧 `lib/turn*.sh`、permit 与 helper，再移除旧 `/proc` 扫描。
+首批已完成仓库互斥与 Host 写代理故障原型：
+- `core/repo/lock.js` 封装内核 `flock` 适配器（进程组清理、锁丢失检测、子进程 FD 继承参数构造），并统一收口 `plugin/sleep.js`、`plugin/compaction.js` 与 `plugin/removal.js` 中的重复 `flock` 逻辑；`core/workspace/redact.js` 与 `core/conversation/hash.js` 下沉核心，原 `plugin/` 模块保留兼容重导出。
+- `core/transaction/write-proxy.js` 实现单写者 `HostWriteProxy` 与独立 `turn-proxy.sock` 客户端/服务端协议，在故障原型测试中验证了 Host/第二 Host/离线 CLI 互斥、父进程 SIGKILL 后子进程继承锁、`hostGeneration` 代次防旧宿主、可吊销租约 drain 已接受写入以及 `requestId` 幂等重试/冲突拒绝。
+
+下一步实现 Node Guard、快照、审计、提交意图与恢复事务核，逐步将 `plugin/turn.js`、原生工具与运行内 CLI 切换至进程内直调与 Host 代理，所有调用者切换后删除旧 `lib/turn*.sh`、permit 与 helper，再移除旧 `/proc` 扫描。
 
 出口：正常工具/回合无 botctl/mbot-turn 子进程，已接受操作和崩溃恢复可结算一次，旧 Markdown 数据可读写。
 

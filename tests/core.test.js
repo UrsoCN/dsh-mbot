@@ -1,14 +1,17 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, writeFile, rm, symlink } from 'node:fs/promises'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
 import { parseConfig, readConfigFile, readWorkspaceConfigFile, resolveWorkspaceConfig, workspaceDefaults } from '../core/workspace/config.js'
 import { initWorkspace, loadWorkspace, renderBootContext } from '../core/workspace/index.js'
 import { checkBoard, countChars, countLines, lintWorkspace, parseBoardRows } from '../core/workspace/lint.js'
 import { addBoardTask, appendRememberCandidate, appendTaskResult, setBoardTask, showBoard, showTask } from '../core/board/index.js'
 import { safeRepoPath, safeRepoPathSync } from '../core/repo/index.js'
+import { acquireFlock, buildFlockExecArgs, withRepoLock } from '../core/repo/lock.js'
+import { HostWriteProxy, sendProxyRequest } from '../core/transaction/write-proxy.js'
 import { readManagedOutcome, createManagedOutcome } from '../core/transaction/outcome.js'
 import { computeExecutionFault, computeManagedOutcome, createManagedMeta } from '../plugin/dsh-adapter/turn-outcome.js'
 
@@ -143,6 +146,133 @@ test('core repo/workspace/board/lint perform end-to-end mutations, symlink rejec
   assert.throws(() => safeRepoPathSync(ws, '.mbot/config'), /symlink not allowed/u)
   await assert.rejects(safeRepoPath(ws, '.mbot/config'), /symlink not allowed/u)
   await assert.rejects(readWorkspaceConfigFile(ws), /symlink not allowed/u)
+})
+
+test('repo flock prototype enforces Host/second-Host/CLI exclusivity and child lock inheritance on parent SIGKILL', async t => {
+  const dir = await mkdtemp('/tmp/mbot-lock-proto.')
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const ws = join(dir, 'ws')
+  const env = { ...process.env, DSH_HOME: join(dir, 'dsh'), XDG_CONFIG_HOME: join(dir, 'xdg'),
+    GIT_AUTHOR_NAME: 'lock proto', GIT_AUTHOR_EMAIL: 'lock@example.invalid',
+    GIT_COMMITTER_NAME: 'lock proto', GIT_COMMITTER_EMAIL: 'lock@example.invalid' }
+  for (const key of [...Object.keys(workspaceDefaults), 'MBOT_WS', 'MBOT_RUN_ID']) delete env[key]
+  initWorkspace(ws, { templateDir: join(root, 'templates/workspace'), frameworkRoot: root, env })
+
+  // 1. Host holds repo lock -> second Host and offline CLI mutation are rejected, read still works.
+  await withRepoLock(ws, { kind: 'data', nonBlocking: true }, async () => {
+    await assert.rejects(withRepoLock(ws, { kind: 'data', nonBlocking: true }, async () => {}), /busy/u)
+    const cliWrite = spawnSync(join(root, 'bin/botctl'), ['-C', ws, 'board', 'add', 'blocked by lock'], { env, encoding: 'utf8' })
+    assert.notEqual(cliWrite.status, 0)
+    assert.match(cliWrite.stderr, /a run is active/u)
+    const cliRead = spawnSync(join(root, 'bin/botctl'), ['-C', ws, 'board', 'show'], { env, encoding: 'utf8' })
+    assert.equal(cliRead.status, 0)
+  })
+
+  // 2. Unexpected helper kill surfaces as lock loss and releases kernel lock cleanly.
+  const lockPath = join(ws, '.mbot/lock')
+  const held = await acquireFlock(lockPath, { cwd: ws })
+  process.kill(-held.pid, 'SIGKILL')
+  const lost = await held.closed
+  assert.equal(lost.expected, false)
+  await withRepoLock(ws, { kind: 'data', nonBlocking: true }, async () => {})
+
+  // 3. Grandchild (e.g. git subprocess) inherits flock FD even if intermediate parent is SIGKILLed.
+  const childPidFile = join(dir, 'grandchild.pid')
+  const argv = buildFlockExecArgs([lockPath, join(ws, '.mbot/botctl.lock')], [
+    'sh', '-c',
+    `sleep 10 & child=$!; echo "$child" > "${childPidFile}"; echo "$$"; exec sleep 30`,
+  ])
+  const parent = spawn(argv[0], argv.slice(1), { cwd: ws, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+  t.after(() => { try { process.kill(-parent.pid, 'SIGKILL') } catch {} })
+  const shellPid = Number((await new Promise((resolve, reject) => {
+    parent.stdout.once('data', chunk => resolve(chunk.toString('utf8')))
+    parent.once('exit', code => reject(new Error(`lock parent exited early: ${code}`)))
+  })).trim())
+  const grandchildPid = Number((await readFile(childPidFile, 'utf8')).trim())
+  t.after(() => { try { process.kill(grandchildPid, 'SIGKILL') } catch {} })
+  // Kill the shell parent and outer flock wrapper while grandchild is still alive:
+  // lock MUST stay held by the surviving grandchild until grandchild exits.
+  process.kill(shellPid, 'SIGKILL')
+  parent.kill('SIGKILL')
+  await new Promise(resolve => parent.once('exit', resolve))
+  await delay(50)
+  await assert.rejects(withRepoLock(ws, { kind: 'data', nonBlocking: true }, async () => {}), /busy/u)
+  // Once grandchild exits, both locks are immediately recoverable.
+  process.kill(grandchildPid, 'SIGKILL')
+  let acquired = false
+  for (let i = 0; i < 40; i++) {
+    try { await withRepoLock(ws, { kind: 'both', nonBlocking: true }, async () => { acquired = true }); break }
+    catch { await delay(25) }
+  }
+  assert.equal(acquired, true)
+})
+
+test('HostWriteProxy enforces hostGeneration, idempotent retries, revoke draining, and Unix socket forwarding', async t => {
+  const dir = await mkdtemp('/tmp/mbot-proxy-proto.')
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const ws = join(dir, 'ws')
+  const ipcDir = join(dir, 'ipc')
+  const env = { ...process.env, DSH_HOME: join(dir, 'dsh'), XDG_CONFIG_HOME: join(dir, 'xdg'),
+    GIT_AUTHOR_NAME: 'proxy proto', GIT_AUTHOR_EMAIL: 'proxy@example.invalid',
+    GIT_COMMITTER_NAME: 'proxy proto', GIT_COMMITTER_EMAIL: 'proxy@example.invalid' }
+  for (const key of [...Object.keys(workspaceDefaults), 'MBOT_WS', 'MBOT_RUN_ID']) delete env[key]
+  initWorkspace(ws, { templateDir: join(root, 'templates/workspace'), frameworkRoot: root, env })
+
+  const proxy = new HostWriteProxy({ frameworkRoot: root })
+  const socketPath = await proxy.listen(ipcDir)
+  t.after(() => proxy.close())
+
+  const lease = proxy.issueLease({ workspace: ws, runId: '20261129T000000Z-turn-0123456789abcdef', role: 'chief' })
+
+  // 1. Socket forwarding + idempotent retry returns exact same task ID without duplicate creation.
+  const req = { hostGeneration: lease.hostGeneration, token: lease.token, runId: lease.runId,
+    requestId: 'req-add-1', command: 'board', args: ['add', 'proxy idempotent task', '--owner', 'coder'] }
+  const first = await sendProxyRequest(socketPath, req)
+  const retry = await sendProxyRequest(socketPath, req)
+  assert.equal(first.ok, true)
+  assert.equal(first.value.stdout, '001\n')
+  assert.deepEqual(retry.value, first.value)
+  assert.equal(parseBoardRows(showBoard(ws)).length, 1)
+
+  // 2. Reusing requestId with different payload is rejected.
+  const conflict = await sendProxyRequest(socketPath, { ...req, args: ['add', 'different title'] })
+  assert.equal(conflict.ok, false)
+  assert.equal(conflict.error.code, 'IDEMPOTENCY_CONFLICT')
+
+  // 3. Stale hostGeneration (e.g. after Host restart) is rejected.
+  const stale = await sendProxyRequest(socketPath, { ...req, hostGeneration: 'old-host-gen', requestId: 'req-stale' })
+  assert.equal(stale.ok, false)
+  assert.equal(stale.error.code, 'STALE_HOST_GENERATION')
+
+  // 4. Revoke immediately rejects new requests while draining an already-accepted slow write.
+  let releaseSlow
+  const slowStarted = new Promise(resolve => {
+    void proxy.execute(
+      { hostGeneration: lease.hostGeneration, token: lease.token, runId: lease.runId, requestId: 'req-slow', command: 'board', args: ['show'] },
+      { executor: async () => { resolve(); await new Promise(done => { releaseSlow = done }); return { stdout: 'slow-done' } } },
+    )
+  })
+  await slowStarted
+  let drained = false
+  const revoking = lease.revoke().then(res => { drained = true; return res })
+  // While draining, any new request on the revoked lease is rejected immediately.
+  const rejectedAfterRevoke = await sendProxyRequest(socketPath, { ...req, requestId: 'req-after-revoke' })
+  assert.equal(rejectedAfterRevoke.ok, false)
+  assert.equal(rejectedAfterRevoke.error.code, 'LEASE_REVOKED')
+  assert.equal(drained, false)
+  releaseSlow()
+  const revokeResult = await revoking
+  assert.equal(drained, true)
+  assert.equal(revokeResult.drained, 1)
+
+  // 5. After proxy restart (new hostGeneration), old token/generation cannot execute.
+  await proxy.close()
+  const restarted = new HostWriteProxy({ frameworkRoot: root })
+  const newSocket = await restarted.listen(ipcDir)
+  t.after(() => restarted.close())
+  const postRestart = await sendProxyRequest(newSocket, { ...req, requestId: 'req-post-restart' })
+  assert.equal(postRestart.ok, false)
+  assert.equal(postRestart.error.code, 'STALE_HOST_GENERATION')
 })
 
 test('core remains independent of the Host and SDK', async () => {

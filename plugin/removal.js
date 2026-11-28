@@ -1,35 +1,13 @@
-import { lstat } from 'node:fs/promises'
-import { join } from 'node:path'
-import { createInterface } from 'node:readline'
 import { isDeepStrictEqual } from 'node:util'
 import { BotRegistry, emptyRegistry, findBot, revise } from './instances.js'
 import { botSessionIds } from './conversations.js'
+import { hasUsableRepoLock, withRepoLock } from '../core/repo/lock.js'
 
 /** Registry retirement also works when the data directory has gone missing. */
-async function withDataLock(host, bot, operation) {
-  let usable = false
-  try {
-    const parent = await lstat(join(bot.workspacePath, '.mbot'))
-    const lock = await lstat(join(bot.workspacePath, '.mbot/lock'))
-    usable = parent.isDirectory() && !parent.isSymbolicLink() && lock.isFile() && !lock.isSymbolicLink()
-  } catch (error) { if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error }
-  if (!usable) return operation()
-  const child = host.ctx.subprocess.spawn({ argv: ['flock', '-n', join(bot.workspacePath, '.mbot/lock'), 'sh', '-c', 'printf "ready\\n"; cat >/dev/null'],
-    cwd: bot.workspacePath, graceMs: 5000, stdio: { stdin: 'pipe', stdout: 'pipe', stderr: { maxBytes: 8000 } } })
-  host.active.add(child)
-  child.stdin.on('error', () => {})
-  const reader = createInterface({ input: child.stdout })
-  try {
-    const first = await reader[Symbol.asyncIterator]().next()
-    if (first.done || first.value !== 'ready') throw new Error('Bot data writer is busy; wait for its turn before removal')
-    return await operation()
-  } finally {
-    child.stdin.end()
-    child.terminate()
-    await child.waitForExit()
-    reader.close()
-    host.active.delete(child)
-  }
+async function withDataLock(_host, bot, operation) {
+  if (!(await hasUsableRepoLock(bot.workspacePath))) return operation()
+  return withRepoLock(bot.workspacePath, { kind: 'data', nonBlocking: true,
+    busyMessage: 'Bot data writer is busy; wait for its turn before removal' }, operation)
 }
 
 export async function removeBot(host, identity, options) {

@@ -1,5 +1,6 @@
 import { appendPluginRecord } from '@deepseek-ai/dsh-session'
 import { BlockAssembler, isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
+import { withRepoLock } from '../core/repo/lock.js'
 import { compactInputType, compactOutputType, summaryPurpose, summarySources, summaryRequest,
   validateSummaryItems, renderSummary, sealCompactionAudit, verifyCompactionSources, summaryPolicyFor } from './compaction-data.js'
 import { validateDomainRequest } from './domain-context.js'
@@ -8,12 +9,10 @@ import { contextHash, freezeContext } from './context-state.js'
 import { redactionSpans } from './reply-proof.js'
 import { redact } from './redact.js'
 import { readKnowledge } from './context-audit.js'
-import { execFileSync } from 'node:child_process'
+import { gitSync } from '../core/repo/index.js'
 import { readMaintenanceJournal, writeMaintenanceJournal, clearMaintenanceJournal, isMaintenanceOwnerLive } from './maintenance-journal.js'
 import { readJournal } from './recovery-proof.js'
 import { restoreContext } from './context-checkpoint.js'
-import { createInterface } from 'node:readline'
-import { join } from 'node:path'
 import { ensureNativeCompaction } from './compaction-backend.js'
 
 function nativeRegion(agent, surface, options) {
@@ -195,26 +194,9 @@ async function* runManagedCompactionBody(state, cell, options, scope) {
   }
 }
 
-async function withBotDataLock(runtime, workspace, signal, operation) {
-  const lockPath = join(workspace, '.mbot/lock')
-  const child = runtime.ctx.subprocess.spawn({
-    argv: ['flock', '-n', lockPath, 'sh', '-c', 'printf "ready\\n"; cat >/dev/null'],
-    cwd: workspace, signal, graceMs: 5000, stdio: { stdin: 'pipe', stdout: 'pipe', stderr: { maxBytes: 8000 } },
-  })
-  runtime.ctx.mbot.active.add(child)
-  child.stdin.on('error', () => {})
-  const reader = createInterface({ input: child.stdout })
-  try {
-    const first = await reader[Symbol.asyncIterator]().next()
-    if (first.done || first.value !== 'ready') throw new Error('Bot data lock is busy; settle active writers before manual compact')
-    return await operation()
-  } finally {
-    child.stdin.end()
-    child.terminate()
-    await child.waitForExit()
-    reader.close()
-    runtime.ctx.mbot.active.delete(child)
-  }
+async function withBotDataLock(_runtime, workspace, signal, operation) {
+  return withRepoLock(workspace, { kind: 'data', nonBlocking: true, signal,
+    busyMessage: 'Bot data lock is busy; settle active writers before manual compact' }, operation)
 }
 
 /**
@@ -244,8 +226,7 @@ export async function runManualCompaction(runtime, agent, cell, options = {}) {
       if (existing && await isMaintenanceOwnerLive(existing.record)) {
         throw new Error('Another manual compaction owner is still active')
       }
-      const memoryCommit = execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
-        '-C', bot.workspacePath, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+      const memoryCommit = gitSync(bot.workspacePath, ['rev-parse', 'HEAD']).trim()
       const knowledge = readKnowledge(bot.workspacePath, memoryCommit, bot.defaultRole)
       const maintenanceId = existing?.record.maintenanceId ?? `compact-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`
       const beforeLog = await runtime.ctx.sessionQuery.readSession(agent.id)
