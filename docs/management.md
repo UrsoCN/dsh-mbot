@@ -28,6 +28,12 @@
 
 浏览器保持 lazy-CJS 和无构建分发，先 `$mount` Remote 描述，再通过 `remote.mbotManagement` 注入取得服务；配置值仍由 `configForms` 订阅。面板离开时移除计时器和监听；插件关闭/卸载时释放槽位、Remote 描述和 Host 服务，重新启用重新挂载。Host 不导入 client。
 
+## 数据配置服务（开发分支）
+
+owner-only `execute({ action: 'config', revision, botId, updates })` 已支持 `.mbot/config` 编辑，浏览器表单尚未接入。请求在管理队列内复核登记 revision，再持 Bot 双锁检查未结算 turn、维护 marker 和工作树外维护 journal；需要恢复时拒绝保存并保留现场。配置文件自身先验证，再应用环境覆盖；值按静态字面量保存，不执行或生成 shell 转义。
+
+成功保存生成 `human: update config` Git 提交，返回 commit 与有效配置。registry revision 不能检测配置内容的并发覆盖；完整编辑还需配置版本/CAS、跨层保存与 GUI 验收，见 [TODO](../TODO.md)。
+
 ## 验证
 
 `npm test` 中的 Host 测试覆盖 owner 校验、过期/并发 revision、保存失败、初始化部分成功、只读缺失/归档/身份冲突诊断。原有绑定/退役/Runtime 测试继续核验共享生命周期。

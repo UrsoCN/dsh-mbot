@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, writeFile, rm, symlink } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile, rm, symlink, mkdir } from 'node:fs/promises'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,6 +20,8 @@ import { snapshotIgnoredFiles, runGuard, recordViolation } from '../core/transac
 import { captureSecrets, scrubValue, renderAudit } from '../core/transaction/render.js'
 import { executeBotctlInProcess } from '../core/transaction/botctl-exec.js'
 import { archiveTranscripts, runRepoGc, updateWorkspaceConfig } from '../core/maintenance/index.js'
+import { resolveStateRoot, workspaceKey } from '../core/transaction/state.js'
+import { transcriptVisibility } from '../core/maintenance/transcript-source.js'
 import { readDomainView } from '../core/conversation/profile.js'
 import { buildGolden01Repo, addGoldenDomainView } from './fixtures/core-compat/golden-repo.js'
 import { readManagedOutcome, createManagedOutcome } from '../core/transaction/outcome.js'
@@ -179,12 +181,15 @@ test('repo flock prototype enforces Host/second-Host/CLI exclusivity and child l
     assert.equal(cliRead.status, 0)
   })
 
-  // 2. Unexpected helper kill surfaces as lock loss and releases kernel lock cleanly.
+  // 2. Acquisition has no long-lived helper: Node owns the locked descriptor.
   const lockPath = join(ws, '.mbot/lock')
   const held = await acquireFlock(lockPath, { cwd: ws })
-  process.kill(-held.pid, 'SIGKILL')
-  const lost = await held.closed
-  assert.equal(lost.expected, false)
+  await assert.rejects(withRepoLock(ws, { kind: 'data' }, async () => {}), /busy/u)
+  const abort = new AbortController()
+  const waiting = acquireFlock(lockPath, { cwd: ws, nonBlocking: false, signal: abort.signal })
+  abort.abort(new Error('cancel lock wait'))
+  await assert.rejects(waiting, /cancel lock wait/u)
+  await held.release()
   await withRepoLock(ws, { kind: 'data', nonBlocking: true }, async () => {})
 
   // 3. Grandchild (e.g. git subprocess) inherits flock FD even if intermediate parent is SIGKILLed.
@@ -557,4 +562,155 @@ test('core remains independent of the Host and SDK', async () => {
     const source = await readFile(join(root, 'core', file), 'utf8')
     assert.doesNotMatch(source, /from\s+['"][^'"]*(?:plugin\/|@deepseek-ai\/)/u, file)
   }
+})
+
+async function reviewFixture(t, prefix) {
+  const dir = await mkdtemp(`/tmp/mbot-${prefix}.`)
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const ws = join(dir, 'ws')
+  const env = { ...process.env, DSH_HOME: join(dir, 'dsh'), XDG_CONFIG_HOME: join(dir, 'config'),
+    MBOT_STATE_DIR: join(dir, 'state'), GIT_AUTHOR_NAME: 'review fixture', GIT_AUTHOR_EMAIL: 'test@example.invalid',
+    GIT_COMMITTER_NAME: 'review fixture', GIT_COMMITTER_EMAIL: 'test@example.invalid' }
+  for (const key of [...Object.keys(workspaceDefaults), 'MBOT_WS', 'MBOT_RUN_ID']) delete env[key]
+  initWorkspace(ws, { templateDir: join(root, 'templates/workspace'), frameworkRoot: root, env })
+  const git = (...args) => execFileSync('git', ['-C', ws, ...args], { env, encoding: 'utf8' }).trim()
+  return { dir, ws, env, git }
+}
+
+async function eventually(check) {
+  for (let i = 0; i < 200; i++) {
+    const result = await check()
+    if (result) return result
+    await delay(25)
+  }
+  throw new Error('Timed out waiting for fixture')
+}
+
+async function exited(pid) {
+  try {
+    const stat = await readFile(`/proc/${pid}/stat`, 'utf8')
+    return stat.slice(stat.lastIndexOf(')') + 2).startsWith('Z ')
+  } catch (error) { if (error.code === 'ENOENT') return true; throw error }
+}
+
+test('actual Host and CLI Git writers retain both repository locks after their Node parent is killed', async t => {
+  for (const mode of ['host', 'cli']) await t.test(mode, async t => {
+    const { dir, ws, env, git } = await reviewFixture(t, `git-lock-${mode}`)
+    const marker = join(dir, 'commit-started'), go = join(dir, 'commit-continue')
+    const { pathToFileURL } = await import('node:url')
+    // A real Git process waits in its commit hook while we kill its Node parent.
+    await writeFile(join(ws, '.git/hooks/pre-commit'), `#!${process.execPath}\nimport { writeFileSync, existsSync } from 'node:fs';\nimport { setTimeout as delay } from 'node:timers/promises';\nwriteFileSync(${JSON.stringify(marker)}, String(process.ppid));\nwhile (!existsSync(${JSON.stringify(go)})) await delay(20);\n`, { mode: 0o700 })
+    const code = `import {executeBotctlInProcess} from ${JSON.stringify(pathToFileURL(join(root, 'core/transaction/botctl-exec.js')).href)}; const result = await executeBotctlInProcess({workspace:${JSON.stringify(ws)},args:['board','add','surviving git'],frameworkRoot:${JSON.stringify(root)},env:process.env}); if(result.exitCode) throw Error(result.stderr);`
+    const child = mode === 'host'
+      ? spawn(process.execPath, ['--input-type=module', '-e', code], { env, stdio: ['ignore', 'ignore', 'pipe'] })
+      : spawn(join(root, 'bin/botctl'), ['-C', ws, 'board', 'add', 'surviving git'], { env, stdio: ['ignore', 'ignore', 'pipe'] })
+    let errors = '', writerPid
+    child.stderr.on('data', chunk => { errors += chunk })
+    const done = new Promise(resolve => child.once('exit', resolve))
+    try {
+      writerPid = await eventually(async () => {
+        if (child.exitCode !== null) throw new Error(`writer exited early: ${errors}`)
+        try { return Number(await readFile(marker, 'utf8')) } catch (error) { if (error.code !== 'ENOENT') throw error }
+      })
+      assert.equal((await readFile(`/proc/${writerPid}/comm`, 'utf8')).trim(), 'git')
+      child.kill('SIGKILL')
+      await done
+      assert.equal(await exited(writerPid), false)
+      for (const kind of ['data', 'tool']) {
+        await assert.rejects(withRepoLock(ws, { kind }, () => {}), /busy/u)
+      }
+    } finally {
+      await writeFile(go, 'continue')
+      if (child.exitCode === null && child.signalCode === null) { child.kill('SIGKILL'); await done }
+      if (writerPid) await eventually(() => exited(writerPid))
+    }
+    await withRepoLock(ws, { kind: 'both' }, () => {})
+    assert.match(git('log', '-1', '--format=%s'), /^human:/u)
+    assert.match(await readFile(join(ws, 'BOARD.md'), 'utf8'), /surviving git/u)
+  })
+})
+
+test('config editing validates persisted values independently and round-trips literal paths', async t => {
+  const { ws, env, git } = await reviewFixture(t, 'config-literals')
+  const original = await readFile(join(ws, '.mbot/config'), 'utf8'), head = git('rev-parse', 'HEAD')
+  await assert.rejects(updateWorkspaceConfig(ws, { MBOT_TIMEOUT: 'invalid' }, { env: { ...env, MBOT_TIMEOUT: '240' } }), /positive integer/u)
+  assert.equal(await readFile(join(ws, '.mbot/config'), 'utf8'), original)
+  assert.equal(git('rev-parse', 'HEAD'), head)
+  for (const path of ["/tmp/O'Brien data", '/tmp/"quoted"/folder', "'literal outer quotes'", 'C:\\literal\\path', '/tmp/a # $HOME `echo x`']) {
+    await updateWorkspaceConfig(ws, { MBOT_GRANTS: path }, { env })
+    assert.equal((await readConfigFile(join(ws, '.mbot/config'))).MBOT_GRANTS, path)
+    // Editing another field must not re-escape existing literals.
+    await updateWorkspaceConfig(ws, { MBOT_TIMEOUT: 180 }, { env })
+    assert.equal((await readConfigFile(join(ws, '.mbot/config'))).MBOT_GRANTS, path)
+  }
+})
+
+test('repository maintenance refuses pending turn, marker, or external journal before changing data', async t => {
+  const { ws, env, git } = await reviewFixture(t, 'maintenance-journals')
+  const paths = [join(ws, '.mbot/runs/active-turn.json'), join(ws, '.mbot/runs/maintenance.json'),
+    join(resolveStateRoot(env), 'maintenance', workspaceKey(ws), 'current.json')]
+  const before = git('rev-parse', 'HEAD'), config = await readFile(join(ws, '.mbot/config'), 'utf8')
+  for (const path of paths) {
+    await mkdir(join(path, '..'), { recursive: true })
+    await writeFile(path, 'incomplete or corrupt recovery evidence\n')
+    for (const action of [() => updateWorkspaceConfig(ws, { MBOT_TIMEOUT: 180 }, { env }),
+      () => archiveTranscripts(ws, { env }), () => runRepoGc(ws, { env })]) {
+      await assert.rejects(action(), /needs recovery/u)
+    }
+    assert.equal(git('rev-parse', 'HEAD'), before)
+    assert.equal(await readFile(join(ws, '.mbot/config'), 'utf8'), config)
+    assert.equal(await readFile(path, 'utf8'), 'incomplete or corrupt recovery evidence\n')
+    await rm(path)
+  }
+})
+
+test('transcript archiving preserves domain exclusion and private Dreaming consumed/pending byte cursors', async t => {
+  const { dir, ws, env, git } = await reviewFixture(t, 'archive-cursors')
+  const day = '2026-10-01', base = `transcripts/${day}`
+  await mkdir(join(ws, base), { recursive: true })
+  const name = (id) => `20261001T000000Z-turn-${id.repeat(16)}.md`
+  const names = { consumed: name('1'), pending: name('2'), domain: name('3') }
+  for (const [kind, filename] of Object.entries(names)) {
+    await writeFile(join(ws, base, filename), kind === 'pending' ? 'first line\nremaining line\n' : `${kind} text\n`)
+    await writeFile(join(ws, base, filename.replace(/\.md$/u, '.meta.json')), JSON.stringify({
+      run_id: filename.slice(0, -3), runtime: { journal_schema_version: kind === 'domain' ? 5 : 2 },
+    }) + '\n')
+  }
+  git('add', 'transcripts'); git('commit', '-qm', 'fixture: original transcripts')
+  const oldHead = git('rev-parse', 'HEAD'), path = `${base}/${names.pending}`
+  const pending = { path, blob: git('rev-parse', `HEAD:${path}`), offset: 11, size: Buffer.byteLength('first line\nremaining line\n') }
+  await mkdir(join(ws, 'dream-reports'), { recursive: true })
+  const domainPath = `${base}/${names.domain}`
+  const domainPending = { path: domainPath, blob: git('rev-parse', `HEAD:${domainPath}`), offset: 0, size: 12 }
+  await writeFile(join(ws, 'dream-reports/checkpoint.meta.json'), JSON.stringify({ checkpoint: { pending: [pending, domainPending] } }) + '\n')
+  git('add', 'dream-reports'); git('commit', '-qm', 'dream: fixture checkpoint')
+  const unseen = name('4')
+  await writeFile(join(ws, base, unseen), 'new private text\n')
+  await writeFile(join(ws, base, unseen.replace(/\.md$/u, '.meta.json')), JSON.stringify({ run_id: unseen.slice(0, -3), runtime: { journal_schema_version: 2 } }))
+  git('add', 'transcripts'); git('commit', '-qm', 'fixture: unconsumed transcript')
+  const archive = await archiveTranscripts(ws, { beforeMonth: '2026-11', env })
+  const archivedBase = 'transcripts/archive/2026-10/01'
+  assert.equal(transcriptVisibility(ws, oldHead, `${base}/${names.domain}`), 'domain')
+  assert.equal(transcriptVisibility(ws, archive.commit, `${archivedBase}/${names.domain}`), 'domain')
+  const scratch = join(dir, 'dream-scratch'); await mkdir(scratch)
+  await writeFile(join(scratch, 'prompt'), '')
+  const run = () => execFileSync('bash', ['-euc', 'source "$MBOT_ROOT/lib/config.sh"; source "$MBOT_ROOT/lib/guard.sh"; source "$MBOT_ROOT/lib/dream.sh"; mbot_dream_inputs'], {
+    env: { ...env, MBOT_ROOT: root, MBOT_WS: ws, MBOT_BASE: git('rev-parse', 'HEAD'), MBOT_SCRATCH: scratch, MBOT_DREAM_MAX_BYTES: '64000' }, encoding: 'utf8',
+  })
+  run()
+  const checkpoint = JSON.parse(await readFile(join(scratch, 'checkpoint.json'), 'utf8'))
+  assert.deepEqual(checkpoint.processed.map(item => [item.path, item.offset]), [[`${archivedBase}/${names.pending}`, 11], [`${archivedBase}/${unseen}`, 0]])
+  const prompt = await readFile(join(scratch, 'prompt'), 'utf8')
+  assert.match(prompt, /remaining line/u)
+  assert.match(prompt, /new private text/u)
+  assert.doesNotMatch(prompt, /first line|domain text|consumed text/u)
+  // Changing current metadata cannot relabel a historically domain-scoped turn.
+  await writeFile(join(ws, archivedBase, names.domain.replace(/\.md$/u, '.meta.json')), JSON.stringify({ run_id: names.domain.slice(0, -3), runtime: { journal_schema_version: 2 } }))
+  git('add', 'transcripts'); git('commit', '-qm', 'fixture: altered archive metadata')
+  assert.equal(transcriptVisibility(ws, git('rev-parse', 'HEAD'), `${archivedBase}/${names.domain}`), 'domain')
+  // An archive-looking path alone is not proof of a move or of ownership.
+  const forged = `${archivedBase}/${name('5')}`
+  await writeFile(join(ws, forged), 'forged archive\n')
+  git('add', 'transcripts'); git('commit', '-qm', 'fixture: fabricated archive')
+  assert.throws(() => transcriptVisibility(ws, git('rev-parse', 'HEAD'), forged), /archive changed/u)
 })

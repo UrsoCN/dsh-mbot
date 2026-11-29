@@ -2,11 +2,12 @@
 // Pure Node CLI dispatcher for botctl data commands and shared core operations.
 // Also serves as a temporary data-only bridge for remaining Bash callers.
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, fstatSync, lstatSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { addBoardTask, appendRememberCandidate, appendTaskResult, setBoardTask, showBoard, showTask } from '../core/board/index.js'
 import { safeRepoPathSync } from '../core/repo/index.js'
+import { withRepoDescriptors } from '../core/repo/lock-context.js'
 import { readConfigFileSync, resolveWorkspaceConfig } from '../core/workspace/config.js'
 import { loadWorkspace, renderBootContext, selectWorkspace, validateRole } from '../core/workspace/index.js'
 import { checkBoard, checkBudget, lintWorkspace, parseBoardRows } from '../core/workspace/lint.js'
@@ -256,7 +257,16 @@ try {
   if (args[0] === '--exec') {
     const [, workspace, ...commandArgs] = args
     const loaded = loadWorkspace({ cliWorkspace: workspace, frameworkRoot: packageRoot, env: process.env })
-    runCommand(loaded.workspace, loaded.config, commandArgs, process.env)
+    // The Bash bridge passes the data/tool locks on 8/9. Preserve them across
+    // the next Node -> Git boundary too; do not mistake unrelated FDs for locks.
+    const descriptors = [8, 9].filter(fd => {
+      try {
+        const inherited = fstatSync(fd)
+        const named = lstatSync(safeRepoPathSync(loaded.workspace, fd === 8 ? '.mbot/lock' : '.mbot/botctl.lock'))
+        return inherited.isFile() && inherited.dev === named.dev && inherited.ino === named.ino
+      } catch { return false }
+    })
+    await withRepoDescriptors(loaded.workspace, descriptors, () => runCommand(loaded.workspace, loaded.config, commandArgs, process.env))
     process.exit(0)
   }
   fail('unknown core-cli mode', 2)

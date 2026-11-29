@@ -2,12 +2,17 @@
 
 以 `0.2.0-rc.1` 为当前基线（2026-11-28）。本文件只保留未完成的执行事项；架构、路线依赖和远期大纲以 [DESIGN](DESIGN.md) 为准，已交付事项见 [RELEASE_NOTE](RELEASE_NOTE.md)。R1–R4 及 R5 首批热点优化已移出待办。
 
-## 核心重构：收尾项
+## 核心重构：调用链迁移与验收
 
-主干已迁移至共享纯 Node `core/`（`repo`、`workspace`、`board`、`conversation`、`transaction`、`maintenance`）与 `plugin/dsh-adapter/`，常规 Host 工具、视图检查、checkpoint 恢复、回执证明与审计修复已改为进程内直调，并补齐 Golden 0.1/rc.1/dev 仓库夹具与历史文档归档。剩余收尾项：
+共享配置、outcome、repo/workspace/board、部分资料读取与证明核验已进入生产调用链；事务桥、私人/域维护与大部分 SDK 编排仍在旧路径。模块文件存在或原型测试通过不代表迁移完成。剩余事项：
 
-- [ ] 将运行内 Bash CLI（`bin/botctl`）的受管写路径经 `HostWriteProxy`（`turn-proxy.sock`）全面切换并替换 `bin/mbot-turn` Bash 包装后，删除旧 `lib/turn*.sh`、`lib/permit.sh` 与全进程 `/proc` 扫描 `bin/turn-writers.mjs`。
-- [ ] 在旧执行路径完全下线后，收敛下一版统一 journal schema 并隔离冻结 v1–v6 历史 reader；待上游提供完整来源语义后移除 `plugin/domain-context.js` 中的宿主文案断言与 ABI 1→2 兼容分支。
+- [ ] 在实际回合中接通 `HostWriteProxy` 的 lease 签发、请求执行、Unix 端点、撤销与 drain；将运行内 Bash CLI 受管写入迁至代理，验收两 Host、离线 CLI、重试与崩溃交接。
+- [ ] 将 `bin/mbot-turn` 的快照、guard、render、提交与恢复调用切换到 Node 事务核，验证新旧审计等价后删除旧 `lib/turn*.sh`、`lib/permit.sh` 与 `bin/turn-writers.mjs`；当前 Node guard/render 仍只有独立测试。
+- [ ] 将 `ConversationProfile` 接入私人/域的上下文、工具与维护管道，合并 Dreaming/compaction 平行实现；当前仅域视图/契约函数已复用核心。
+- [ ] 按实际宿主行为迁移 Session/Agent/Tool adapter 调用者，删除无用转发；现有 `sessions/agents/tools` 封装尚未接入业务。
+- [ ] 在旧执行路径完全下线后收敛统一 journal，隔离冻结 v1–v6 reader，并完成 drain → 重启恢复验收后撤除 ABI 升级分支；宿主文案断言须等上游完整来源语义。
+- [ ] 从历史版本生成并冻结真实 0.1/rc.1/dev 数据仓库，覆盖“读取 → 对话提交 → Dreaming → 中断恢复”；当前 Golden builder 只覆盖合成布局与部分行为。
+- [ ] 将 transcript 月归档/`git gc` 接入正式维护入口，补归档中断恢复与历史 checkpoint/reply/域维护联合验收；当前为核心接口，不能标作已交付运维功能。
 
 ## R5：持续运行与性能 -- 等待稳定发布后考虑集中测试验证
 
@@ -30,14 +35,15 @@
 
 ## P2：完整管理与配置编辑（核心迁移后）
 
-- [ ] 在已交付的 `core/maintenance/index.js`（原子 `.mbot/config` 校验与 `human: update config` 提交）及 `MBotManagement` `config` 动作基础上，补齐浏览器面板表单 UI、多模型凭据引用与 DSH 实体联调编辑。
+- [ ] 在已交付的 `core/maintenance/index.js`（原子 `.mbot/config` 校验与 `human: update config` 提交）及 `MBotManagement` `config` 动作基础上，补齐浏览器面板表单 UI、多模型凭据引用与 DSH 实体联调编辑；增加配置内容版本/CAS，避免同一 registry revision 的旧面板覆盖新配置。
 - [ ] 在已交付的 [实例管理面板](docs/management.md) 上补完整编辑流程的真实 Chromium 验收：“创建 → 主 Session → 编辑 → 重启 → A/B 切换”，覆盖配置编辑期间多标签页、重连、开关与卸载；CLI/headless 独立入口继续保留。
 
 ## 发布与配套交付
 
+- [ ] 排查完整回归中 `/proc` 写者检查的间歇拒绝（cancelled commit 恢复、legacy header Runtime 恢复）；重试须先证明 PID 已退出且 Git/工作树/journal 未变，保留活写者与未知写者的拒绝边界，并复验 CI。
 - [ ] 核验上游 DSH 固定 `undici@8.11.2` 的已知漏洞与修复版本兼容性；候选 `0.2.3-alpha.2` 已采用 `undici@8.12.4`，但须验证 SDK/Node 要求与实际 Host 安装，不以本仓库开发环境 override 代替宿主修复。
 - [ ] 核心重构阶段验收后重新确认发布范围与版本，在获授权的新 tag 上核验远端 CI 与候选产物 job，发布规则见 [发布检查](docs/plugin-standard-review.md)。
-- [ ] 将“源”/“u”作为真实 Bot 恢复并接入 tether 等共享消息门面；随包 [mbot skill](skills/mbot/SKILL.md)、0.1 Golden 迁移与解耦恢复、transcript 月归档/`git gc` 已交付。
+- [ ] 将“源”/“u”作为真实 Bot 恢复并接入 tether 等共享消息门面，保存实际历史迁移与恢复证据。
 - [ ] 建立 50–100 条私有记忆评测，再决定全文索引/检索方案。
 
 P3 的身份、记忆治理、自演进、平台参与及多主体研究保留在 [DESIGN](DESIGN.md#远期研究p3)；选定具体实验后再拆出执行待办。

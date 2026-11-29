@@ -2086,6 +2086,26 @@ test('management owner service serializes revisioned writes and rejects stale or
   assert.equal(goodCfg.ok, true, goodCfg.text)
   assert.equal(goodCfg.effective.MBOT_TIMEOUT.value, 240)
   assert.match(git(directory, 'log', '-1', '--format=%s'), /^human: update config/u)
+  // A clean worktree after SIGKILL still belongs to its unsettled turn.
+  const head = git(directory, 'rev-parse', 'HEAD')
+  const config = await readFile(join(directory, '.mbot/config'), 'utf8')
+  const lease = await ctx.mbot.beginTurn({ botId: bot.botId, sessionId: 'config-crash', turn: 1, request: 'interrupted before writing' })
+  const journalPath = join(directory, '.mbot/runs/active-turn.json')
+  const journal = await readFile(journalPath, 'utf8'), record = JSON.parse(journal)
+  t.after(() => rm(record.scratch, { recursive: true, force: true }))
+  process.kill(record.pid, 'SIGKILL')
+  await lease.child.done
+  assert.equal(git(directory, 'status', '--porcelain'), '')
+  const refused = await service.execute({ action: 'config', revision: rev, botId: bot.botId, updates: { MBOT_TIMEOUT: 180 } })
+  assert.equal(refused.ok, false)
+  assert.match(refused.text, /needs recovery/u)
+  assert.equal(await readFile(journalPath, 'utf8'), journal)
+  assert.equal(git(directory, 'rev-parse', 'HEAD'), head)
+  assert.equal(await readFile(join(directory, '.mbot/config'), 'utf8'), config)
+  assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).kind, 'recovered')
+  const afterRecovery = await service.execute({ action: 'config', revision: rev, botId: bot.botId, updates: { MBOT_TIMEOUT: 180 } })
+  assert.equal(afterRecovery.ok, true, afterRecovery.text)
+  assert.equal(afterRecovery.effective.MBOT_TIMEOUT.value, 180)
 })
 
 test('management diagnostics observe missing, archived and mismatched native entities without resolving Agents', async t => {

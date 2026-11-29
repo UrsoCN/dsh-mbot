@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSy
 import { lstat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
+import { repoLockStdio } from './lock-context.js'
 
 export function isSingleLine(value) {
   return typeof value === 'string' && value.length > 0 && !/[\r\n\0]/u.test(value)
@@ -76,7 +77,7 @@ export function gitSync(workspace, args, { safe = true, encoding = 'utf8', maxBu
   const prefix = safe ? ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] : []
   return execFileSync('git', [...prefix, '-C', workspace, ...args], {
     encoding,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: repoLockStdio(workspace),
     maxBuffer,
     ...(env ? { env } : {}),
   })

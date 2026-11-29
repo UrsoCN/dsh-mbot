@@ -5,7 +5,7 @@ mbot_dream() {
   mbot_execute dream dream 'Consolidate memory from selected inputs' ''
 }
 mbot_dream_inputs() {
-  local previous since meta rel blob old offset size entry visibility left=$MBOT_DREAM_MAX_BYTES used=0 bytes eligible=0
+  local previous since meta rel source blob old offset size entry visibility left=$MBOT_DREAM_MAX_BYTES used=0 bytes eligible=0
   previous=''
   while IFS= read -r old; do
     meta=$(mbot_git diff-tree --no-commit-id --name-only -r "$old" -- 'dream-reports/*.meta.json')
@@ -20,6 +20,10 @@ mbot_dream_inputs() {
     mbot_git show "$previous:$meta" | jq -c '.checkpoint.pending[]' > "$MBOT_SCRATCH/old-queue.jsonl"
     while IFS= read -r entry; do
       rel=$(jq -r '.path' <<< "$entry"); blob=$(jq -r '.blob' <<< "$entry")
+      if [[ $rel == transcripts/* ]]; then
+        rel=$(node "$MBOT_ROOT/bin/dream-source.mjs" "$MBOT_WS" "$MBOT_BASE" "$rel" --resolve) || return 1
+        entry=$(jq -c --arg path "$rel" '.path=$path' <<< "$entry")
+      fi
       old=$(mbot_git rev-parse "$MBOT_BASE:$rel" 2>/dev/null || true)
       [[ $old =~ ^[0-9a-f]{40,64}$ ]] || continue
       mbot_git cat-file blob "$blob" > "$MBOT_SCRATCH/old"
@@ -32,6 +36,10 @@ mbot_dream_inputs() {
     blob=$(mbot_git rev-parse "$MBOT_BASE:$rel")
     size=$(mbot_git cat-file -s "$blob"); offset=0
     old=$(mbot_git rev-parse "$since:$rel" 2>/dev/null || true)
+    if [[ ! $old =~ ^[0-9a-f]{40,64}$ && $rel == transcripts/archive/* ]]; then
+      source=$(node "$MBOT_ROOT/bin/dream-source.mjs" "$MBOT_WS" "$MBOT_BASE" "$rel" --original) || return 1
+      old=$(mbot_git rev-parse "$since:$source" 2>/dev/null || true)
+    fi
     if [[ $old =~ ^[0-9a-f]{40,64}$ ]]; then
       mbot_git cat-file blob "$old" > "$MBOT_SCRATCH/old"
       mbot_git cat-file blob "$blob" > "$MBOT_SCRATCH/current"

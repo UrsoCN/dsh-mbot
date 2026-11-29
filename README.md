@@ -6,7 +6,7 @@ DeepSeek Harness 的 Cordis 插件，以 Markdown/Git 管理任务和长期记�
 
 开发分支已增加 [conversation 身份与来源权限预留](docs/conversations.md)，registry v3 兼容 v1/v2；显式域资料清单可按固定 Git 版本检查。内部域事务已支持隔离资料快照、只读 boot/view、预算/脱敏与 checkpoint 恢复；原生提示和工具已接线，核验最终模型请求及历史来源；新 v5 契约支持本域候选写入、脱敏与原生/Git 审计，保留 v4 只读恢复。可信 Host 可通过 conversationMailbox 向已存在的域原生 Inbox 收信并去重。[独立域 Dreaming](docs/domain-dreaming.md) 已接通可信 Host 的无工具模型请求、持久维护、记忆/报告/checkpoint 同次提交及中断恢复。[活动域回合摘要](docs/managed-compaction.md#活动域回合摘要) 已增加 journal v6/policy 2、发送者来源、摘要复用/退役和单次恢复；[独立域手动 compact](docs/managed-compaction.md#独立域手动维护) 已接通可信 Host、Git 审计与冷恢复；额外域仍保持 `reserved`。全 Bot 睡眠 cutoff 与唤醒前校验已接入；默认多域 Dreaming/compact 串联、公开回合准入与实体激活、实际适配器继续开发。
 
-开发分支已推进 [核心架构重构](DESIGN.md#核心架构重构)，不等待 0.2 正式发布：共享核心 `core/` 已落地 `repo`（安全路径/防 symlink/Git 封装/`flock` 适配器/批处理读取）、`workspace`（静态配置/初始化/boot/lint/Secret 脱敏）、`board`、`conversation`（统一 `ConversationProfile` 与视图读取）、`transaction`（outcome/持久状态/进程身份/回执脱敏跨度/Node guard/render/进程内 `botctl` 执行与 `HostWriteProxy` 单写者代理）及 `maintenance`（transcript 月归档/`git gc`/原子 `.mbot/config` 编辑）；`plugin/dsh-adapter/` 已收口能力探测与 Session/Agent/Tool 适配。常规 Host 数据操作与证明校验已转为进程内直调 `core/`，保留双 CLI 入口与独立 Git 数据兼容。
+开发分支正在推进 [核心架构重构](DESIGN.md#核心架构重构)：配置、outcome、repo/workspace/board、Host 常规数据工具及部分资料/证明读取已复用 `core/`。`HostWriteProxy`、统一 `ConversationProfile`、Node guard/render 与部分 DSH adapter 仍待接入主调用链；主事务和私人/域维护继续使用现有实现。transcript 月归档/GC 目前只有核心接口，完整配置编辑 UI 与历史仓库全链路验收仍在 [TODO](TODO.md)，不能将这些原型视为已交付功能。
 
 | 文档 | 内容 |
 |---|---|

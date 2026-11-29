@@ -35,7 +35,7 @@ dsh plugin --profile web add /tmp/dsh-mbot-0.2.0-rc.1.tgz
 
 `dsh.client` 声明客户端注入和 external；`dsh.bundle` 声明 patch 与 Linux/WSL 平台。关闭/卸载通过 Cordis effects 释放注册和监听，等待已转交操作；数据仓库保留。已有进程按实际 HMR 路径接管或重启，不能把修改同模块开关当作真实模块替换验证。
 
-核心重构已按 [实施方案](docs/core-refactor-plan.md) 持续落地：共享 `core/` 已覆盖配置、outcome、repo/lock/batch、workspace/lint/redact、board、conversation profile、Node guard/render、进程内 `botctl` 执行、`HostWriteProxy` 与维护归档/config 编辑；`plugin/dsh-adapter/` 收口能力探测与宿主封装。Host 侧工具、视图检查、checkpoint 恢复、回执证明与审计核验已改为进程内直调 `core/`；旧事务桥与 CLI 薄桥保留兼容，代码更新以 drain + Host 重启为准，停止追加旧 ABI 原位接管能力。
+核心重构按 [实施方案](docs/core-refactor-plan.md) 逐条迁移调用链：共享配置、outcome、repo/workspace/board、Host 常规数据命令和部分资料/证明读取已使用 `core/`。HostWriteProxy、统一 ConversationProfile、Node guard/render 和 Session/Agent/Tool adapter 仍为待集成原型；Bash 主事务与私人/域维护继续执行。代码更新以 drain + Host 重启为准，旧 ABI 与历史 reader 暂保留，不追加新能力。
 
 ## Host、工具与客户端边界
 

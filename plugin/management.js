@@ -113,10 +113,12 @@ export class MBotManagement extends TypertRemoteService {
         return { ok: result.exitCode === 0, text: `${result.stdout}${result.stderr}` }
       }
       if (action === 'config') {
-        const current = host.registry()
-        if (current.revision !== revision) throw new Error('Bot registry changed; reload before saving')
-        const target = host.bot({ botId })
-        const updated = await host.manage(() => updateWorkspaceConfig(target.workspacePath, updates, { signal }))
+        const { target, updated } = await host.manage(async () => {
+          if (host.registry().revision !== revision) throw new Error('Bot registry changed; reload before saving')
+          const target = host.bot({ botId })
+          const updated = await updateWorkspaceConfig(target.workspacePath, updates, { signal })
+          return { target, updated }
+        })
         return {
           ok: true,
           text: updated.changed ? `config: ${target.name} (${updated.commit.slice(0, 12)})` : `config: ${target.name} unchanged`,
