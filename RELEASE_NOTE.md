@@ -4,6 +4,13 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构独立只读 SDK adapter 收口（2026-12-03）
+
+- `dsh-adapter/storage.js` 接管原 native-storage 的已安装 SDK 解析、只读 Session handle 与独立 Cordis context，并合流 native-context 的精确缺包回退解析；CLI migrate-readonly 和原生上下文 cut 核验直接调用该 adapter。旧 native-storage 文件删除，包验收检查不得入包。
+- 原生 read 不创建/解析 Agent、不取得 writer、不 append/flush 或执行迁移；即使 read handle 的 close 报错，finally 仍释放独立 context。保留固定 SDK 验证与 zstd 后端，未猜测未知原生格式或改变旧证明。旧 GUI 迁移包 builder 改为复制当前 adapter 依赖路径，本阶段只检查其语法，没有宣称 GUI 迁移验收完成。
+- 新增真实 zstd 原生 Session 检查：原 Agent writer 保持存活，独立 read 的事件/持久 header 与原始来源一致，Agent 与模型调用次数不变，读取/关闭前后持久目录常规文件 hash 不变。初次 fixture 的 none 压缩与默认后端不匹配、live header 未规范化 delegationDepth 被严格比较发现后，改用实际 Harness zstd 和持久 stat header；没有修改生产格式解释。
+- 类型、旧契约/冷恢复专项 26/26、独立 native read 专项 1/1 与 `git diff --check` 通过；**Node 24.9.0 验证**：完整 `npm test` 通过（362 项 Node：361 通过、1 真实模型跳过、0 失败；Bash 64/64），四类安装全部通过（`/tmp/mbot-plugin-install.tnV6Pr`），日志 `/tmp/mbot-storage-adapter-full249.log`、`/tmp/mbot-storage-adapter-read249.log`。Session/Agent/Tool 与独立只读 SDK adapter 实际调用者迁移已结算；Host 入口声明和业务来源核验遵循既有归属，维护/Conversation/journal 合流仍继续推进。
+
 ### 核心重构测试调用者迁移与兼容 helper 清理（2026-12-03）
 
 - 测试的域回复证明与 Worker 既有审计直接调用 proveTurnReceipt/runtimeRecoveryData；中文原生/Git 证明仍完整核验。删除仅旧 CLI wrapper 使用的 stdin 分片检查，当前原生输入/事务 UTF-8 边界仍由各生产通道验收；删除无生产调用者的 state/actor/receipt/runtime-recovery helper，保留持久格式/证明 reader。

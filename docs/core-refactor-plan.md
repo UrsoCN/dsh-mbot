@@ -152,7 +152,7 @@
 | `plugin/compaction*.js` + `plugin/domain-compact*.js` | **合并精简** | `core/maintenance/compaction.js` + `plugin/dsh-adapter/compaction.js` |
 | `plugin/domain-dream*.js` + `plugin/domain-maintenance*.js` + `plugin/maintenance-*.js` | **合并精简** | `core/maintenance/` |
 | `plugin/runtime-cells.js` + `plugin/gate-driver.js` | **大幅瘦身** | 去掉 ABI 1→2 原位升级，简化为单版 Gate |
-| `plugin/native-storage.js` 等分散的 DSH 导入 | **收口重写** | `plugin/dsh-adapter/` |
+| 独立只读 native-storage / Session SDK 解析 | **已接入实际调用者，旧文件已删除** | `plugin/dsh-adapter/storage.js` |
 
 ---
 
@@ -189,7 +189,7 @@
 
 ### Phase 4 · 收紧宿主支持范围（待迁移调用者）
 
-- `plugin/dsh-adapter/compat` 的包解析与 `turn-outcome` 已使用；`tools` 已用于统一原生定义/审批，`sessions/agents` 已用于主实体 resolve/create、恢复/维护既有实体解析、只读 stat/冷 header、原 Inbox 回存与计数。删除未使用的 read/flush/fold 转发、isIdle 和辅助模型流原型；维护辅助模型流已共用 `dsh-adapter/llm.js` 的官方 BlockAssembler 收集器；原生 Worker 恢复与冷注销写句柄已由 `sessions` adapter 持有至原操作结算/释放；独立只读 SDK reader 与 adapter 全调用链审计继续推进。
+- `plugin/dsh-adapter/compat` 的包解析与 `turn-outcome` 已使用；`tools` 已用于统一原生定义/审批，`sessions/agents` 已用于主实体 resolve/create、恢复/维护既有实体解析、只读 stat/冷 header、原 Inbox 回存与计数。删除未使用的 read/flush/fold 转发、isIdle 和辅助模型流原型；维护辅助模型流已共用 `dsh-adapter/llm.js` 的官方 BlockAssembler 收集器；原生 Worker 恢复与冷注销写句柄已由 `sessions` adapter 持有至原操作结算/释放；独立只读 SDK reader、精确 Session SDK 回退解析与 CLI/native-context 调用者已收口至 `storage` adapter；Host 入口声明、事件审计和原生来源核验继续由其业务所有者持有。
 - 跨 ABI HMR 与旧只读迁移文档已归档，代码仍保留。后续按优雅 drain → Host 重启 → 原 Session/Inbox 恢复验收后删旧分支；宿主文案断言与全局贡献者隔离仍受上游能力约束。
 
 ### Phase 5 · 新架构上的 P1/P2

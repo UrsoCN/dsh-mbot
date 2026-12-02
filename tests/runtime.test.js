@@ -1,9 +1,10 @@
+import { openNativeRead } from '../plugin/dsh-adapter/storage.js'
 import { proveTurnReceipt } from '../plugin/receipt-proof.js'
 import { runtimeRecoveryData } from '../plugin/runtime-recovery-data.js'
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, writeFile, mkdir, chmod, lstat, symlink, unlink, rename } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile, mkdir, chmod, lstat, symlink, unlink, rename, readdir } from 'node:fs/promises'
 import { execFileSync, spawn } from 'node:child_process'
 import { createConnection } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -116,7 +117,7 @@ async function app(t, script, options = {}) {
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
   await ctx.plugin(Sessions)
-  if (options.persistence) await ctx.plugin(SessionPersistence, { root: join(root, `native-sessions-${++sequence}`), compression: 'none' })
+  if (options.persistence) await ctx.plugin(SessionPersistence, { root: options.sessionRoot ?? join(root, `native-sessions-${++sequence}`), compression: options.sessionCompression ?? 'none' })
   await ctx.plugin(Projections)
   await ctx.plugin(Agents)
   await ctx.plugin(Llm)
@@ -241,6 +242,36 @@ async function domainNativeFixture(t, script, options = {}) {
   const mailbox = () => ctx.mbotRuntime.conversationMailbox(agent, { ...registration.source, senderId: 'alice', replyRoute: registration.replyRoute })
   return { ...f, agent, domainHandle: handle, registration, scope, policy, mailbox, openFixtureGate }
 }
+
+test('standalone native read adapter preserves a live writer and exact persisted Session bytes', { timeout: 30000 }, async t => {
+  const sessionRoot = join(root, `readonly-adapter-${++sequence}`)
+  const { ctx, agent, requests } = await app(t, () => response('read-only adapter answer'), { persistence: true, sessionRoot, sessionCompression: 'zstd' })
+  agent.followup(message('capture readonly adapter evidence'))
+  await settle(ctx, agent)
+  await ctx.sessions.flush(agent.session)
+  const expected = await ctx.sessionQuery.readSession(agent.id)
+  const snapshot = async () => {
+    const files = []
+    for (const relative of (await readdir(sessionRoot, { recursive: true })).sort()) {
+      const path = join(sessionRoot, relative), info = await lstat(path)
+      assert.equal(info.isSymbolicLink(), false)
+      if (info.isFile()) files.push([relative, createHash('sha256').update(await readFile(path)).digest('hex')])
+    }
+    return files
+  }
+  const before = await snapshot(), calls = requests.length
+  const persisted = await ctx.sessionPersistence.stat(agent.id)
+  const reader = await openNativeRead(agent.id, { sessionRoot, signal: AbortSignal.timeout(10000) })
+  try {
+    assert.deepEqual(reader.log.session, persisted.header)
+    assert.deepEqual(reader.log.events, expected.events)
+    assert.equal(reader.log.inheritedEventCount, expected.inheritedEventCount)
+    assert.equal(ctx.agents.get(agent.id), agent)
+    assert.equal(requests.length, calls)
+  } finally { await reader.close() }
+  assert.deepEqual(await snapshot(), before)
+  assert.deepEqual((await ctx.sessionQuery.readSession(agent.id)).events, expected.events)
+})
 
 test('domain native prompts and scoped tools retain only published knowledge across turns and Runtime reload', { timeout: 30000 }, async t => {
   let reference

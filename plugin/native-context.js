@@ -1,16 +1,6 @@
 // Official native surface validation for standalone audit/maintenance helpers.
-import { pathToFileURL } from 'node:url'
-import { nativeSdk } from './native-storage.js'
+import { nativeSessionSdk } from './dsh-adapter/storage.js'
 import { contextSnapshotType, contextHash, verifyContextCut } from './context-state.js'
-
-let sessionSdk
-async function nativeSessionSdk() {
-  return sessionSdk ??= import('@deepseek-ai/dsh-session').catch(async error => {
-    if (error.code !== 'ERR_MODULE_NOT_FOUND' || !error.message.includes("package '@deepseek-ai/dsh-session'")) throw error
-    const sdk = await nativeSdk()
-    return import(pathToFileURL(sdk.resolve('@deepseek-ai/dsh-session')).href)
-  })
-}
 
 export async function verifyNativeContextCuts(log, snapshots) {
   if (log.inheritedEventCount !== 0 || !Array.isArray(log.events)

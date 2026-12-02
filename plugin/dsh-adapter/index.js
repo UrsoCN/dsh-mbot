@@ -5,3 +5,4 @@ export { statNativeSession, readColdSessionHeader, resolveNativeAgent, provision
 export { readAgentInboxCounts, parkAgentMessages, restoreAgentClaims } from './agents.js'
 export { defineTool, projectToolSchema, approveEscalation, requestFullAccessApproval } from './tools.js'
 export { AuxiliaryResponse } from './llm.js'
+export { defaultSessionRoot, nativeSdk, nativeSessionSdk, openNativeRead } from './storage.js'

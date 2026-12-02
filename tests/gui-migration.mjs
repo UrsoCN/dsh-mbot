@@ -39,7 +39,8 @@ try {
   execFileSync('tar', ['-xf', '-', '-C', oldSource], { input: archive })
   // Reproduce an old loaded Host with current on-disk helpers.
   for (const directory of ['bin', 'lib', 'core']) await cp(join(repo, directory), join(oldSource, directory), { recursive: true, force: true })
-  for (const file of ['recovery-proof.js', 'readonly-migration.js', 'native-reply.js', 'recovery-audit.js', 'reply-proof.js', 'native-storage.js', 'turn-state.js', 'recovery.js']) await cp(join(repo, 'plugin', file), join(oldSource, 'plugin', file))
+  for (const file of ['recovery-proof.js', 'readonly-migration.js', 'native-reply.js', 'recovery-audit.js', 'reply-proof.js', 'native-context.js', 'turn-state.js', 'recovery.js']) await cp(join(repo, 'plugin', file), join(oldSource, 'plugin', file))
+  await cp(join(repo, 'plugin/dsh-adapter'), join(oldSource, 'plugin/dsh-adapter'), { recursive: true, force: true })
   const oldPack = JSON.parse(await good('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', root], oldSource))[0]
   const oldTarball = join(root, 'legacy.tgz'); await cp(join(root, oldPack.filename), oldTarball)
   const currentPack = JSON.parse(await good('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', root], repo))[0]

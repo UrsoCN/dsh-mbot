@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { readJournal, recoveryInput, journalDigest } from '../plugin/recovery-proof.js'
 import { readonlyLegacy, readonlyDataCut } from '../plugin/readonly-migration.js'
-import { openNativeRead } from '../plugin/native-storage.js'
+import { openNativeRead } from '../plugin/dsh-adapter/storage.js'
 import { processStart } from '../plugin/recovery.js'
 import { redactValue } from '../plugin/redact.js'
 
