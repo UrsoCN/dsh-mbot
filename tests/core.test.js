@@ -16,8 +16,8 @@ import { createConversationProfile } from '../core/conversation/profile.js'
 import { applyRedactions, redactionSpans } from '../core/transaction/reply-proof.js'
 import { currentBootId, processStart, validBootId } from '../core/transaction/process.js'
 import { HostWriteProxy, sendProxyRequest } from '../core/transaction/write-proxy.js'
-import { snapshotIgnoredFiles, runGuard, recordViolation } from '../core/transaction/guard.js'
-import { captureSecrets, scrubValue, renderAudit } from '../core/transaction/render.js'
+import { guardParent, snapshotIgnoredFiles, runGuard, recordViolation } from '../core/transaction/guard.js'
+import { captureSecrets, scrubValue, renderAudit, parseRawEvents } from '../core/transaction/render.js'
 import { executeBotctlInProcess } from '../core/transaction/botctl-exec.js'
 import {
   eventsToRawJsonl,
@@ -38,6 +38,30 @@ import { probeHostCapabilities, VERIFIED_DSH_VERSIONS } from '../plugin/dsh-adap
 const root = fileURLToPath(new URL('../', import.meta.url))
 const golden = JSON.parse(await readFile(new URL('./fixtures/core-compat/outcomes.json', import.meta.url), 'utf8'))
 const metaGolden = JSON.parse(await readFile(new URL('./fixtures/core-compat/managed-meta.json', import.meta.url), 'utf8'))
+
+test('guard repairs a parent symlink to a directory without deleting or writing its external target', async t => {
+  const dir = await mkdtemp('/tmp/mbot-parent-link.')
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const workspace = join(dir, 'workspace'), outside = join(dir, 'outside')
+  await mkdir(workspace); await mkdir(outside)
+  await writeFile(join(outside, '001.md'), 'outside-original')
+  await symlink(outside, join(workspace, 'tasks'))
+  guardParent(workspace, 'tasks/001.md')
+  await writeFile(join(workspace, 'tasks/001.md'), 'restored-workspace-file')
+  assert.equal(await readFile(join(outside, '001.md'), 'utf8'), 'outside-original')
+  assert.equal(await readFile(join(workspace, 'tasks/001.md'), 'utf8'), 'restored-workspace-file')
+})
+
+test('raw audit parser accepts consecutive pretty JSON events and rejects incomplete or non-event roots', () => {
+  const events = [{ type: 'tool_result', result: '中文 } [ " \\ text', nested: [{ value: true }] },
+    { type: 'final', reason: { kind: 'completed' }, text: 'done' }]
+  const pretty = events.map(event => JSON.stringify(event, null, 2)).join('\n')
+  assert.deepEqual(parseRawEvents(pretty), events)
+  assert.deepEqual(parseRawEvents(pretty.replace('}\n{', '}{')), events)
+  for (const raw of [pretty.slice(0, -1), '[{"type":"final"}]', '42', '{}', '{"type":"final"}\ngarbage']) {
+    assert.throws(() => parseRawEvents(raw))
+  }
+})
 
 test('locked initialization admits one concurrent creator and preserves an existing partial directory', async t => {
   const dir = await mkdtemp('/tmp/mbot-init-core.')

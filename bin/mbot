@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 // Owner control entry. Model execution retains an explicit temporary Shell bridge.
+import { runHeadless } from '../core/headless/run.js'
+import { readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -50,7 +52,25 @@ async function main() {
     process.stdout.write(`Initialized ${workspace}\n`)
     return
   }
-  if (['run', 'tick', 'dream'].includes(command)) {
+  if (command === 'run' || command === 'tick') {
+    let bot = 'chief', request, task = ''
+    if (command === 'tick') {
+      if (rest.length) throw new Error('usage: mbot tick')
+      request = readFileSync(join(root, 'prompts/tick.md'), 'utf8').replace(/\n+$/u, '')
+    } else {
+      if (!rest.length) throw new Error('usage: mbot run [bot] "request" [--task id]')
+      const values = [...rest]
+      if (values.length === 1 || values[1] === '--task') request = values.shift()
+      else { bot = values.shift(); request = values.shift() }
+      if (!(values.length === 0 || values.length === 2 && values[0] === '--task')) throw new Error('usage: mbot run [bot] "request" [--task id]')
+      task = values[1] || ''
+      if (!request.trim()) throw new Error('request must not be empty')
+    }
+    const result = await runHeadless({ cliWorkspace, frameworkRoot: root, env, bot, request, task, tick: command === 'tick' })
+    process.stdout.write(result.stdout); process.exitCode = result.exitCode
+    return
+  }
+  if (command === 'dream') {
     process.exitCode = await child('bash', [join(root, 'bin/mbot-headless.sh'), ...(cliWorkspace === undefined ? [] : ['-C', cliWorkspace]), command, ...rest], env)
     return
   }

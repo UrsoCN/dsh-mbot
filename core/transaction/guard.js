@@ -1,7 +1,7 @@
 // Pure Node replacement for lib/guard.sh:
 // Symlink-safe parent repair, ignored-file snapshotting, allowed-path verification,
 // HEAD movement detection, board rollback, and lock-inode integrity checks.
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync, appendFileSync } from 'node:fs'
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, appendFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { gitSync, safeRepoPathSync } from '../repo/index.js'
 import { checkBoard, checkBudget } from '../workspace/lint.js'
@@ -48,7 +48,7 @@ export function guardParent(workspace, rel) {
     let info = null
     try { info = lstatSync(current) } catch (error) { if (error.code !== 'ENOENT') throw error }
     if (info && (info.isSymbolicLink() || !info.isDirectory())) {
-      rmSync(current, { force: true })
+      unlinkSync(current)
     }
     mkdirSync(current, { recursive: true })
   }

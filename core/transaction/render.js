@@ -59,10 +59,29 @@ function indentBlock(value) {
 }
 
 export function parseRawEvents(rawText) {
-  const lines = rawText.split('\n').filter(line => line.trim().length > 0)
   const events = []
-  for (const line of lines) {
-    const parsed = JSON.parse(line)
+  let offset = 0
+  while (offset < rawText.length) {
+    while (/[ \t\r\n]/u.test(rawText[offset] ?? '') && offset < rawText.length) offset++
+    if (offset === rawText.length) break
+    if (rawText[offset] !== '{') throw new Error('invalid event')
+    const start = offset
+    let depth = 0, quoted = false, escaped = false
+    for (; offset < rawText.length; offset++) {
+      const char = rawText[offset]
+      if (quoted) {
+        if (escaped) escaped = false
+        else if (char === '\\') escaped = true
+        else if (char === '"') quoted = false
+      } else if (char === '"') quoted = true
+      else if (char === '{' || char === '[') depth++
+      else if (char === '}' || char === ']') {
+        depth--
+        if (depth === 0) { offset++; break }
+      }
+    }
+    if (depth !== 0 || quoted) throw new Error('invalid event')
+    const parsed = JSON.parse(rawText.slice(start, offset))
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || typeof parsed.type !== 'string') {
       throw new Error('invalid event')
     }

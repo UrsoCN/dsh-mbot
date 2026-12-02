@@ -4,6 +4,14 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构 headless run/tick 调用链迁移（2026-12-03）
+
+- 新增 `core/headless/run.js`，CLI run/tick 直接执行 Node 仓库锁、grants/任务选择、固定 boot、官方 DSH headless CLI、超时/进程组收尾、guard/render、原始日志保留、审计提交及故障计数；数据许可不得回退为独立 run。进程组只作生命周期清理，不代表未知写者或文件访问隔离。
+- 删除旧 Shell run/tick 入口和 `lib/schedule.sh`；`lib/run.sh` 与 `bin/mbot-headless.sh` 仅供尚未迁移的 Dreaming。保持 CLI 参数、事务/回滚、外部目录 grants 与失败熔断语义，未改变公开域 reserved 边界。
+- 修复原 Node render parser 对连续多行 JSON 事件的兼容，保留非法/不完整/非事件根拒绝；Node 24.9 的 `rmSync` 删除目录符号链接会报 ERR_FS_EISDIR，guardParent 改用 unlinkSync 删除链接本身，新增外部目标不变的回归。
+- **Node 24.9.0 验证**：类型检查、最终核心 25/25、完整 Bash 64/64、最终 run Runtime 专项 15/15 与四类安装通过（`/tmp/mbot-plugin-install.lEjGgA`）。最终完整 Node 回归 352 项中 350 通过、1 失败、1 真实模型跳过；Worker 恢复因 PID 828758 不可检查而拒绝，事后该 PID 对应仍存活的 Edge，未按退出处理。独立新夹具复跑通过，但原 PID 退出/原现场未变化未获核验，不作为原现场恢复证明，生产写者检查未放宽。
+- 前一次 Node 24.9 完整回归也被 PID 727202 的检查拒绝（349 通过、1 失败、1 跳过），事后确认 PID 不存在，独立专项通过；保留日志 `/tmp/mbot-node-run-node249.log`、`/tmp/mbot-node-run-final-node249.log` 与失败夹具。初次 Node 22 运行只作辅助检查，新增 parser 测试语法错误已修正，不用于支持版本验收；Node 24.9 安装在 `/tmp`，未修改用户 Node 配置。
+
 ### 核心重构初始化调用链迁移（2026-12-03）
 
 - CLI 与 Host `MBotService.execute('mbot', ['init'])` 共用 `initWorkspaceLocked`，生产初始化直接调用 Node 核心；获锁后复核空目录、`.mbot` 内容、锁 inode、规范路径和 Git 归属，模板复制与 Git 初始化/提交继承同一 init.lock 描述符。
