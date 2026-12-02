@@ -861,7 +861,7 @@ export async function runManagedTurn({
   }
 }
 
-function validateSavedCommit({
+async function validateSavedCommit({
   workspace,
   scratch,
   gitDir,
@@ -913,7 +913,7 @@ function validateSavedCommit({
     throw new Error('committed turn metadata does not match saved identity')
   }
   if (scope === 'agent-runtime') {
-    hooks.auditExistingCommit(runtimeRecoveryProof, workspace, head)
+    await hooks.auditExistingCommit(runtimeRecoveryProof, workspace, head)
   }
   return { commit: head, meta: intent.meta }
 }
@@ -1073,7 +1073,7 @@ export async function recoverManagedTurn({
         const limits = loadTurnSettings(scratch)
 
         if (env.MBOT_RECOVERY_CHECK === '1') {
-          const saved = validateSavedCommit({
+          const saved = await validateSavedCommit({
             workspace, scratch, gitDir, ledger, header, scope, runtimeRecoveryProof, hooks,
           })
           if (saved.meta) {
@@ -1093,7 +1093,7 @@ export async function recoverManagedTurn({
 
         let settled = false
         try {
-          const saved = validateSavedCommit({
+          const saved = await validateSavedCommit({
             workspace, scratch, gitDir, ledger, header, scope, runtimeRecoveryProof, hooks,
           })
           if (saved.commit) {

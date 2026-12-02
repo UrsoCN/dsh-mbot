@@ -31,12 +31,42 @@ import { transcriptVisibility } from '../core/maintenance/transcript-source.js'
 import { readDomainView } from '../core/conversation/profile.js'
 import { buildGolden01Repo, addGoldenDomainView } from './fixtures/core-compat/golden-repo.js'
 import { readManagedOutcome, createManagedOutcome } from '../core/transaction/outcome.js'
+import { runRuntimeRecovery } from '../core/transaction/runtime-recovery.js'
 import { computeExecutionFault, computeManagedOutcome, createManagedMeta } from '../plugin/dsh-adapter/turn-outcome.js'
 import { probeHostCapabilities, VERIFIED_DSH_VERSIONS } from '../plugin/dsh-adapter/compat.js'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const golden = JSON.parse(await readFile(new URL('./fixtures/core-compat/outcomes.json', import.meta.url), 'utf8'))
 const metaGolden = JSON.parse(await readFile(new URL('./fixtures/core-compat/managed-meta.json', import.meta.url), 'utf8'))
+
+test('recovery materialization resumes a partial write set and refuses altered derived evidence', async t => {
+  const scratch = await mkdtemp('/tmp/mbot-recovery-core.')
+  t.after(() => rm(scratch, { recursive: true, force: true }))
+  const journal = { schemaVersion: 3, scratch, token: 'private-token', phase: 'abandoned' }
+  const input = { events: [{ seq: 0, type: 'turn/end', data: { reason: { kind: 'completed' } } }],
+    finish: { reason: { kind: 'completed' }, text: '中文 recovery' }, actors: [] }
+  let trusted = false
+  const hooks = { readJournal: async () => journal, privateFile: path => readFile(path, 'utf8'),
+    validateRecoveryProof: async () => { if (!trusted) throw new Error('unverified native proof'); return { input } } }
+  const options = { mode: 'materialize', file: 'proof', workspace: 'workspace' }
+  await assert.rejects(runRuntimeRecovery(options, hooks), /unverified native proof/u)
+  await assert.rejects(readFile(join(scratch, 'runtime-recovery.events.jsonl')), { code: 'ENOENT' })
+  trusted = true
+  // Simulate interruption after the first durable output, then re-enter the same operation.
+  const eventsPath = join(scratch, 'runtime-recovery.events.jsonl')
+  const events = input.events.map(event => JSON.stringify(event) + '\n').join('')
+  await writeFile(eventsPath, events, { mode: 0o600 })
+  await runRuntimeRecovery(options, hooks)
+  const finishPath = join(scratch, 'runtime-recovery.finish.json')
+  const finish = await readFile(finishPath, 'utf8')
+  assert.equal(JSON.parse(finish).text, '中文 recovery')
+  assert.deepEqual(JSON.parse(await readFile(join(scratch, 'runtime-recovery.ledger.json'), 'utf8')), { ...journal, actors: [] })
+  await runRuntimeRecovery(options, hooks)
+  await writeFile(eventsPath, 'altered evidence\n')
+  await assert.rejects(runRuntimeRecovery(options, hooks), /Derived recovery inputs changed/u)
+  assert.equal(await readFile(eventsPath, 'utf8'), 'altered evidence\n')
+  assert.equal(await readFile(finishPath, 'utf8'), finish)
+})
 
 test('managed metadata matches the frozen v1–v6 commit writer, including request IDs and stripped permits', () => {
   for (const { name, input, expected } of metaGolden) {

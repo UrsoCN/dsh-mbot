@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { runtimeRecoveryData } from '../plugin/runtime-recovery-data.js'
 // Host-only NDJSON transaction bridge. One process owns the Bot lock throughout a turn.
 import { buildDomainSnapshot, checkDomainCandidate, readDomainTransaction } from '../core/transaction/domain.js'
 import { runActorControl } from '../plugin/actor-control.js'
@@ -141,15 +142,15 @@ const hooks = {
   },
 
   validateRecoveryProof(proofPath, workspace) {
-    execHelper('bin/turn-runtime-recovery.mjs', ['--validate', proofPath, workspace])
+    return runtimeRecoveryData({ mode: 'validate', file: proofPath, workspace })
   },
 
   materializeRuntimeRecovery(proofPath, workspace) {
-    execHelper('bin/turn-runtime-recovery.mjs', ['--materialize', proofPath, workspace])
+    return runtimeRecoveryData({ mode: 'materialize', file: proofPath, workspace })
   },
 
   auditExistingCommit(proofPath, workspace, commit) {
-    execHelper('bin/turn-runtime-recovery.mjs', ['--audit-existing', proofPath, workspace, commit])
+    return runtimeRecoveryData({ mode: 'audit-existing', file: proofPath, workspace, commit })
   },
 }
 

@@ -4,6 +4,12 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构 Runtime 恢复调用链进程内化（2026-12-02）
+
+- 新增 `core/transaction/runtime-recovery.js`，统一 Runtime recovery 验证后的派生事件/finish/Worker ledger 封存与已提交审计编排；原生证明和旧契约解释由 `plugin/runtime-recovery-data.js` 注入，核心不导入 DSH/Cordis。
+- `bin/mbot-turn` 的 validate/materialize/audit-existing 直接调用核心，`bin/turn-runtime-recovery.mjs` 暂留薄兼容 CLI（含 UTF-8 audit-input）。已提交回合的检查与恢复都显式等待审计完成，再允许结算/清理快照；原 journal、写者扫描和 proof 核验边界保持。
+- 新增派生文件部分写入后重入、未验证证明拒绝写入、篡改派生文件拒绝并保留现场的验收。类型检查和完整串行 Node 回归通过（349 项：348 通过、1 真实模型跳过、0 失败），覆盖 SIGKILL-at-commit/settlement、Worker 修复及域恢复。日志 `/tmp/mbot-recovery-core-test.log`。Bash 回归 64/64、tarball/source/git/web-tarball 四类安装全部通过（`/tmp/mbot-plugin-install.nA9SLA`），`git diff --check` 通过。
+
 ### 核心重构域事务调用链进程内化（2026-12-02）
 
 - 将域候选解析、预算、候选写入/审计核验迁至 `core/conversation/{candidates,budget}.js`，旧 plugin 模块仅重导出；新增 `core/transaction/domain.js` 统一固定快照、域数据命令和同步 guard。
