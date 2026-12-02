@@ -1,7 +1,7 @@
 import { MessageIndex, deliveryReceipt } from './messages.js'
 import { redactValue } from './redact.js'
 import { contextAuditEvent } from './context-state.js'
-import { validateDomainMessage, domainMessageScope } from './domain-message.js'
+import { validateDomainMessage, domainMessageScope } from '../core/conversation/message.js'
 import { proveTurnReceipt, pendingReceipt } from './receipt-proof.js'
 import { isDeepStrictEqual } from 'node:util'
 

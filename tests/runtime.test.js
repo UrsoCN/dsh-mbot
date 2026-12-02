@@ -51,7 +51,7 @@ import { domainOwnership, domainCandidateOwnership, domainCompactionOwnership } 
 import { conversationViewScope } from '../plugin/conversation-view.js'
 import { captureContext } from '../plugin/context-checkpoint.js'
 import { contextSnapshotType, contextHash, contextAuditEvent } from '../plugin/context-state.js'
-import { compactInputType, compactOutputType, summaryPurpose, summarySources, verifyCompactionSources, domainHistoryAuthority, sealCompactionAudit } from '../plugin/compaction-data.js'
+import { compactInputType, compactOutputType, summaryPurpose, summarySources, verifyCompactionSources, domainHistoryAuthority, sealCompactionAudit } from '../core/conversation/compaction.js'
 import { domainCandidateToolSchema, domainToolSchema, registerDomainBotctl } from '../plugin/domain-tools.js'
 import { captureDomainDream } from '../plugin/domain-dream-source.js'
 import { domainDreamRequest, validateDomainDreamPlan } from '../plugin/domain-dream-plan.js'
@@ -5449,7 +5449,7 @@ test('managed manual compact runs under barrier, lock and durable maintenance jo
   const interruptedId = 'compaction-interrupted-test-1'
   const startEvent = agent.session.append('compaction/start', { compactionId: interruptedId, turn: null })
   appendPluginRecord(agent.session, compactInputType, {
-    schemaVersion: 1, mode: 'rejected', policyHash: contextHash((await import('../plugin/compaction-data.js')).summaryPolicy),
+    schemaVersion: 1, mode: 'rejected', policyHash: contextHash((await import('../core/conversation/compaction.js')).summaryPolicy),
     botId: bot.botId, sessionId: agent.id, turn: null, maintenance: true, runId: 'compact-interrupted-1',
     memoryCommit: git(ws, 'rev-parse', 'HEAD'), knowledgeVersion: preCheckpoint.snapshot.knowledge.version,
     compactionId: interruptedId, nativeStartSeq: startEvent.seq,

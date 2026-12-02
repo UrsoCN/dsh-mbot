@@ -55,10 +55,11 @@ const required = [
   "plugin/runtime.js", "plugin/runtime.d.ts", "plugin/ipc.js", "plugin/ipc.d.ts", "plugin/ipc-protocol.js",
   "plugin/turn.d.ts", "plugin/turn-state.js", "plugin/receipt-proof.js",
   "plugin/dsh-adapter/index.js", "plugin/dsh-adapter/turn-outcome.js", "plugin/dsh-adapter/compat.js",
-  "plugin/dsh-adapter/storage.js", "plugin/dsh-adapter/sessions.js", "plugin/dsh-adapter/agents.js", "plugin/dsh-adapter/tools.js",
+  "plugin/dsh-adapter/prompt.js", "plugin/dsh-adapter/storage.js", "plugin/dsh-adapter/sessions.js", "plugin/dsh-adapter/agents.js", "plugin/dsh-adapter/tools.js",
   "core/repo/index.js", "core/repo/lock.js", "core/repo/lock-context.js", "core/repo/batch.js",
   "core/workspace/config.js", "core/workspace/index.js", "core/workspace/lint.js", "core/workspace/redact.js",
   "core/board/index.js", "core/conversation/hash.js", "core/conversation/profile.js",
+  "core/conversation/context.js", "core/conversation/reconcile.js", "core/conversation/compaction.js", "core/conversation/message.js",
   "core/maintenance/index.js", "core/maintenance/archive.js", "core/maintenance/transcript-source.js",
   "core/transaction/outcome.js", "core/transaction/write-proxy.js",
   "core/transaction/state.js", "core/transaction/process.js", "core/transaction/reply-proof.js",
@@ -74,7 +75,7 @@ for (const path of ["bin/mbot", "bin/botctl", "bin/botctl-core.mjs", "bin/mbot-t
   const file = byPath.get(path);
   if (!file || (file.mode & 0o111) === 0) { console.error("Expected executable file:", path); process.exit(1); }
 }
-for (const path of ["bin/turn-snapshot.mjs", "bin/turn-reply.mjs", "bin/turn-state.mjs", "bin/turn-actor.mjs", "bin/turn-receipt.mjs", "bin/turn-runtime-recovery.mjs", "plugin/native-storage.js", "bin/domain-maintenance.mjs", "bin/turn-domain.mjs", "lib/guard.sh"]) {
+for (const path of ["bin/turn-snapshot.mjs", "bin/turn-reply.mjs", "bin/turn-state.mjs", "bin/turn-actor.mjs", "bin/turn-receipt.mjs", "bin/turn-runtime-recovery.mjs", "plugin/native-storage.js", "bin/domain-maintenance.mjs", "bin/turn-domain.mjs", "lib/guard.sh", "plugin/compaction-data.js", "plugin/domain-message.js", "plugin/context.js", "plugin/domain-context.js"]) {
   if (byPath.has(path)) { console.error("Retired helper still packaged:", path); process.exit(1); }
 }
 for (const path of byPath.keys()) {

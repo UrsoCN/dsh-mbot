@@ -4,7 +4,7 @@ import { messageReceipt } from './receipts.js'
 import { conversationForSession } from './conversations.js'
 import { conversationMessageBinding, conversationMessage } from './conversation-messages.js'
 import { isDeepStrictEqual } from 'node:util'
-import { domainMessageScope } from './domain-message.js'
+import { domainMessageScope } from '../core/conversation/message.js'
 
 export function createOwnerMailbox(runtime, agent, options) {
   const state = runtime.states.get(agent)

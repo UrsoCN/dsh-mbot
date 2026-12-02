@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { validateDomainMessage } from './domain-message.js'
+import { validateDomainMessage } from '../core/conversation/message.js'
 
 export function nativeReply(header, events, finish) {
   const end = events.findLast(event => event.type === 'turn/end' && event.data.turn === header.turn)

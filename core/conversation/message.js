@@ -1,8 +1,8 @@
 // Pure envelope proof shared by Host admission and standalone audit helpers.
 // Platform authentication and registry permission checks belong to the caller.
 import { isDeepStrictEqual } from 'node:util'
-import { contextHash } from './context-hash.js'
-import { validateDomainScope } from './domain-contract.js'
+import { contextHash } from './hash.js'
+import { validateDomainScope } from './profile.js'
 
 const scopeKeys = ['botId', 'conversationId', 'conversationKey', 'sessionId', 'visibility', 'accessHash']
 const bindingKeys = ['schemaVersion', ...scopeKeys, 'adapterId', 'senderId', 'replyRoute']

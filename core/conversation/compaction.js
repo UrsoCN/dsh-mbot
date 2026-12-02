@@ -1,9 +1,9 @@
 // Deterministic summary data/proof vocabulary; safe in standalone Node helpers.
 import { isDeepStrictEqual } from 'node:util'
-import { contextHash } from './context-state.js'
-import { applyRedactions } from './reply-proof.js'
-import { validateDomainScope } from './domain-contract.js'
-import { validateDomainMessage } from './domain-message.js'
+import { contextHash } from './hash.js'
+import { applyRedactions } from '../transaction/reply-proof.js'
+import { validateDomainScope } from './profile.js'
+import { validateDomainMessage } from './message.js'
 
 export const compactInputType = 'plugin:mbot/compact-input'
 export const compactOutputType = 'plugin:mbot/compact-output'

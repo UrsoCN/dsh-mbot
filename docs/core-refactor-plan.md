@@ -21,7 +21,7 @@
 1. **跨语言胶水乒乓**：Host（Node）→ spawn Bash（`bin/mbot-turn`、`lib/turn.sh`、`lib/guard.sh`）→ 调 `jq`/`awk`/`flock`/`git` → 再反向 spawn 多个 Node helper（`bin/turn-*.mjs`）。进程启动、FD 锁继承、转义和序列化消耗了大量维护精力与性能（1000 轮 checkpoint 恢复热点经 Git 批处理、事件索引和进程内 outcome 判定提速约 43 倍；此数据不代表完整事务迁移收益，见 [runtime-architecture.md](runtime-architecture.md)）。
 2. **外部写者侦探机制过重**：因为允许外部子进程持环境变量 `MBOT_PERMIT_TOKEN` / `DSH_MBOT_PERMIT_TOKEN` 直接写工作树，恢复时被迫在 [bin/turn-writers.mjs](../bin/turn-writers.mjs) 中做全盘 `/proc/<pid>/environ` 扫描、内核 `boot_id` 核验与进程祖先树追溯，边界脆弱且难以扩展。
 3. **私人主会话与隔离域双轨并行 + 多代契约堆叠**：`context*.js` 与 `domain-context.js`、`compaction*.js` 与 `domain-compact*.js`、`dream.sh` 与 `domain-dream*.js` 大量平行实现，journal 累积到 `v1`–`v6` 六代版本，新能力容易牵动平行执行和多代兼容路径。
-4. **宿主边界防御过重且强耦合分散**：30 余个 `plugin/*.js` 直接散落导入 18 个 `@deepseek-ai/*` peer 包，硬编码锁死 `0.2.2-rc.5`；同时为了支持“不重启 Host 的跨 ABI 原位热重载（HMR）”以及逐字节校验 DSH 内部 `<system-reminder>` 文案（如 [plugin/domain-context.js](../plugin/domain-context.js)），引入了大量高脆性代码。
+4. **宿主边界防御过重且强耦合分散**：30 余个 `plugin/*.js` 直接散落导入 18 个 `@deepseek-ai/*` peer 包，硬编码锁死 `0.2.2-rc.5`；同时为了支持“不重启 Host 的跨 ABI 原位热重载（HMR）”以及逐字节校验 DSH 内部 `<system-reminder>` 文案（如 [plugin/dsh-adapter/prompt.js](../plugin/dsh-adapter/prompt.js)），引入了大量高脆性代码。
 
 ### 1.3 重构目标与不可突破的不变量
 
@@ -101,7 +101,7 @@
   - 私人主会话（`owner-private`）= 拥有完整 `AGENTS.md` + `SOUL.md` + `MEMORY.md` + `BOARD.md` + `tasks/` + 全量工具策略的内置 Conversation。
   - 隔离域（群聊 / 其他用户 / peer）= 显式绑定 `memory/conversations/<id>/VIEW.json` 与受限工具/候选策略的 Conversation。
 - **合并平行模块**：
-  - `context.js` + `domain-context.js` → `core/conversation/context.js` + `plugin/runtime/prompt.js`
+  - `context.js` + `domain-context.js` → `core/conversation/{context,reconcile}.js` + `plugin/dsh-adapter/prompt.js`
   - `compaction*.js` + `domain-compact*.js` → `core/maintenance/compaction.js`
   - `lib/dream.sh` + `domain-dream*.js` → `core/maintenance/dream.js`
   - `tools.js` + `domain-tools.js` → 统一工具注册器（按 Conversation 权限策略动态投影可用动作）
@@ -115,7 +115,7 @@
   - 移除 `plugin/runtime-cells.js` 与 `plugin/gate-driver.js` 中的 ABI 1→2 原位升级与跨 ESM realm 驱动切换逻辑；无 cell 旧闸门当前本就拒绝接管，不继续开发该能力。
   - 插件卸载/停用时只保证两件事：① 立即拒绝新业务准入并保留消息在原生 Inbox；② 等待在途回合与审计 flush 干净后释放资源。Agent 仍存活时保留关闭的准入闸门。代码更新以重启 DSH 为支持路径；阶段切换前验证既有 Bot、原 Session、未结算事务和 Inbox 的恢复。
 - **去除宿主内部文案的逐字节断言**：
-  - 将 [plugin/domain-context.js](../plugin/domain-context.js) 中硬编码匹配 DSH rc.5 英文 `<system-reminder>` 前缀文案的检查，在上游提供完整来源语义后改为**结构化边界检查**（验证 `message.source.kind`、发送者身份、工具白名单、知识版本 hash 与已审计事件集合）。
+  - 将 [plugin/dsh-adapter/prompt.js](../plugin/dsh-adapter/prompt.js) 中硬编码匹配 DSH rc.5 英文 `<system-reminder>` 前缀文案的检查，在上游提供完整来源语义后改为**结构化边界检查**（验证 `message.source.kind`、发送者身份、工具白名单、知识版本 hash 与已审计事件集合）。
   - 同进程受信任插件边界遵循“防御误配置与数据串域”，不伪装成对抗恶意宿主代码的沙箱。
 
 ### 3.5 收口 `plugin/dsh-adapter/` 与优化工具/生态入口
@@ -148,7 +148,7 @@
 | `bin/botctl`, `bin/mbot` | **`bin/botctl` 已改写为纯 Node**；`bin/mbot` 管理命令已迁，Dreaming 待迁 | 薄 CLI 入口，`bin/botctl` 直接 `import` `core/` 或走 `HostWriteProxy` socket |
 | `bin/mbot-turn`, `bin/mbot-maintenance`, `bin/turn-*.mjs`, `bin/context-checkpoint.mjs`, `bin/conversation-view.mjs`, `bin/domain-maintenance.mjs`, `bin/dream-source.mjs` | **全部吸收后删除** | 原本全是 Bash 反向调 Node 的胶水脚本，迁入 `core/` 后不再需要独立子进程入口 |
 | `bin/botctl-migrate.mjs`, `plugin/readonly-migration.js` | **归档或移至独立工具** | 仅服务历史只读旧 Host 迁移，不留在主干运行时 |
-| `plugin/context*.js` + `plugin/domain-context.js` + `plugin/domain-view.js` + `plugin/domain-budget.js` | **合并精简** | `core/conversation/` + `plugin/runtime/prompt.js` |
+| `plugin/context*.js` + `plugin/domain-context.js` + `plugin/domain-view.js` + `plugin/domain-budget.js` | **合并精简** | `core/conversation/` + `plugin/dsh-adapter/prompt.js` |
 | `plugin/compaction*.js` + `plugin/domain-compact*.js` | **合并精简** | `core/maintenance/compaction.js` + `plugin/dsh-adapter/compaction.js` |
 | `plugin/domain-dream*.js` + `plugin/domain-maintenance*.js` + `plugin/maintenance-*.js` | **合并精简** | `core/maintenance/` |
 | `plugin/runtime-cells.js` + `plugin/gate-driver.js` | **大幅瘦身** | 去掉 ABI 1→2 原位升级，简化为单版 Gate |
@@ -183,7 +183,7 @@
 ### Phase 3 · 统一 Conversation 与维护（尚未合流）
 
 - 固定快照完整性校验已由 Node turn-engine 执行，回合回复与 context/candidate/compaction 封存直接在 `bin/mbot-turn` 的受锁事务内调用核心/Host 证明函数；删除无生产调用者的 snapshot/reply/state/actor/receipt/runtime-recovery CLI helper，测试与 benchmark 直接调用生产核心/Host 证明接口。其余兼容 helper 与写者归属验收仍继续推进。
-- 域视图与契约函数已迁入 `core/conversation/profile.js`；`ConversationProfile` 已绑定 Session/上下文 schema、工具模式与维护身份，知识读/缓存已由 `core/conversation/knowledge.js` 共享；`plugin/conversation-tools.js` 统一私人/域/Worker 工具注册、审批和执行生命周期，固定 argv 与结果处理由核心提供，原生声明及各 scope 能力保持独立。固定私人/域/Worker 提示段与 turn 元数据投影已共用 `core/conversation/context.js`；原生上下文编排与 Dreaming/compaction 维护算法仍待合流，不能把描述符接线视为整个管道完成。
+- 域视图与契约函数已迁入 `core/conversation/profile.js`；`ConversationProfile` 已绑定 Session/上下文 schema、工具模式与维护身份，知识读/缓存已由 `core/conversation/knowledge.js` 共享；`plugin/conversation-tools.js` 统一私人/域/Worker 工具注册、审批和执行生命周期，固定 argv 与结果处理由核心提供，原生声明及各 scope 能力保持独立。固定私人/域/Worker 提示段、turn 元数据和域 presentation 共用 `core/conversation/context.js`，surface 替换与知识变更后的摘要退役统一由 `core/conversation/reconcile.js` 规划；`dsh-adapter/prompt.js` 合并旧 context/domain-context 桥，持有原生 cut/消息与工具校验及 append 操作。摘要来源选择/归属/渲染/封存证明和域信封已分别进入 `core/conversation/{compaction,message}.js`，Host/事务桥调用者直调，旧实现删除；原生来源文案检查继续等待上游完整语义。Dreaming 与独立 compact 的维护流程仍待合流，不能把这些共享算法视为整个维护管道完成。
 - `core/maintenance/index.js` 提供 transcript 归档、GC 与配置编辑；配置编辑接入管理服务；归档/恢复/GC 接入 maintain CLI、Host IPC 与私人聊天命令，完整配置 UI 仍待交付。维护写入必须拒绝未结算 turn/维护 journal；归档须保留原始域归属及 Dreaming 消费偏移，不修改旧审计。
 - 核心归档已持久封存计划与精确 blob 写集，重推报告/目标 tree/提交意图；支持部分移动及已提交中断的单次恢复，未知修改拒绝保留。正式入口/Native 维护屏障已接通。实际版本 CLI 冻结的 0.1/rc.1/dev Git bundle 已完成当前原生私人/域回合 → compact/Dreaming → 归档/GC → Runtime 重载 → 同 Session 继续回合/域候选消费联合验收；私人分支含真实 CLI 部分移动/已提交未结算 SIGKILL 与 Host 单次恢复，旧 Git 审计/原生 checkpoint/回复目标/摘要来源/cursor 保持可验证。额外域仅内部 fixture，不开放准入；这不替代后续所有写者与 Host 完整进程交接验收。
 

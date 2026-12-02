@@ -38,7 +38,7 @@ import { sealContextAudit } from '../plugin/context-audit.js'
 import { recoveryInput, journalDigest, validateRecoveryProof } from '../plugin/recovery-proof.js'
 import { verifyRecoveryAudit } from '../plugin/recovery-audit.js'
 import { conversationMessageBinding, conversationMessage, validateConversationMessage } from '../plugin/conversation-messages.js'
-import { validateDomainMessage } from '../plugin/domain-message.js'
+import { validateDomainMessage } from '../core/conversation/message.js'
 import { MessageIndex } from '../plugin/messages.js'
 import { processStart, currentBootId } from '../plugin/recovery.js'
 
@@ -1824,6 +1824,39 @@ test('recovery refuses a surviving permit process and succeeds after it settles'
   }
 })
 
+// Preserve the exact refusal scene and retry the public API only after the
+// reported process has exited. This does not treat a live unreadable writer as
+// quiescent, nor replace the original fixture with a new successful scene.
+async function recoverDataAfterExitedScan(ctx, botId, workspace) {
+  const journal = join(workspace, '.mbot/runs/active-turn.json')
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex')
+  const journalHash = async () => {
+    try { return digest(await readFile(journal)) }
+    catch (error) { if (error.code === 'ENOENT') return null; throw error }
+  }
+  const before = { head: git(workspace, 'rev-parse', 'HEAD'), status: git(workspace, 'status', '--porcelain'),
+    journal: await journalHash() }
+  for (let attempt = 0; ; attempt++) {
+    try { return await ctx.mbot.recoverTurn({ botId }) }
+    catch (error) {
+      const pid = /Cannot inspect possible writer pid (\d+)/u.exec(error.message)?.[1]
+      if (!pid || attempt >= 3) throw error
+      let gone = false
+      for (let observation = 0; observation < 25; observation++) {
+        try {
+          const stat = await readFile(`/proc/${pid}/stat`, 'utf8')
+          if (stat.slice(stat.lastIndexOf(')') + 2).split(/\s+/u)[0] === 'Z') { gone = true; break }
+        } catch (inspection) { if (inspection.code === 'ENOENT') { gone = true; break }; throw error }
+        await delay(20)
+      }
+      if (!gone) throw error
+      assert.equal(git(workspace, 'rev-parse', 'HEAD'), before.head)
+      assert.equal(git(workspace, 'status', '--porcelain'), before.status)
+      assert.equal(await journalHash(), before.journal)
+    }
+  }
+}
+
 test('recovery preserves evidence when private snapshot, journal or lock identity is invalid', async t => {
   const { ctx, ws, owner } = await app(t)
   await configEditor(ctx, owner, ws)
@@ -1837,7 +1870,7 @@ test('recovery preserves evidence when private snapshot, journal or lock identit
   t.after(() => rm(record.scratch, { recursive: true, force: true }))
   const base = git(ws, 'rev-parse', 'HEAD')
   await writeFile(journal, JSON.stringify({ ...record, turn: record.turn + 1 }))
-  await assert.rejects(ctx.mbot.recoverTurn({ botId: bot.botId }), /does not match/u)
+  await assert.rejects(recoverDataAfterExitedScan(ctx, bot.botId, ws), /does not match/u)
   await writeFile(journal, text)
   const saved = join(record.scratch, 'ignored/.mbot')
   const backup = join(record.scratch, 'ignored-mbot-backup')
@@ -1846,22 +1879,22 @@ test('recovery preserves evidence when private snapshot, journal or lock identit
   await writeFile(join(outside, 'marker'), 'untouched\n')
   await rename(saved, backup)
   await symlink(outside, saved)
-  try { await assert.rejects(ctx.mbot.recoverTurn({ botId: bot.botId }), /unsafe.*snapshot|unsafe.*ancestor/iu) }
+  try { await assert.rejects(recoverDataAfterExitedScan(ctx, bot.botId, ws), /unsafe.*snapshot|unsafe.*ancestor/iu) }
   finally { await rm(saved); await rename(backup, saved) }
   assert.equal(await readFile(join(outside, 'marker'), 'utf8'), 'untouched\n')
   const settings = join(record.scratch, 'settings')
   const limits = await readFile(settings, 'utf8')
   await writeFile(settings, limits.split('\n').slice(1).join('\n'))
-  await assert.rejects(ctx.mbot.recoverTurn({ botId: bot.botId }), /missing saved turn limit/u)
+  await assert.rejects(recoverDataAfterExitedScan(ctx, bot.botId, ws), /missing saved turn limit/u)
   await writeFile(settings, limits)
   const lock = join(ws, '.mbot/botctl.lock')
   await rename(lock, `${lock}.original`)
   await writeFile(lock, '')
-  try { await assert.rejects(ctx.mbot.recoverTurn({ botId: bot.botId }), /lock identity changed/u) }
+  try { await assert.rejects(recoverDataAfterExitedScan(ctx, bot.botId, ws), /lock identity changed/u) }
   finally { await rm(lock); await rename(`${lock}.original`, lock) }
   assert.equal(git(ws, 'rev-parse', 'HEAD'), base)
   assert.equal(await readFile(journal, 'utf8'), text)
-  assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).success, false)
+  assert.equal((await recoverDataAfterExitedScan(ctx, bot.botId, ws)).success, false)
 })
 
 const recoveryOutcomeCases = ['completed', 'cancelled', 'failed'].flatMap(outcome => ['commit', 'receipt'].map(crashAt => ({ outcome, crashAt })))
@@ -1925,7 +1958,7 @@ for (const { outcome, crashAt } of recoveryOutcomeCases) {
       await amendMeta(data)
     } else if (outcome === 'cancelled' && crashAt === 'commit') {
       await amendMeta({ ...JSON.parse(savedMeta), failure_count_effect: 'reset' })
-      await assert.rejects(ctx.mbot.recoverTurn({ botId: bot.botId }), /invalid managed outcome/u)
+      await assert.rejects(recoverDataAfterExitedScan(ctx, bot.botId, ws), /invalid managed outcome/u)
       assert.equal(await readFile(join(ws, '.mbot/failures'), 'utf8'), '2\n')
       const missing = JSON.parse(savedMeta)
       delete missing.outcome
@@ -1933,7 +1966,7 @@ for (const { outcome, crashAt } of recoveryOutcomeCases) {
       delete missing.runtime.outcome_schema_version
       delete missing.runtime.execution_fault
       await amendMeta(missing)
-      await assert.rejects(ctx.mbot.recoverTurn({ botId: bot.botId }), /invalid managed outcome/u)
+      await assert.rejects(recoverDataAfterExitedScan(ctx, bot.botId, ws), /invalid managed outcome/u)
       assert.equal(await readFile(join(ws, '.mbot/failures'), 'utf8'), '2\n')
       await amendMeta(JSON.parse(savedMeta))
     }
@@ -1942,11 +1975,11 @@ for (const { outcome, crashAt } of recoveryOutcomeCases) {
       git(ws, 'add', 'human-work')
       git(ws, 'commit', '-m', 'fixture: later human commit')
       const later = git(ws, 'rev-parse', 'HEAD')
-      await assert.rejects(ctx.mbot.recoverTurn({ botId: bot.botId }), /HEAD does not match/u)
+      await assert.rejects(recoverDataAfterExitedScan(ctx, bot.botId, ws), /HEAD does not match/u)
       assert.equal(git(ws, 'rev-parse', 'HEAD'), later)
       git(ws, 'reset', '--hard', head)
     }
-    const recovered = await ctx.mbot.recoverTurn({ botId: bot.botId })
+    const recovered = await recoverDataAfterExitedScan(ctx, bot.botId, ws)
     assert.equal(recovered.alreadyCommitted, true)
     assert.equal(recovered.success, outcome === 'completed')
     assert.equal(recovered.outcome, outcome === 'legacy' ? 'failed' : outcome)
@@ -1954,7 +1987,7 @@ for (const { outcome, crashAt } of recoveryOutcomeCases) {
     const expectedFailures = outcome === 'completed' ? '0\n' : outcome === 'cancelled' ? '2\n' : '3\n'
     assert.equal(await readFile(join(ws, '.mbot/failures'), 'utf8'), expectedFailures)
     assert.ok(await readFile(join(ws, '.mbot/PAUSED'), 'utf8'))
-    assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).needed, false)
+    assert.equal((await recoverDataAfterExitedScan(ctx, bot.botId, ws)).needed, false)
     assert.equal(await readFile(join(ws, '.mbot/failures'), 'utf8'), expectedFailures)
     assert.equal(git(ws, 'status', '--porcelain'), '')
   })

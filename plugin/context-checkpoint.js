@@ -2,7 +2,7 @@ import { conversationContextFields, validateProfileSnapshot } from '../core/conv
 import { appendPluginRecord, foldSurface } from '@deepseek-ai/dsh-session'
 import { contextSnapshotType, contextHash, contextReferences, verifyContextCut, validateKnowledge } from './context-state.js'
 import { verifyWorkerAudit } from './worker-recovery-proof.js'
-import { verifyCompactionSources, sealCompactionAudit, compactInputType, compactOutputType, domainHistoryAuthority } from './compaction-data.js'
+import { verifyCompactionSources, sealCompactionAudit, compactInputType, compactOutputType, domainHistoryAuthority } from '../core/conversation/compaction.js'
 import { readContextEvidence } from './context-restore.js'
 import { conversationForSession } from './conversations.js'
 import { conversationViewScope } from './conversation-view.js'

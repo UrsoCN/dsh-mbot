@@ -2,11 +2,10 @@ import { archiveJournalPath } from '../core/maintenance/archive.js'
 import { parkAgentMessages } from './dsh-adapter/agents.js'
 // Agent-owned gate driver & ABI migration layer.
 // Gates outlive Runtime module reloads via the shared Agent-keyed cell registry.
-import { botSections, reconcileContext, turnContext } from './context.js'
+import { botSections, reconcileContext, turnContext, domainPresentation, maskForeignDomainContexts, validateDomainStep, validateDomainSurface } from './dsh-adapter/prompt.js'
 import { operationalSource } from './messages.js'
 import { managedCompaction } from './compaction.js'
 import { runtimeCells as cells, gateSchemaVersion } from './runtime-cells.js'
-import { domainPresentation, maskForeignDomainContexts, validateDomainStep, validateDomainSurface } from './domain-context.js'
 import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'

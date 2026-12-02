@@ -5,7 +5,7 @@ import { contextGit, createGitBatchReader, sealContextAudit } from './context-au
 import { verifyRecoveryAudit } from './recovery-audit.js'
 import { readJournal } from './recovery-proof.js'
 import { validateDomainScope } from './domain-contract.js'
-import { domainHistoryAuthority, verifyCompactionSources, compactInputType } from './compaction-data.js'
+import { domainHistoryAuthority, verifyCompactionSources, compactInputType } from '../core/conversation/compaction.js'
 import { readDomainCompactAudits } from './domain-compact-audit.js'
 import { readMaintenanceJournal } from './maintenance-journal.js'
 

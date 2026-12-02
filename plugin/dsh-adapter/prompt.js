@@ -1,20 +1,17 @@
+// Native prompt adapter: source/tool authority and fresh-cut append operations
+// stay in Host; every conversation uses the shared core reconciliation planner.
 import { isDeepStrictEqual } from 'node:util'
-import { domainSections } from '../core/conversation/context.js'
-export { domainSections } from '../core/conversation/context.js'
-import { validateDomainMessage } from './domain-message.js'
-import { domainSchema } from './domain-tools.js'
-import { contextHash } from './context-hash.js'
-import { isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
+import { createSystemMessage, createUserMessage, isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import { deriveEventMessage } from '@deepseek-ai/dsh-session'
-import { validateDomainSummary } from './compaction-data.js'
+import { planContextReplacements } from '../../core/conversation/reconcile.js'
+import { conversationSections as botSections, turnContext, domainSections } from '../../core/conversation/context.js'
+export { conversationSections as botSections, turnContext, domainSections } from '../../core/conversation/context.js'
+import { validateDomainMessage } from '../../core/conversation/message.js'
+import { contextHash } from '../../core/conversation/hash.js'
+import { validateDomainSummary } from '../../core/conversation/compaction.js'
+import { domainSchema } from '../domain-tools.js'
 
-export function domainPresentation(assembled, snapshot, turnText) {
-  const sections = domainSections(snapshot), names = new Set(sections.map(item => item.name))
-  // Preserve omission/complete-provider failures for final assembly validation.
-  return { sections: assembled.sections.filter(item => names.has(item.name)).map(item => sections.find(expected => expected.name === item.name)),
-    contexts: assembled.contexts.filter(item => item.name === 'mbot:turn').map(() => ({ name: 'mbot:turn', text: turnText, interpolate: false })),
-    variables: {} }
-}
+export { domainPresentation } from '../../core/conversation/context.js'
 
 export function maskForeignDomainContexts(ctx, cell, assembled) {
   cell.domainContextMasks ??= new Map()
@@ -112,5 +109,32 @@ export function validateDomainRequest(options, state, turnText) {
     || !isDeepStrictEqual(options.messages, session.deriveMessages()) || !isDeepStrictEqual(options.tools, [schema])
     || !isDeepStrictEqual(options.toolHistory, { tools: [schema], updates: [] })) {
     throw new Error('Domain model request changed its native messages or tool declarations')
+  }
+}
+
+/** Retire model-visible owned snapshots using logged surface operations only. */
+export async function reconcileContext(ctx, agent, assembly, record, signal) {
+  const { renderPrompt } = await import('@deepseek-ai/dsh-system-prompt')
+  const rendered = renderPrompt(assembly)
+  const expected = botSections(record.lease.snapshot, { worker: record.worker === true })
+  if (record.lease.snapshot.conversation) validateDomainAssembly(assembly, record.lease.snapshot, turnContext(record))
+  for (const section of expected) {
+    if (!assembly.sections.some(candidate => candidate.name === section.name && candidate.text === section.text)) {
+      throw new Error('MBot context was replaced or suppressed by another prompt provider')
+    }
+  }
+  for (;;) {
+    signal.throwIfAborted()
+    const surface = await ctx.sessionQuery.readSurface(agent.id)
+    // Inbox notifications can race this asynchronous read. Append against a fresh cut.
+    if ((surface.capturedThroughSeq ?? -1) !== agent.session.seq - 1) continue
+    const replacements = planContextReplacements({ events: surface.events, rendered, snapshot: record.lease.snapshot,
+      turnText: turnContext(record) })
+    const updates = replacements.map(item => [item.type, item.type === 'system/message'
+      ? { turn: record.turn, step: record.step, message: createSystemMessage(item.text) }
+      : createUserMessage({ content: [{ type: 'text', text: item.text }], source: item.source }),
+    { surfaceOp: { op: 'replace', startSeq: item.seq, endSeq: item.seq }, sourceEventSeqs: [item.seq] }])
+    if (updates.length) agent.session.append(updates)
+    return updates.length > 0
   }
 }

@@ -1,7 +1,7 @@
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { authorizeConversationSource } from './conversations.js'
 import { conversationViewScope } from './conversation-view.js'
-import { domainMessageBinding, domainEnvelope, validateDomainMessage } from './domain-message.js'
+import { domainMessageBinding, domainEnvelope, validateDomainMessage } from '../core/conversation/message.js'
 
 export function conversationMessageBinding(registration, attestation) {
   const record = authorizeConversationSource(registration, attestation)

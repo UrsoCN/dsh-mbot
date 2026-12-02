@@ -4,6 +4,13 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构统一上下文规划与摘要证明算法（2026-12-03）
+
+- `core/conversation/reconcile.js` 统一私人/Worker/域原生 surface 的系统提示更新、旧上下文快照替换和知识版本变化后的摘要退役；域 presentation 并入共享 context。旧私人 context 与 domain-context Host 桥合并为 `dsh-adapter/prompt.js`，仍持有最新原生 cut、scoped context masks、消息/工具来源校验与 append 操作；普通最终模型请求只校验、不改写，上游未提供完整来源语义的文案检查继续保留。
+- 摘要来源范围/发送者归属/复用/渲染/退役/原生括号与 replacement 封存算法迁入 `core/conversation/compaction.js`，域消息信封与正文指纹算法迁入 `core/conversation/message.js`。所有 Host、事务桥与测试调用者直接使用核心；删除四个旧 context/domain-context/compaction-data/domain-message 实现文件。核心无 Host/SDK 反向依赖，安装检查要求新资源并拒绝旧文件入包；独立 Dreaming/compact 维护流程及统一 journal 仍在 TODO。
+- **Node 24.9.0 验证**：最终插件完整 99/99 通过（`/tmp/mbot-context-prompt-plugin-final249.log`），最终原生/域/历史归档/checkpoint 专项 13/13（`/tmp/mbot-context-prompt-recovery-final249.log`），Bash 64/64、类型、四类安装（`/tmp/mbot-plugin-install.YA6nhY`）、文档源码链接及 `git diff --check` 通过。安装包真实 GUI 验证摘要来源、Git checkpoint、重载与 standalone 维护闸门（`/tmp/mbot-gui-compaction.jJfXBM`、`/tmp/mbot-context-prompt-gui249.log`）；沿用已验证的双语 Continue 与真实 composer focus，未改产品流程。
+- 完整回归三次分别为 387 项中 385/385/384 通过、1/1/2 失败、每次 1 真实模型跳过；失败均为 `/proc` 保守拒绝 PID 2161360、2189544、2266589、2297534，未放宽生产检查。事后这些 PID 已不存在，不能证明已清理的原 fixture 恢复成功。最后将私人快照/outcome 与 checkpoint 测试的遗漏调用接入原场景重试：只在准确 PID 已退出/内核 zombie、HEAD/工作树/journal 保持不变时重走公开 API，原本期望的许可进程/缺失限额/单次结算断言保留。辅助函数首次假定二次查询仍有 journal，被测试发现并修正为记录明确 absent；最终相关文件/专项通过，但不把补跑作为前三次完整回归通过。日志 `/tmp/mbot-context-core-full249.log`、`/tmp/mbot-context-prompt-final-full249.log`、`/tmp/mbot-context-prompt-serial-full249.log` 保留，环境间歇拒绝待办继续保留。
+
 ### 核心重构历史归档/GC 联合验收（2026-12-03）
 
 - 冻结实际版本 CLI 生成的 0.1/rc.1/dev Git bundle，当前 Host 直接 clone/import，不重新 init。每版私人原生 Inbox 回合、checkpoint/回复封存、手动 compact 后，通过真实 `mbot maintain` CLI 注入 SIGKILL（0.1/dev 部分 rename；rc.1 已提交未结算），GC 在未恢复时拒绝；Host `recover-archive` 补原计划，重复恢复无新提交。归档/GC 后可达旧 metadata blob、checkpoint、回复 ID/目标/正文保持一致，Runtime 重载不调用模型，同一 Session 继续回合且知识 epoch 不变；人类自定义文档与冻结 bundle hash 保留。

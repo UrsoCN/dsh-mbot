@@ -6,7 +6,7 @@ import { readDomainView } from './domain-view.js'
 import { readContextEvidence } from './context-restore.js'
 import { verifyNativeContextCuts } from './native-context.js'
 import { nativeCut } from './domain-dream-source.js'
-import { sealCompactionAudit, verifyCompactionSources, domainHistoryAuthority } from './compaction-data.js'
+import { sealCompactionAudit, verifyCompactionSources, domainHistoryAuthority } from '../core/conversation/compaction.js'
 
 export const domainCompactResultType = 'plugin:mbot/domain-compact-result'
 export const compactReportPath = (scope, id) => `memory/conversations/${scope.conversationId}/${id}.compact.json`
