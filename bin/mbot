@@ -1,34 +1,75 @@
-#!/usr/bin/env bash
-set -Eeuo pipefail
-shopt -s nullglob globstar
-umask 077
-MBOT_ROOT=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd -P)
-source "$MBOT_ROOT/lib/config.sh"
-source "$MBOT_ROOT/lib/shell-permit.sh"
-mbot_import_shell_permit
-source "$MBOT_ROOT/lib/ws.sh"
-source "$MBOT_ROOT/lib/lint.sh"
-source "$MBOT_ROOT/lib/guard.sh"
-source "$MBOT_ROOT/lib/render.sh"
-source "$MBOT_ROOT/lib/run.sh"
-source "$MBOT_ROOT/lib/dream.sh"
-source "$MBOT_ROOT/lib/schedule.sh"
-source "$MBOT_ROOT/lib/ops.sh"
-source "$MBOT_ROOT/lib/permit.sh"
-if [[ ${1:-} == -C ]]; then
-  [[ $# -ge 2 && -n $2 ]] || { mbot_error '-C requires a directory'; exit 2; }
-  MBOT_CLI_WS=$2; shift 2
-fi
-case ${1:---help} in
-  -h|--help) printf 'Usage: mbot [-C dir] init [dir]\n       mbot [-C dir] run [bot] "request" [--task id]\n       mbot [-C dir] tick|archive|dream|status|pause [reason]|resume|recover\n' ;;
-  init) shift; mbot_init "$@" ;;
-  recover) shift; [[ $# == 0 ]] || { mbot_error 'usage: mbot recover'; exit 2; }; mbot_select_workspace; "$MBOT_ROOT/bin/mbot-turn" -C "$MBOT_WS" --recover ;;
-  run|tick|archive|dream|status|pause|resume)
-    command=$1; shift
-    if [[ ( $command == run || $command == tick || $command == archive || $command == dream ) && -v MBOT_RUN_ID ]]; then mbot_error "nested mbot $command is forbidden (MBOT_RUN_ID is set)"; exit 1; fi
-    mbot_load_workspace
-    [[ ! -v MBOT_PERMIT_TOKEN ]] || mbot_check_permit 0
-    [[ ! -v MBOT_DOMAIN_SCRATCH ]] || { mbot_error 'domain permits cannot invoke owner controls'; exit 1; }
-    "mbot_$command" "$@" ;;
-  *) mbot_error "unknown command: $1 (use --help)"; exit 2 ;;
-esac
+#!/usr/bin/env node
+// Owner control entry. Model execution retains an explicit temporary Shell bridge.
+import { spawn } from 'node:child_process'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { loadWorkspace, selectWorkspace } from '../core/workspace/index.js'
+import { verifyPermit } from '../core/transaction/botctl-exec.js'
+import { archiveHeadless, headlessStatus, pauseHeadless, resumeHeadless } from '../core/headless/control.js'
+
+process.umask(0o077)
+const root = dirname(dirname(fileURLToPath(import.meta.url)))
+const defined = (env, key) => Object.hasOwn(env, key) && env[key] !== undefined
+const usage = 'Usage: mbot [-C dir] init [dir]\n       mbot [-C dir] run [bot] "request" [--task id]\n       mbot [-C dir] tick|archive|dream|status|pause [reason]|resume|recover\n'
+
+async function child(program, args, env) {
+  const processChild = spawn(program, args, { stdio: 'inherit', env })
+  const forward = signal => processChild.kill(signal)
+  const interrupt = () => forward('SIGINT'), terminate = () => forward('SIGTERM')
+  process.on('SIGINT', interrupt); process.on('SIGTERM', terminate)
+  try {
+    return await new Promise((resolve, reject) => {
+      processChild.once('error', reject)
+      processChild.once('exit', (code, signal) => resolve(code ?? (signal === 'SIGINT' ? 130 : 143)))
+    })
+  } finally { process.off('SIGINT', interrupt); process.off('SIGTERM', terminate) }
+}
+
+async function main() {
+  const args = process.argv.slice(2), env = { ...process.env }
+  const keys = ['RUN_ID', 'PERMIT_TOKEN', 'WS']
+  if (keys.some(key => defined(env, `DSH_MBOT_${key}`))) {
+    if (!keys.every(key => defined(env, `DSH_MBOT_${key}`))) throw new Error('incomplete managed shell identity')
+    for (const key of keys) {
+      const value = env[`DSH_MBOT_${key}`]
+      if (defined(env, `MBOT_${key}`) && env[`MBOT_${key}`] !== value) throw new Error('conflicting managed shell identity')
+      env[`MBOT_${key}`] = value
+    }
+  }
+  let cliWorkspace
+  if (args[0] === '-C') {
+    if (!args[1]) { process.exitCode = 2; throw new Error('-C requires a directory') }
+    cliWorkspace = args[1]; args.splice(0, 2)
+  }
+  const [command = '--help', ...rest] = args
+  if (command === '--help' || command === '-h') { process.stdout.write(usage); return }
+  if (['init', 'run', 'tick', 'dream'].includes(command)) {
+    process.exitCode = await child('bash', [join(root, 'bin/mbot-headless.sh'), ...(cliWorkspace === undefined ? [] : ['-C', cliWorkspace]), command, ...rest], env)
+    return
+  }
+  if (command === 'recover') {
+    if (rest.length) { process.exitCode = 2; throw new Error('usage: mbot recover') }
+    const workspace = selectWorkspace({ cliWorkspace, frameworkRoot: root, env })
+    process.exitCode = await child(process.execPath, [join(root, 'bin/mbot-turn'), '-C', workspace, '--recover'], env)
+    return
+  }
+  if (!['status', 'pause', 'resume', 'archive'].includes(command)) { process.exitCode = 2; throw new Error(`unknown command: ${command} (use --help)`) }
+  if (defined(env, 'MBOT_RUN_ID') && ['pause', 'resume', 'archive'].includes(command)) {
+    throw new Error(command === 'archive' ? 'nested mbot archive is forbidden (MBOT_RUN_ID is set)' : 'Bots must not call mbot pause/resume')
+  }
+  const { workspace, config } = loadWorkspace({ cliWorkspace, frameworkRoot: root, env })
+  if (defined(env, 'MBOT_PERMIT_TOKEN')) {
+    try { await verifyPermit(workspace, { runId: env.MBOT_RUN_ID, token: env.MBOT_PERMIT_TOKEN }, false, env) }
+    catch (error) { if (error.message === 'DOMAIN_DELEGATE') throw new Error('domain permits cannot invoke owner controls'); throw error }
+  }
+  if (rest.length > (command === 'pause' ? 1 : 0)) throw new Error(`usage: mbot ${command}${command === 'pause' ? ' [reason]' : ''}`)
+  const output = command === 'status' ? headlessStatus(workspace, config)
+    : command === 'pause' ? pauseHeadless(workspace, rest[0])
+    : command === 'resume' ? await resumeHeadless(workspace, { env })
+    : await archiveHeadless(workspace, { env })
+  process.stdout.write(output)
+}
+await main().catch(error => {
+  process.stderr.write(`mbot: ${error.message}\n`)
+  process.exitCode ||= 1
+})

@@ -28,39 +28,3 @@ mbot_tick() {
   [[ $# == 0 ]] || { mbot_error 'usage: mbot tick'; return 1; }
   mbot_execute run chief "$(cat "$MBOT_ROOT/prompts/tick.md")" '' tick
 }
-mbot_archive_files() {
-  local month=$1 id temp
-  shift
-  mkdir -p -- "$MBOT_WS/tasks/archive/$month"
-  for id in "$@"; do mv -- "$MBOT_WS/tasks/$id.md" "$MBOT_WS/tasks/archive/$month/$id.md"; done
-  temp=$(mktemp "$MBOT_WS/.mbot/board.XXXXXX")
-  awk -F '|' 'function trim(s){gsub(/^[ \t]+|[ \t]+$/, "", s);return s} NF==7 && trim($3)=="done" {next} {print}' "$MBOT_WS/BOARD.md" > "$temp"
-  mv -- "$temp" "$MBOT_WS/BOARD.md"
-  mbot_board_check
-}
-mbot_archive() {
-  [[ ! -v MBOT_RUN_ID ]] || { mbot_error 'nested mbot archive is forbidden'; return 1; }
-  [[ $# == 0 ]] || { mbot_error 'usage: mbot archive'; return 1; }
-  if [[ -f $(mbot_path .mbot/PAUSED) ]]; then printf 'Skipped: workspace is PAUSED.\n'; return 0; fi
-  exec 8> "$(mbot_path .mbot/lock)"
-  if ! flock -n 8; then printf 'Skipped: another run is active.\n'; return 0; fi
-  mbot_require_no_turn
-  exec 9> "$(mbot_path .mbot/botctl.lock)"
-  flock 9
-  MBOT_GIT_DIR=$(realpath -e -- "$(git -C "$MBOT_WS" rev-parse --absolute-git-dir)")
-  [[ -z $(mbot_git status --porcelain) ]] || { mbot_error 'workspace must be clean before archive'; return 1; }
-  mbot_board_check
-  local month=$(date +%Y-%m) id dest
-  local -a ids
-  mapfile -t ids < <(mbot_rows | awk -F '|' '$2=="done" {print $1}')
-  if ((${#ids[@]}==0)); then printf 'Skipped: no done tasks to archive.\n'; return 0; fi
-  MBOT_CHANGED=(BOARD.md)
-  for id in "${ids[@]}"; do
-    dest=$(mbot_path "tasks/archive/$month/$id.md")
-    [[ ! -e $dest ]] || { mbot_error "archive destination exists: $dest"; return 1; }
-    MBOT_CHANGED+=("tasks/$id.md" "tasks/archive/$month/$id.md")
-  done
-  mkdir -p -- "$MBOT_WS/tasks/archive/$month"
-  mbot_transaction_as 'chore(archive)' "archive ${#ids[@]} done tasks" mbot_archive_files "$month" "${ids[@]}"
-  printf 'Archived %s task(s) into tasks/archive/%s\n' "${#ids[@]}" "$month"
-}

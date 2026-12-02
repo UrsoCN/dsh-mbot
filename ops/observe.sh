@@ -23,7 +23,7 @@ trap 'rm -rf -- "$MBOT_SCRATCH"' EXIT
 mbot_capture_secrets
 lint_rc=0
 mbot_lint > "$MBOT_SCRATCH/lint" 2>&1 || lint_rc=$?
-mbot_status > "$MBOT_SCRATCH/status"
+"$MBOT_ROOT/bin/mbot" -C "$MBOT_WS" status > "$MBOT_SCRATCH/status"
 now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 start=''
 [[ ! -f $file ]] || start=$(sed -n 's/^Observation start UTC: //p' "$file")

@@ -4,6 +4,12 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构 headless 管理入口迁移（2026-12-02）
+
+- `bin/mbot` 改为 Node 控制入口，status/pause/resume/archive 进程内调用 `core/headless/control.js`，recover 直达 Node 回合恢复桥。init/run/tick/dream 暂由显式 `bin/mbot-headless.sh` 承接，模型执行、Dreaming 与完整 headless 迁移尚未完成，未移除其 Shell 依赖。
+- 删除 `lib/run.sh` 的旧 status/pause/resume 和 `lib/schedule.sh` 的旧 archive 实现；`ops/observe.sh` 改用新 CLI 取得状态。归档保留数据锁→工具锁顺序和 Git 双描述符继承、干净树、任务字节与单次定向提交/回滚；resume 复用未结算 turn/维护 marker/持久维护 journal 拒绝边界。
+- 类型与完整串行 Node 回归通过（349 项：348 通过、1 真实模型跳过、0 失败）。初次 Bash 回归发现观察脚本仍调用旧 status 函数，已修正；日志 `/tmp/mbot-headless-control-node.log` 与 `/tmp/mbot-headless-control-bash.log` 保留。修正后完整 Bash 64/64 及 tarball/source/git/web-tarball 四类安装全部通过（`/tmp/mbot-plugin-install.ZKrpAi`）；`git diff --check` 通过。
+
 ### 核心重构 Runtime 恢复调用链进程内化（2026-12-02）
 
 - 新增 `core/transaction/runtime-recovery.js`，统一 Runtime recovery 验证后的派生事件/finish/Worker ledger 封存与已提交审计编排；原生证明和旧契约解释由 `plugin/runtime-recovery-data.js` 注入，核心不导入 DSH/Cordis。

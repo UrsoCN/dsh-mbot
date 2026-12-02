@@ -7,46 +7,6 @@ mbot_failure_count() {
   [[ $value =~ ^[0-9]{1,8}$ ]] || { mbot_error 'invalid failure counter'; return 1; }
   printf '%s\n' "$((10#$value))"
 }
-mbot_pause() {
-  [[ ! -v MBOT_RUN_ID ]] || { mbot_error 'Bots must not call mbot pause/resume'; return 1; }
-  [[ $# -le 1 ]] || { mbot_error 'usage: mbot pause [reason]'; return 1; }
-  local file
-  file=$(mbot_path .mbot/PAUSED)
-  mbot_line "${1:-Paused by human}" || { mbot_error 'pause reason must be a single line'; return 1; }
-  printf '%s\n' "${1:-Paused by human}" > "$file"
-  printf 'Paused. Current run may finish; future runs will skip.\n'
-}
-mbot_resume() {
-  [[ ! -v MBOT_RUN_ID ]] || { mbot_error 'Bots must not call mbot pause/resume'; return 1; }
-  [[ $# == 0 ]] || { mbot_error 'usage: mbot resume'; return 1; }
-  local lock paused
-  lock=$(mbot_path .mbot/lock); paused=$(mbot_path .mbot/PAUSED)
-  exec 8> "$lock"
-  flock -n 8 || { mbot_error 'a run is active; resume after it finishes'; return 1; }
-  mbot_require_no_turn
-  rm -f -- "$paused"
-  printf '0\n' > "$(mbot_path .mbot/failures)"
-  printf 'Resumed; consecutive failures reset.\n'
-}
-mbot_status() {
-  [[ $# == 0 ]] || { mbot_error 'usage: mbot status'; return 1; }
-  local file latest='' push
-  printf 'Workspace: %s\nConsecutive failures: %s\n' "$MBOT_WS" "$(mbot_failure_count)"
-  file=$(mbot_path .mbot/PAUSED)
-  if [[ -f $file ]]; then printf 'PAUSED: %s\n' "$(cat -- "$file")"; else printf 'PAUSED: no\n'; fi
-  for file in "$MBOT_WS/transcripts/"*/*.meta.json "$MBOT_WS/dream-reports/"*.meta.json; do [[ -n $latest && ! $file -nt $latest ]] || latest=$file; done
-  if [[ -n $latest ]]; then jq -r '"Latest: " + .run_id + " success=" + (.success|tostring)
-    + (if (.outcome|type)=="string" then " outcome="+.outcome else "" end)' "$latest"; else printf 'Latest: none\n'; fi
-  if [[ -n $latest ]]; then
-    push=$(mbot_path ".mbot/runs/$(jq -r .run_id "$latest").push.json")
-    [[ ! -f $push ]] || jq -r '"Latest push: attempted=" + (.attempted|tostring) + " success=" + (.success|tostring) + " exit=" + (.exit_code|tostring)' "$push"
-  fi
-  mbot_rows | awk -F '|' '{n[$2]++} END {printf "Board: todo=%d doing=%d blocked=%d done=%d\n",n["todo"],n["doing"],n["blocked"],n["done"]}'
-  for file in "$MBOT_WS/MEMORY.md" "$MBOT_WS/bots/"*/MEMORY.md; do
-    printf '%s: %s lines/%s, %s characters/%s\n' "${file#"$MBOT_WS/"}" "$(awk 'END{print NR}' "$file")" "$MBOT_MEMORY_MAX_LINES" "$(LC_ALL=C.UTF-8 wc -m < "$file")" "$MBOT_MEMORY_MAX_CHARS"
-  done
-}
-
 mbot_run() {
   [[ ! -v MBOT_RUN_ID ]] || { mbot_error 'nested mbot run is forbidden (MBOT_RUN_ID is set)'; return 1; }
   local bot=chief request task=''
