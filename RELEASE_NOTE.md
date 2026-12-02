@@ -4,6 +4,12 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构退役重复快照与回复 helper（2026-12-03）
+
+- 删除无生产调用者的 `bin/turn-snapshot.mjs`、`bin/turn-reply.mjs`。快照完整性已由 Node turn-engine 核验；回复、outcome/context/candidate/compaction 审计由受锁事务直接调用核心与 Host 证明函数，未修改持久 reader 或恢复边界。
+- 包验收检查退役文件不得再次入包。旧 GUI 迁移夹具的 node shim 未接入 PATH，无实际消费者，删除其生成代码；保留通过原生事务子进程 finish 帧执行的中断注入，没有改 UI 流程。
+- 类型、夹具语法与 `git diff --check` 通过。快照/回复/旧契约/恢复专项 107 项中 106 通过、1 因 Cannot inspect possible writer pid 1481619 拒绝；事后 PID 已不存在，独立新夹具子历史篡改恢复 1/1 通过，不证明原现场已恢复，生产检查未放宽。日志 `/tmp/mbot-retired-helpers-target249.log`、`/tmp/mbot-retired-helpers-recovery249.log` 保留；四类安装全部通过（`/tmp/mbot-plugin-install.YhYf9f`），包内退役文件缺席检查通过。本阶段未运行 GUI 或重复全仓回归，夹具变化只删除未生效的 shim 生成。
+
 ### 核心重构辅助维护模型流合流（2026-12-03）
 
 - `dsh-adapter/llm.js` 的 `AuxiliaryResponse` 合流受管私人/域 compaction 与独立域 Dreaming 的原生流收集：只消费原请求对象，以官方 BlockAssembler 组装所有 chunk，按原生 chunk JSON 的 UTF-8 字节累计预算，显式 finish + stop + text/reasoning 才能完成。

@@ -1,5 +1,5 @@
 // A local-only model inside a disposable old/current installed Harness profile.
-import { appendFile, writeFile, mkdir, chmod } from 'node:fs/promises'
+import { appendFile, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
@@ -12,10 +12,6 @@ async function setup(ctx) {
   const root = process.env.MBOT_MIGRATION_ROOT
   const fromPackage = createRequire(process.env.MBOT_MIGRATION_PACKAGE)
   const { LlmAdapter } = await import(fromPackage.resolve('@deepseek-ai/dsh-llm'))
-  const shim = join(root, 'node-shim')
-  await mkdir(shim, { recursive: true })
-  await writeFile(join(shim, 'node'), `#!/bin/sh\ncase "$1" in */bin/turn-reply.mjs) exit 1 ;; esac\nexec '${process.execPath.replaceAll("'", "'\\''")}' "$@"\n`)
-  await chmod(join(shim, 'node'), 0o700)
   const spawn = ctx.subprocess.spawn.bind(ctx.subprocess)
   let protectedChild
   ctx.commands.register({ name: 'mbot_fixture_protected', description: 'Create a protected child only inside this test Host.', recordInput: false,
