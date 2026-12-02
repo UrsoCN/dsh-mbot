@@ -1,6 +1,8 @@
 // Workspace path validation, selection, initialization, role lookup and boot context assembly.
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { acquireFlock } from '../repo/lock.js'
+import { withRepoDescriptors } from '../repo/lock-context.js'
 import { homedir } from 'node:os'
 import { readConfigFileSync, resolveWorkspaceConfig } from './config.js'
 import { expandHome, gitSync, hasAncestorGitRepo, isIndependentGitRepo, isSingleLine, resolveCanonicalPath, safeRepoPathSync } from '../repo/index.js'
@@ -126,7 +128,7 @@ export function renderBootContext(workspace, role, { taskId, baseHead } = {}) {
   return out
 }
 
-export function initWorkspace(targetPath, { templateDir, frameworkRoot, env = process.env, cwd = process.cwd() } = {}) {
+function prepareInitialization(targetPath, { frameworkRoot, env = process.env, cwd = process.cwd() } = {}) {
   if (Object.hasOwn(env, 'MBOT_RUN_ID') && env.MBOT_RUN_ID !== undefined) {
     throw new Error('Bots must not call mbot init')
   }
@@ -147,7 +149,10 @@ export function initWorkspace(targetPath, { templateDir, frameworkRoot, env = pr
   }
   gitSync(ancestor, ['var', 'GIT_AUTHOR_IDENT'], { safe: false, env })
   gitSync(ancestor, ['var', 'GIT_COMMITTER_IDENT'], { safe: false, env })
-  mkdirSync(join(ws, '.mbot'), { recursive: true })
+  return ws
+}
+
+function populateWorkspace(ws, templateDir, env) {
   const entries = readdirSync(ws)
   if (entries.length !== 1 || entries[0] !== '.mbot') throw new Error('workspace changed during init')
   cpSync(templateDir, ws, { recursive: true })
@@ -156,6 +161,30 @@ export function initWorkspace(targetPath, { templateDir, frameworkRoot, env = pr
   gitSync(ws, ['add', '--', '.'], { safe: false, env })
   gitSync(ws, ['commit', '-q', '-m', 'human: init'], { safe: false, env })
   return ws
+}
+
+// Synchronous fixture API; production entry points use the locked initializer below.
+export function initWorkspace(targetPath, options = {}) {
+  const ws = prepareInitialization(targetPath, options)
+  mkdirSync(join(ws, '.mbot'), { recursive: true })
+  return populateWorkspace(ws, options.templateDir, options.env ?? process.env)
+}
+
+export async function initWorkspaceLocked(targetPath, options = {}) {
+  const { env = process.env, signal } = options
+  signal?.throwIfAborted()
+  const ws = prepareInitialization(targetPath, options)
+  mkdirSync(join(ws, '.mbot'), { recursive: true, mode: 0o700 })
+  const lockPath = safeRepoPathSync(ws, '.mbot/init.lock')
+  const lock = await acquireFlock(lockPath, { nonBlocking: false, cwd: ws, signal })
+  try {
+    signal?.throwIfAborted()
+    const identity = lock.identities[0], named = lstatSync(safeRepoPathSync(ws, '.mbot/init.lock'))
+    if (named.dev !== identity.dev || named.ino !== identity.ino || resolveCanonicalPath(ws) !== ws) throw new Error('workspace changed during init')
+    const entries = readdirSync(safeRepoPathSync(ws, '.mbot'))
+    if (entries.length !== 1 || entries[0] !== 'init.lock' || hasAncestorGitRepo(ws)) throw new Error('workspace changed during init')
+    return await withRepoDescriptors(ws, lock.descriptors, () => populateWorkspace(ws, options.templateDir, env))
+  } finally { await lock.release() }
 }
 
 export function saveUserWorkspace(workspace, env = process.env) {

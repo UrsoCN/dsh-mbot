@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { loadWorkspace, selectWorkspace } from '../core/workspace/index.js'
+import { initWorkspaceLocked, loadWorkspace, selectWorkspace } from '../core/workspace/index.js'
 import { verifyPermit } from '../core/transaction/botctl-exec.js'
 import { archiveHeadless, headlessStatus, pauseHeadless, resumeHeadless } from '../core/headless/control.js'
 
@@ -43,7 +43,14 @@ async function main() {
   }
   const [command = '--help', ...rest] = args
   if (command === '--help' || command === '-h') { process.stdout.write(usage); return }
-  if (['init', 'run', 'tick', 'dream'].includes(command)) {
+  if (command === 'init') {
+    if (rest.length > 1) throw new Error('usage: mbot [-C dir] init [dir]')
+    const target = rest[0] ?? selectWorkspace({ cliWorkspace, frameworkRoot: root, env })
+    const workspace = await initWorkspaceLocked(target, { frameworkRoot: root, templateDir: join(root, 'templates/workspace'), env })
+    process.stdout.write(`Initialized ${workspace}\n`)
+    return
+  }
+  if (['run', 'tick', 'dream'].includes(command)) {
     process.exitCode = await child('bash', [join(root, 'bin/mbot-headless.sh'), ...(cliWorkspace === undefined ? [] : ['-C', cliWorkspace]), command, ...rest], env)
     return
   }

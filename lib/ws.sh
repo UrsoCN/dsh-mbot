@@ -51,33 +51,3 @@ mbot_transaction_as() {
   trap - ERR
   rm -rf -- "$snapshot"
 }
-
-mbot_init() {
-  [[ ! -v MBOT_RUN_ID ]] || { mbot_error 'Bots must not call mbot init'; return 1; }
-  [[ $# -le 1 ]] || { mbot_error 'usage: mbot [-C dir] init [dir]'; return 1; }
-  if [[ $# == 1 ]]; then mbot_workspace_path "$1"; else mbot_select_workspace; fi
-  local -a entries
-  if [[ -e $MBOT_WS ]]; then
-    [[ -d $MBOT_WS ]] || { mbot_error 'workspace path is not a directory'; return 1; }
-    entries=("$MBOT_WS"/* "$MBOT_WS"/.[!.]* "$MBOT_WS"/..?*)
-    ((${#entries[@]} == 0)) || { mbot_error 'init requires an absent or empty directory'; return 1; }
-  fi
-  local ancestor=$MBOT_WS
-  while [[ ! -d $ancestor ]]; do ancestor=$(dirname -- "$ancestor"); done
-  if git -C "$ancestor" rev-parse --show-toplevel >/dev/null 2>&1; then
-    mbot_error 'init must not create a nested Git repository'; return 1
-  fi
-  git -C "$ancestor" var GIT_AUTHOR_IDENT >/dev/null
-  git -C "$ancestor" var GIT_COMMITTER_IDENT >/dev/null
-  mkdir -p -- "$MBOT_WS/.mbot"
-  exec 9> "$MBOT_WS/.mbot/init.lock"
-  flock 9
-  entries=("$MBOT_WS"/* "$MBOT_WS"/.[!.]* "$MBOT_WS"/..?*)
-  ((${#entries[@]} == 1)) && [[ ${entries[0]} == "$MBOT_WS/.mbot" ]] || { mbot_error 'workspace changed during init'; return 1; }
-  cp -R -- "$MBOT_ROOT/templates/workspace/." "$MBOT_WS/"
-  mv -- "$MBOT_WS/gitignore" "$MBOT_WS/.gitignore"
-  git -C "$MBOT_WS" init -q
-  git -C "$MBOT_WS" add -- .
-  git -C "$MBOT_WS" commit -q -m 'human: init'
-  printf 'Initialized %s\n' "$MBOT_WS"
-}

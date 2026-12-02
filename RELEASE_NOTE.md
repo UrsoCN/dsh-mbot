@@ -4,6 +4,12 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构初始化调用链迁移（2026-12-03）
+
+- CLI 与 Host `MBotService.execute('mbot', ['init'])` 共用 `initWorkspaceLocked`，生产初始化直接调用 Node 核心；获锁后复核空目录、`.mbot` 内容、锁 inode、规范路径和 Git 归属，模板复制与 Git 初始化/提交继承同一 init.lock 描述符。
+- 删除 `lib/ws.sh` 的旧 mbot_init 与 headless Shell 初始化分支；保留既有数据不覆盖、部分失败现场、ConfigEditor revision/选择并发复核与原生绑定修复。run/tick/dream 的 Shell 过渡桥继续待迁。
+- 新增并发初始化仅一个成功、既有仓库不重写、残留初始化目录拒绝且保留原字节的验收。类型及完整串行 Node 回归通过（349 项：348 通过、1 真实模型跳过、0 失败）；新增测试后核心回归 23/23 通过。日志 `/tmp/mbot-init-node-test.log`、`/tmp/mbot-init-core-final.log`。Bash 64/64、tarball/source/git/web-tarball 四类安装全部通过（`/tmp/mbot-plugin-install.0xcrHu`），`git diff --check` 通过。
+
 ### 核心重构 headless 管理入口迁移（2026-12-02）
 
 - `bin/mbot` 改为 Node 控制入口，status/pause/resume/archive 进程内调用 `core/headless/control.js`，recover 直达 Node 回合恢复桥。init/run/tick/dream 暂由显式 `bin/mbot-headless.sh` 承接，模型执行、Dreaming 与完整 headless 迁移尚未完成，未移除其 Shell 依赖。

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseConfig, readConfigFile, readWorkspaceConfigFile, resolveWorkspaceConfig, workspaceDefaults } from '../core/workspace/config.js'
-import { initWorkspace, loadWorkspace, renderBootContext } from '../core/workspace/index.js'
+import { initWorkspace, initWorkspaceLocked, loadWorkspace, renderBootContext } from '../core/workspace/index.js'
 import { checkBoard, countChars, countLines, lintWorkspace, parseBoardRows } from '../core/workspace/lint.js'
 import { addBoardTask, appendRememberCandidate, appendTaskResult, setBoardTask, showBoard, showTask } from '../core/board/index.js'
 import { safeRepoPath, safeRepoPathSync } from '../core/repo/index.js'
@@ -38,6 +38,28 @@ import { probeHostCapabilities, VERIFIED_DSH_VERSIONS } from '../plugin/dsh-adap
 const root = fileURLToPath(new URL('../', import.meta.url))
 const golden = JSON.parse(await readFile(new URL('./fixtures/core-compat/outcomes.json', import.meta.url), 'utf8'))
 const metaGolden = JSON.parse(await readFile(new URL('./fixtures/core-compat/managed-meta.json', import.meta.url), 'utf8'))
+
+test('locked initialization admits one concurrent creator and preserves an existing partial directory', async t => {
+  const dir = await mkdtemp('/tmp/mbot-init-core.')
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const ws = join(dir, 'workspace')
+  const env = { ...process.env, MBOT_RUN_ID: undefined, GIT_AUTHOR_NAME: 'init test', GIT_AUTHOR_EMAIL: 'init@example.invalid',
+    GIT_COMMITTER_NAME: 'init test', GIT_COMMITTER_EMAIL: 'init@example.invalid' }
+  const options = { templateDir: join(root, 'templates/workspace'), frameworkRoot: root, env }
+  const results = await Promise.allSettled([initWorkspaceLocked(ws, options), initWorkspaceLocked(ws, options)])
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1)
+  assert.equal(execFileSync('git', ['-C', ws, 'rev-list', '--count', 'HEAD'], { encoding: 'utf8' }).trim(), '1')
+  assert.equal(execFileSync('git', ['-C', ws, 'status', '--porcelain'], { encoding: 'utf8' }), '')
+  const before = await readFile(join(ws, 'AGENTS.md'), 'utf8')
+  await assert.rejects(initWorkspaceLocked(ws, options), /absent or empty/u)
+  assert.equal(await readFile(join(ws, 'AGENTS.md'), 'utf8'), before)
+  const partial = join(dir, 'partial')
+  await mkdir(join(partial, '.mbot'), { recursive: true })
+  await writeFile(join(partial, '.mbot/init.lock'), 'preserved')
+  await assert.rejects(initWorkspaceLocked(partial, options), /absent or empty/u)
+  assert.equal(await readFile(join(partial, '.mbot/init.lock'), 'utf8'), 'preserved')
+  await assert.rejects(readFile(join(partial, 'AGENTS.md')), { code: 'ENOENT' })
+})
 
 test('recovery materialization resumes a partial write set and refuses altered derived evidence', async t => {
   const scratch = await mkdtemp('/tmp/mbot-recovery-core.')

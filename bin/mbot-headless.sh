@@ -21,7 +21,6 @@ if [[ ${1:-} == -C ]]; then
 fi
 case ${1:---help} in
   -h|--help) printf 'Usage: mbot [-C dir] init [dir]\n       mbot [-C dir] run [bot] "request" [--task id]\n       mbot [-C dir] tick|archive|dream|status|pause [reason]|resume|recover\n' ;;
-  init) shift; mbot_init "$@" ;;
   run|tick|dream)
     command=$1; shift
     if [[ ( $command == run || $command == tick || $command == archive || $command == dream ) && -v MBOT_RUN_ID ]]; then mbot_error "nested mbot $command is forbidden (MBOT_RUN_ID is set)"; exit 1; fi

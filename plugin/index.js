@@ -14,7 +14,7 @@ import { recoverSelected } from './runtime-recovery.js'
 import { conversationAccess, conversationKey, reserveConversationRecord, authorizeConversationSource, conversationForSession, botSessionIds } from './conversations.js'
 import { isDeepStrictEqual } from 'node:util'
 import { MBotManagement } from './management.js'
-import { loadWorkspace, renderBootContext } from '../core/workspace/index.js'
+import { initWorkspaceLocked, loadWorkspace, renderBootContext } from '../core/workspace/index.js'
 import { lintWorkspace } from '../core/workspace/lint.js'
 import { executeBotctlInProcess } from '../core/transaction/botctl-exec.js'
 import { HostWriteProxy } from '../core/transaction/write-proxy.js'
@@ -312,6 +312,18 @@ export class MBotService extends Service {
     options = { ...options }
     options.signal?.throwIfAborted()
     const workspace = this.workspace(options)
+    if (program === 'mbot' && args[0] === 'init' && !options.forceSubprocess) {
+      if (options.permit || args.length > 2) throw new Error('Invalid initialization request')
+      try {
+        const initialized = await initWorkspaceLocked(args[1] ?? (workspace || undefined), {
+          frameworkRoot: packageRoot, templateDir: join(packageRoot, 'templates/workspace'), signal: options.signal,
+        })
+        return { exitCode: 0, workspace: initialized, stdout: await redact(`Initialized ${initialized}\n`, initialized), stderr: '', truncated: false }
+      } catch (error) {
+        if (options.signal?.aborted) throw options.signal.reason ?? error
+        return { exitCode: 1, stdout: '', stderr: await redact(`mbot: ${error.message}\n`, workspace), truncated: false }
+      }
+    }
     if (program === 'botctl' && workspace && !options.forceSubprocess) {
       if (options.permit) {
         if (typeof options.permit.runId !== 'string' || !/^[0-9A-Za-z-]+$/u.test(options.permit.runId)
