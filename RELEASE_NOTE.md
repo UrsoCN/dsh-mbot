@@ -4,6 +4,12 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构域事务调用链进程内化（2026-12-02）
+
+- 将域候选解析、预算、候选写入/审计核验迁至 `core/conversation/{candidates,budget}.js`，旧 plugin 模块仅重导出；新增 `core/transaction/domain.js` 统一固定快照、域数据命令和同步 guard。
+- `bin/mbot-turn` 直接调用域快照、候选路径与 guard；HostWriteProxy 的域执行器复用核心 boot/view/remember。CLI 的域操作纳入 `executeBotctlInProcess`，在工具锁内核验 permit、持久 scratch、journal 和快照后执行，消除旧锁外 helper 分支；`bin/turn-domain.mjs` 暂留薄兼容 CLI。
+- 新增 Host/核心/兼容 CLI 的固定 boot/view 输出逐字节一致及工作区身份拒绝验收。域专项 120/120 通过，类型与 `git diff --check` 通过。最终完整 Node 回归 348 项中 346 通过、1 失败、1 真实模型跳过：SIGKILL-at-commit 恢复被不可检查的 PID 258792 拒绝；事后确认该 PID 已不存在，独立新夹具专项 1/1 通过，未放宽生产写者检查，未证明原失败现场恢复。日志 `/tmp/mbot-domain-final-test.log`、`/tmp/mbot-domain-recovery-rerun.log` 保留。Bash 64/64 和四类安装矩阵全部通过（`/tmp/mbot-plugin-install.OJ2iT3`）。
+
 ### 核心重构 Actor 调用链进程内化（2026-12-02）
 
 - 将 Actor 数据许可、固定任务快照、事件追加/fsync、原生完成 seal、撤销与最终 ledger 基线同步迁入 `core/transaction/actor.js`；Host 通过 `plugin/actor-control.js` 注入原生 ownership 与 Worker 事件证明，核心不导入 DSH/Cordis。

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { resolveCanonicalPath, safeRepoPathSync } from '../core/repo/index.js'
+import { resolveCanonicalPath } from '../core/repo/index.js'
 import { executeBotctlInProcess } from '../core/transaction/botctl-exec.js'
 import { sendProxyRequest } from '../core/transaction/write-proxy.js'
 import { loadWorkspace } from '../core/workspace/index.js'
@@ -140,19 +140,6 @@ async function main() {
   })
 
   if (!result) {
-    if (permit) {
-      const ledgerPath = safeRepoPathSync(workspace, '.mbot/runs/active-turn.json')
-      const info = lstatSync(ledgerPath)
-      if (!info.isFile() || info.isSymbolicLink() || info.uid !== process.getuid()) {
-        fail('Unsafe managed turn file')
-      }
-      const ledger = JSON.parse(readFileSync(ledgerPath, 'utf8'))
-      const res = spawnSync(process.execPath, [join(root, 'bin/turn-domain.mjs'), '--command', ledger.scratch, workspace, ...args], {
-        stdio: 'inherit',
-        env,
-      })
-      process.exit(res.status ?? 1)
-    }
     fail(`unknown command: ${command} (use --help)`, 2)
   }
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Host-only NDJSON transaction bridge. One process owns the Bot lock throughout a turn.
+import { buildDomainSnapshot, checkDomainCandidate, readDomainTransaction } from '../core/transaction/domain.js'
 import { runActorControl } from '../plugin/actor-control.js'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -11,11 +12,8 @@ import { scrubValue } from '../core/transaction/render.js'
 import { runManagedTurn, recoverManagedTurn } from '../core/transaction/turn-engine.js'
 import { compactInputType, compactOutputType, sealCompactionAudit } from '../plugin/compaction-data.js'
 import { readKnowledge, sealContextAudit } from '../plugin/context-audit.js'
-import { contentHash } from '../plugin/context-hash.js'
 import { candidatePath, readCandidateFile, sealDomainCandidates } from '../plugin/domain-candidates.js'
-import { validateDomainBudgets } from '../plugin/domain-budget.js'
 import { domainJournalVersion, validateDomainHeader } from '../plugin/domain-contract.js'
-import { readDomainView } from '../plugin/domain-view.js'
 import { createManagedMeta } from '../plugin/dsh-adapter/turn-outcome.js'
 import { nativeReply } from '../plugin/native-reply.js'
 import { redactValue } from '../plugin/redact.js'
@@ -48,30 +46,12 @@ const hooks = {
   },
 
   async buildDomainSnapshot(header, workspace, commit, role, config) {
-    const scope = validateDomainHeader(header)
-    const view = readDomainView(workspace, commit, scope, role)
-    validateDomainBudgets(view.documents, {
+    return buildDomainSnapshot(header, workspace, commit, role, {
       memoryLines: config.MBOT_MEMORY_MAX_LINES,
       memoryChars: config.MBOT_MEMORY_MAX_CHARS,
       soulChars: config.MBOT_SOUL_MAX_CHARS,
       wikiLines: config.MBOT_WIKI_MAX_LINES,
     })
-    const texts = await redactValue(view.documents.map(doc => doc.text), workspace)
-    const documents = view.documents.map(({ bytes, text, ...doc }, i) => ({ ...doc, text: texts[i] }))
-    return {
-      ...(header.runtimeOwnership.candidateVersion === 1 ? { candidateVersion: 1 } : {}),
-      head: commit,
-      workspace,
-      role,
-      conversation: scope,
-      knowledge: view.knowledge,
-      documents,
-      protocol: documents[0].text,
-      soul: documents[1].text,
-      memory: documents.filter(doc => doc.kind === 'memory').map(doc => doc.text).join('\n\n'),
-      roleMemory: '',
-      board: '',
-    }
   },
 
   readKnowledge(workspace, commit, role) {
@@ -95,10 +75,7 @@ const hooks = {
 
   checkDomainGuard(scratch, workspace, rel, eventsFile) {
     try {
-      execFileSync(process.execPath, [join(root, 'bin/turn-domain.mjs'), '--guard', scratch, workspace, rel, eventsFile], {
-        cwd: root,
-        stdio: 'ignore',
-      })
+      checkDomainCandidate(scratch, workspace, rel, eventsFile)
       return true
     } catch {
       return false
@@ -106,13 +83,7 @@ const hooks = {
   },
 
   async domainCandidatePath(scratch, workspace) {
-    const ledger = JSON.parse(await readFile(join(scratch, 'ledger.json'), 'utf8'))
-    if (ledger.workspace !== workspace) throw new Error('Domain data identity changed')
-    const snapBytes = await readFile(join(scratch, 'context.json'))
-    const snap = JSON.parse(snapBytes.toString('utf8'))
-    if (contentHash(snapBytes) !== ledger.contextHash || snap.workspace !== workspace || snap.head !== ledger.baseHead) {
-      throw new Error('Domain snapshot contradicts its journal')
-    }
+    const { journal: ledger } = readDomainTransaction(scratch, workspace)
     if (![5, 6].includes(ledger.schemaVersion)) throw new Error('Readonly domain has no candidate path')
     return candidatePath(ledger.conversation, ledger.runId)
   },

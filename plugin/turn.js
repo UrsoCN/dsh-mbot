@@ -1,3 +1,4 @@
+import { executeDomainData } from '../core/transaction/domain.js'
 import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
 import { ActorLease } from './actor-lease.js'
@@ -8,7 +9,6 @@ import { processStart } from './recovery.js'
 import { validateOwnership } from './recovery-proof.js'
 import { freezeContext } from './context-state.js'
 import { validateDomainHeader, validateDomainJournal, validateDomainKnowledge, domainJournalVersion } from './domain-contract.js'
-import { appendCandidate } from './domain-candidates.js'
 import { safeRepoPathSync } from '../core/repo/index.js'
 import { withRepoLock } from '../core/repo/lock.js'
 import { readJsonFileSafe, requireNoMaintenanceSync } from '../core/transaction/botctl-exec.js'
@@ -338,23 +338,8 @@ export async function openTurn(mbot, root, bot, options) {
           }
           const saved = readJsonFileSafe(join(ledger.scratch, 'ledger.json'), 65536)
           if (!isDeepStrictEqual(ledger, saved)) throw new Error('managed permit identity changed')
-          if (command === 'boot' && args.length === 1 && args[0] === ledger.role) {
-            return { stdout: JSON.stringify({
-              role: ready.snapshot.role,
-              documents: ready.snapshot.documents.filter(item => item.kind !== 'reference'),
-              references: ready.snapshot.documents.filter(item => item.kind === 'reference').map(item => item.path),
-            }) + '\n' }
-          }
-          if (command === 'view' && args.length === 1) {
-            const doc = ready.snapshot.documents.find(item => item.path === args[0])
-            if (!doc) throw new Error('Document is outside this conversation view')
-            return { stdout: JSON.stringify(doc) + '\n' }
-          }
-          if (command === 'remember' && args.length === 3 && args[1] === '--call') {
-            const res = await appendCandidate(activeLease.workspace, ledger, ready.snapshot, args[2], args[0], await redactValue(args[0], activeLease.workspace))
-            return { stdout: JSON.stringify(res) + '\n' }
-          }
-          throw new Error('Operation is outside the domain data scope')
+          const response = await executeDomainData(activeLease.workspace, ledger, ready.snapshot, [command, ...args])
+          return { stdout: JSON.stringify(response) + '\n' }
         })
         : null
       proxyLease = mbot.writeProxy.issueLease({

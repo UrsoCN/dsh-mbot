@@ -21,6 +21,7 @@ import { BotRegistry } from '../plugin/instances.js'
 import { conversationKey, conversationSource, conversationAccess, reserveConversationRecord, validateConversation } from '../plugin/conversations.js'
 import { conversationViewPath, conversationViewPolicy, readConversationView, conversationViewDocument, conversationViewLimits, conversationViewScope } from '../plugin/conversation-view.js'
 import { openTurn } from '../plugin/turn.js'
+import { readDomainTransaction, executeDomainData } from '../core/transaction/domain.js'
 import { contextHash, contextSnapshotType, contextReferences, verifyContextCut, validateContextSnapshot } from '../plugin/context-state.js'
 import { candidatePath, parseCandidates, candidateText, candidateLimits, readCandidateFile, verifyCandidateAudit } from '../plugin/domain-candidates.js'
 import { domainOwnership, domainCandidateOwnership } from '../plugin/domain-contract.js'
@@ -944,6 +945,14 @@ test('domain v4 bridge pins filtered context and tools, seals Git audit, and res
   const view = await lease.execute('botctl', ['view', policy.references[0]])
   assert.equal(view.exitCode, 0, view.stderr)
   assert.ok(view.stdout.includes('A selected reference'))
+  // Host, in-process core and the compatibility CLI must expose the same fixed cut.
+  const captured = readDomainTransaction(journal.scratch, ws, { active: true })
+  for (const [args, expected] of [[['boot', 'chief'], boot.stdout], [['view', policy.references[0]], view.stdout]]) {
+    assert.equal(JSON.stringify(await executeDomainData(ws, captured.journal, captured.snapshot, args)) + '\n', expected)
+    assert.equal(execFileSync(process.execPath, [join(plugin.packageRoot, 'bin/turn-domain.mjs'), '--command', journal.scratch, ws, ...args],
+      { encoding: 'utf8' }), expected)
+  }
+  assert.throws(() => readDomainTransaction(journal.scratch, `${ws}-foreign`), /identity changed/u)
   for (const args of [['view', 'MEMORY.md'], ['boot', 'coder'], ['boot', 'chief', '--task', '001']]) {
     assert.equal((await lease.execute('botctl', args)).exitCode, 1)
   }

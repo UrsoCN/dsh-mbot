@@ -6,7 +6,7 @@
 
 共享配置、outcome、repo/workspace/board、部分资料读取、证明核验、`bin/mbot-turn` 回合/恢复事务（`core/transaction/{turn-engine,guard,render}.js`）、受管回合 `HostWriteProxy`（含运行内代理端口 `turn-proxy.sock`）以及纯 Node `bin/botctl` 已进入生产调用链；私人/域维护、`bin/mbot` 与大部分 SDK 编排仍在旧路径。模块文件存在或原型测试通过不代表迁移完成。剩余事项：
 
-- [ ] `bin/mbot-turn` 与 `bin/botctl` 已完成纯 Node 与 `HostWriteProxy` 切换并删除 `lib/turn.sh` 与 `lib/turn-recovery.sh`；剩余：清理 `lib/permit.sh`、`lib/shell-permit.sh` 与 `bin/turn-writers.mjs`，Actor 控制与兼容 boot 已切为进程内核心调用（旧 CLI 暂留）；继续吸收其余 `bin/turn-*.mjs` 子进程 helper，并将 `bin/mbot` 迁至纯 Node。
+- [ ] `bin/mbot-turn` 与 `bin/botctl` 已完成纯 Node 与 `HostWriteProxy` 切换并删除 `lib/turn.sh` 与 `lib/turn-recovery.sh`；剩余：清理 `lib/permit.sh`、`lib/shell-permit.sh` 与 `bin/turn-writers.mjs`，Actor 控制/兼容 boot 与域 snapshot/guard/候选/数据命令已切为进程内核心调用（旧 CLI 暂留）；继续吸收其余 `bin/turn-*.mjs` 子进程 helper，并将 `bin/mbot` 迁至纯 Node。
 - [ ] 将 `ConversationProfile` 接入私人/域的上下文、工具与维护管道，合并 Dreaming/compaction 平行实现；当前仅域视图/契约函数已复用核心。
 - [ ] 按实际宿主行为迁移 Session/Agent/Tool adapter 调用者，删除无用转发；现有 `sessions/agents/tools` 封装尚未接入业务。
 - [ ] 在旧执行路径完全下线后收敛统一 journal，隔离冻结 v1–v6 reader，并完成 drain → 重启恢复验收后撤除 ABI 升级分支；宿主文案断言须等上游完整来源语义。

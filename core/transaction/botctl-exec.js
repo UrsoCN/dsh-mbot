@@ -41,7 +41,7 @@ export function requireNoMaintenanceSync(workspace) {
   }
 }
 
-export async function verifyPermit(workspace, permit, isMutation, env = process.env) {
+export async function verifyPermit(workspace, permit, isMutation, env = process.env, { allowDomain = false } = {}) {
   const inRun = Boolean(permit) || isDefined(env, 'MBOT_RUN_ID')
   if (isMutation || inRun) requireNoMaintenanceSync(workspace)
   const ledgerPath = safeRepoPathSync(workspace, '.mbot/runs/active-turn.json')
@@ -87,6 +87,7 @@ export async function verifyPermit(workspace, permit, isMutation, env = process.
   }
 
   if ([4, 5, 6].includes(ledger.schemaVersion)) {
+    if (allowDomain) return { inRun: true, runId: ledger.runId, role, actor: null, baseHead: ledger.baseHead, ledger, hasPermit: true, domain: true }
     throw new Error('DOMAIN_DELEGATE')
   }
   if (ledger.conversation || ledger.contextHash || [3, 4, 5].includes(ledger.runtimeOwnership?.schemaVersion)) {
@@ -253,7 +254,7 @@ export function runCoreBotctlCommand({
 /**
  * Execute a `botctl` data command in-process under the real Bot kernel locks (`flock`).
  * Returns `{ exitCode, stdout, stderr, truncated: false }`.
- * Returns `null` if the operation should fall back to subprocess (e.g., domain turn commands).
+ * Returns `null` for unsupported commands or help, which the entry point handles.
  */
 export async function executeBotctlInProcess({
   workspace,
@@ -266,7 +267,7 @@ export async function executeBotctlInProcess({
 }) {
   if (!workspace || !Array.isArray(args) || !args.length) return null
   const [command, ...rest] = args
-  if (!['boot', 'lint', 'board', 'task', 'remember'].includes(command)) return null
+  if (!['boot', 'lint', 'board', 'task', 'remember', 'view'].includes(command)) return null
   if (args.some(a => a === '--help' || a === '-h')) return null
 
   const mutation = !isReadOnlyCommand(command, rest)
@@ -285,7 +286,12 @@ export async function executeBotctlInProcess({
       const loaded = loadWorkspace({ cliWorkspace: workspace, frameworkRoot, env })
       const ws = loaded.workspace
       const config = loaded.config
-      const auth = await verifyPermit(ws, permit, mutation, env)
+      const auth = await verifyPermit(ws, permit, mutation, env, { allowDomain: true })
+      if (auth.domain) {
+        const { readDomainTransaction, executeDomainData } = await import('./domain.js')
+        const { journal, snapshot } = readDomainTransaction(auth.ledger.scratch, ws, { active: true })
+        return JSON.stringify(await executeDomainData(ws, journal, snapshot, args)) + '\n'
+      }
       checkActorCommandScope(ws, auth.actor, command, rest)
       return runCoreBotctlCommand({ workspace: ws, config, command, args: rest, input, auth, env })
     })
