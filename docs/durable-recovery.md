@@ -4,7 +4,7 @@
 
 ## 持久私有状态目录与定位规则
 
-Host 与独立 CLI 共用 [plugin/turn-state.js](../plugin/turn-state.js) / [bin/turn-state.mjs](../bin/turn-state.mjs) 的定位规则，路径位于 Bot 数据工作树之外：
+Host 与独立 CLI 共用 [plugin/turn-state.js](../plugin/turn-state.js) / [core/transaction/state.js](../core/transaction/state.js) 的定位规则，路径位于 Bot 数据工作树之外：
 
 1. `MBOT_STATE_DIR`（显式指定绝对路径）
 2. `${XDG_STATE_HOME}/mbot`
@@ -24,7 +24,7 @@ Host 与独立 CLI 共用 [plugin/turn-state.js](../plugin/turn-state.js) / [bin
 1. `bin/mbot-turn`（经 `core/transaction/turn-engine.js`）持有 `.mbot/lock` 与 `.mbot/botctl.lock`，创建上述 `0700` 持久快照目录并 `fsync` 父目录。
 2. 写入 `header.json`、`token.json`、`ledger.json`（含 `scratchFormatVersion: 1` 与 `bootId`）、`ignored.list`、`settings`、`secrets.json`、`grants.json` 及空日志，全部 `fsync` 落盘后再通过原子写 + `fsync` + `rename` + `fsync(parentDir)` 发布数据仓库内的 `.mbot/runs/active-turn.json`。
 3. 发布 `active-turn.json` 后将其同步快照入 `ignored/.mbot/runs/active-turn.json` 并追加至 `ignored.list`（同步 `fsync`），使 guard 校验能精确识别当前回合控制文件，而不豁免整个 `.mbot`。
-4. Worker 委托/事件/封存（`bin/turn-actor.mjs`）、`finish.json`、`commit-intent.json`、阶段切换（`committing`/`committed`/`abandoned`）以及恢复派生文件均使用原子替换与文件/目录 `fsync`。
+4. Worker 委托/事件/封存（`core/transaction/actor.js`）、`finish.json`、`commit-intent.json`、阶段切换（`committing`/`committed`/`abandoned`）以及恢复派生文件均使用原子替换与文件/目录 `fsync`。
 5. 结算清除 `active-turn.json` 并同步 `.mbot/failures` 与 `.mbot/runs` 目录，随后清理该回合持久快照目录。
 
 ## 跨重启进程身份（boot_id）
@@ -33,7 +33,7 @@ Host 与独立 CLI 共用 [plugin/turn-state.js](../plugin/turn-state.js) / [bin
 - `bin/turn-writers.mjs` 在核验 `pid`/`ownerPid` 时同时比对 `bootId`：
   - **同次启动（`sameBoot`）**：保持原有精确 `pid + pidStart` 存活校验，及基于 `record.pidStart` 的不可读进程保守拒绝。
   - **跨次启动（`record.bootId !== currentBootId`）**：上一次内核启动中的旧 helper/Host 进程已必然终止，不会因为重启后 PID 与 `/proc/<pid>/stat` 启动节拍复用而误判旧宿主存活；但仍全量扫描当前同 UID 可读进程，若发现任何仍携带原 `MBOT_PERMIT_TOKEN` / 派生 Actor token 的进程，继续拒绝恢复。
-- `bin/turn-receipt.mjs` 与 `plugin/ipc.js` 同步校验 `bootId`，避免重启后因 PID/tick 复用而永久误判审计进行中或 IPC 端点被占。
+- `plugin/receipt-proof.js` 与 `plugin/ipc.js` 同步校验 `bootId`，避免重启后因 PID/tick 复用而永久误判审计进行中或 IPC 端点被占。
 
 ## 向后兼容与拒绝边界
 

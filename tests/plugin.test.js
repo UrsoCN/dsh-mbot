@@ -1,3 +1,4 @@
+import { proveTurnReceipt, pendingReceipt } from '../plugin/receipt-proof.js'
 import { AuxiliaryResponse } from '../plugin/dsh-adapter/llm.js'
 import { resolveNativeAgent, provisionNativeMain, readColdSessionHeader, statNativeSession } from '../plugin/dsh-adapter/sessions.js'
 import { registerConversationBotctl } from '../plugin/conversation-tools.js'
@@ -1025,27 +1026,29 @@ test('domain reply queries bind v4 audit to its registered route and withhold un
   const record = index.requests.get(user.source.rpcId), turn = index.turns.get(1)
   const input = { workspace: ws, botId: bot.botId, sessionId: scope.sessionId, record, turn, confirmation: 'confirmed',
     events: f.log().events, workers: [], conversation: scope }
-  const prove = (value = input) => JSON.parse(execFileSync(process.execPath, [join(plugin.packageRoot, 'bin/turn-receipt.mjs')],
-    { input: JSON.stringify(value), encoding: 'utf8' }))
-  assert.equal(prove().final, false)
+  const prove = async (value = input) => {
+    try { return await proveTurnReceipt(value) }
+    catch { return pendingReceipt('unverified', 'Audit proof could not be validated') }
+  }
+  assert.equal((await prove()).final, false)
   const result = await lease.finish({ reason: { kind: 'completed' }, text: 'domain audited answer' })
   assert.equal(result.success, true)
-  const receipt = prove()
+  const receipt = await prove()
   assert.equal(receipt.final, true)
   assert.equal(receipt.reply.schemaVersion, 2)
   assert.equal(receipt.reply.senderId, 'alice')
   assert.equal(receipt.reply.conversationId, scope.conversationId)
   assert.equal(receipt.reply.text, 'domain audited answer')
-  assert.equal(prove().reply.replyId, receipt.reply.replyId)
+  assert.equal((await prove()).reply.replyId, receipt.reply.replyId)
   await writeFile(join(ws, '.mbot/runs/active-turn.json'), journal)
-  assert.equal(prove().final, false)
+  assert.equal((await prove()).final, false)
   await rm(join(ws, '.mbot/runs/active-turn.json'))
-  assert.equal(prove({ ...input, confirmation: 'unconfirmed' }).final, false)
-  assert.equal(prove({ ...input, conversation: undefined }).final, false)
-  assert.equal(prove({ ...input, conversation: { ...scope, accessHash: '0'.repeat(64) } }).final, false)
+  assert.equal((await prove({ ...input, confirmation: 'unconfirmed' })).final, false)
+  assert.equal((await prove({ ...input, conversation: undefined })).final, false)
+  assert.equal((await prove({ ...input, conversation: { ...scope, accessHash: '0'.repeat(64) } })).final, false)
   const changed = structuredClone(input)
   changed.record.message.source.mbot.replyRoute = 'foreign'
-  assert.equal(prove(changed).final, false)
+  assert.equal((await prove(changed)).final, false)
   const meta = JSON.parse(git(ws, 'show', `${result.head}:${result.meta}`))
   assert.equal(meta.runtime.reply.targets.length, 1)
   assert.equal(meta.runtime.reply.targets[0].senderId, 'alice')

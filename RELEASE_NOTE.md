@@ -4,6 +4,13 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构测试调用者迁移与兼容 helper 清理（2026-12-03）
+
+- 测试的域回复证明与 Worker 既有审计直接调用 proveTurnReceipt/runtimeRecoveryData；中文原生/Git 证明仍完整核验。删除仅旧 CLI wrapper 使用的 stdin 分片检查，当前原生输入/事务 UTF-8 边界仍由各生产通道验收；删除无生产调用者的 state/actor/receipt/runtime-recovery helper，保留持久格式/证明 reader。
+- benchmark 直接调用 createDurableTurnDir、runActorControl 与核心 ignored 快照，在专用隔离进程环境中持有数据锁、逐 Actor 帧获取工具锁，快照持双锁。计时数据 helper 为 0，逐事件仍有真实 flock 子进程；父峰值内存改用 Linux maxRSS。历史 R2/R5 表格保留，不把新调用链与旧无锁 helper 计时直接比较。
+- **Node 24.9.0 quick benchmark**：10/40 Actor 事件总耗时 40.91/151.11ms（数据 helper 0，锁子进程 10/40）；1/5 MiB ignored 快照 6.59/9.32ms；父峰值 RSS 74.2 MiB。报告 `/tmp/mbot-helper-bench249.json`。这是合成热点测量，不替代真实历史仓库或数万轮/数百 MiB 压力验收。
+- 迁移后的域回复/中文 Worker 专项 2/2、类型与 `git diff --check` 通过；helper 清理最终快照/Actor/回复/恢复专项 104/104、四类安装（`/tmp/mbot-plugin-install.lwzS1J`）与退役文件缺席检查全部通过，日志 `/tmp/mbot-helper-retirement-target249.log`。本阶段不重复刚通过的完整回归；删除只读 CLI 测试包装与迁移 benchmark，原生/Git/journal 格式不变。首次生成 benchmark 将 shebang 放到 import 后，语法检查发现后已修复，再运行实际 benchmark；未把失败生成视作验收。
+
 ### 核心重构原生写句柄生命周期接线（2026-12-03）
 
 - `dsh-adapter/sessions.js` 接管 Worker 冷恢复的原生独占 writer：核验角色/父 Session/目录/深度/继承来源，调用原 Host 的 workerRecoveryPrefix，再追加官方 interruptedTurnClosers；返回原句柄的持久 log 与 dispose，保持到父 Git/原生结算完成，失败关闭且保留原错误。

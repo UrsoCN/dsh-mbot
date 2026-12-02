@@ -64,18 +64,18 @@ const required = [
   "core/transaction/state.js", "core/transaction/process.js", "core/transaction/reply-proof.js",
   "core/transaction/guard.js", "core/transaction/render.js", "core/transaction/botctl-exec.js", "core/transaction/turn-engine.js",
   "bin/botctl-core.mjs", "bin/botctl-host.mjs", "bin/botctl-migrate.mjs",
-  "bin/turn-receipt.mjs", "bin/turn-actor.mjs", "bin/turn-writers.mjs",
-  "bin/turn-runtime-recovery.mjs", "bin/domain-maintenance.mjs",
+  "bin/turn-writers.mjs",
+  "bin/domain-maintenance.mjs",
   "core/maintenance/protocol.js", "core/maintenance/files.js",
 ];
 for (const path of required) {
   if (!byPath.has(path)) { console.error("Missing packaged file:", path); process.exit(1); }
 }
-for (const path of ["bin/mbot", "bin/botctl", "bin/botctl-core.mjs", "bin/mbot-turn", "bin/turn-state.mjs", "bin/mbot-maintenance"]) {
+for (const path of ["bin/mbot", "bin/botctl", "bin/botctl-core.mjs", "bin/mbot-turn", "bin/mbot-maintenance"]) {
   const file = byPath.get(path);
   if (!file || (file.mode & 0o111) === 0) { console.error("Expected executable file:", path); process.exit(1); }
 }
-for (const path of ["bin/turn-snapshot.mjs", "bin/turn-reply.mjs"]) {
+for (const path of ["bin/turn-snapshot.mjs", "bin/turn-reply.mjs", "bin/turn-state.mjs", "bin/turn-actor.mjs", "bin/turn-receipt.mjs", "bin/turn-runtime-recovery.mjs"]) {
   if (byPath.has(path)) { console.error("Retired helper still packaged:", path); process.exit(1); }
 }
 for (const path of byPath.keys()) {

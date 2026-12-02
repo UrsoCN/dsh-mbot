@@ -17,7 +17,7 @@
 
 ## 可复现规模基线（`npm run bench:runtime`）
 
-基准脚本见 [tests/bench-runtime.mjs](../tests/bench-runtime.mjs)（`--quick` 供 CI 冒烟，完整运行测 100/300/1000 轮）。以下为 2026-11-28 在 Linux / Node v22.23.2 本机实测基线（父进程峰值 RSS 63.8 MiB）：
+基准脚本见 [tests/bench-runtime.mjs](../tests/bench-runtime.mjs)（`--quick` 供 CI 冒烟，完整运行测 100/300/1000 轮）。开发分支 benchmark 已改为直接调用核心 Actor（持有数据锁并逐帧获取工具锁）与核心 ignored 快照（双锁），单独记录数据 helper / 锁子进程，并使用 Linux resourceUsage.maxRSS 记录父进程峰值。以下为 2026-11-28 在 Linux / Node v22.23.2 本机实测基线（父进程 RSS 记录 63.8 MiB）：
 
 ### 1. Context Checkpoint 恢复（`bin/context-checkpoint.mjs --restore`）
 
@@ -27,7 +27,7 @@
 | 300 | 1,200 | 591,094 | 27,682 | 11,967.93 | 242.36 | 49.4x |
 | 1,000 | 4,000 | 1,975,699 | 88,584 | 45,481.85 | 1,054.98 | 43.1x |
 
-**优化说明（R5）**：将逐轮 `git show`/`git rev-parse`/`jq` 子进程收敛为单次 `git log` + 常驻 `git cat-file --batch` 管道、单趟事件按 turn 建索引及等价进程内 `computeManagedOutcome`（当时与 `lib/turn-outcome.jq` 保持一致；核心重构首批已统一到 Node outcome 并删除 jq 副本），1000 轮全量恢复由 ~45.5s 降至 ~1.05s（父进程峰值 RSS 72.3 MiB），且未减弱任何密码学或链式证明核验。
+**优化说明（R5）**：将逐轮 `git show`/`git rev-parse`/`jq` 子进程收敛为单次 `git log` + 常驻 `git cat-file --batch` 管道、单趟事件按 turn 建索引及等价进程内 `computeManagedOutcome`（当时与 `lib/turn-outcome.jq` 保持一致；核心重构首批已统一到 Node outcome 并删除 jq 副本），1000 轮全量恢复由 ~45.5s 降至 ~1.05s（父进程 RSS 记录 72.3 MiB），且未减弱任何密码学或链式证明核验。
 
 ### 2. Worker `actor-event` 记录（`bin/turn-actor.mjs`）
 

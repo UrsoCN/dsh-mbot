@@ -1,5 +1,5 @@
 // Read-only proof over one captured native turn and immutable Git objects.
-// Used directly in-process by plugin/receipts.js and via bin/turn-receipt.mjs for CLI/test callers.
+// Used in-process by Host receipt queries and audit acceptance fixtures.
 import { readFile, lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'

@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+import { runActorControl } from '../plugin/actor-control.js'
+import { createDurableTurnDir } from '../core/transaction/state.js'
+import { snapshotIgnoredFiles } from '../core/transaction/guard.js'
+import { withRepoLock } from '../core/repo/lock.js'
 // Reproducible R2 scale benchmark harness for MBot Runtime & transaction core.
 // Measures:
 //   1. Context checkpoint restore latency & peak RSS vs turn history count (100 / 500 / 1000 turns)
@@ -23,6 +27,7 @@ const env = {
   DSH_HOME: join(root, 'dsh'),
   XDG_CONFIG_HOME: join(root, 'config'),
   XDG_STATE_HOME: join(root, 'state'),
+  MBOT_STATE_DIR: join(root, 'state', 'mbot'),
   GIT_AUTHOR_NAME: 'MBot Bench',
   GIT_COMMITTER_NAME: 'MBot Bench',
   GIT_AUTHOR_EMAIL: 'bench@example.invalid',
@@ -31,6 +36,10 @@ const env = {
 delete env.MBOT_WS
 delete env.MBOT_RUN_ID
 delete env.MBOT_PERMIT_TOKEN
+
+// This disposable benchmark process owns one fixed isolated environment.
+for (const key of ['DSH_HOME', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'MBOT_STATE_DIR']) process.env[key] = env[key]
+for (const key of ['MBOT_WS', 'MBOT_RUN_ID', 'MBOT_PERMIT_TOKEN']) delete process.env[key]
 
 function git(ws, ...args) {
   return execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-C', ws, ...args],
@@ -124,7 +133,7 @@ async function benchWorkerEvents(eventCounts) {
     execFileSync(join(repo, 'bin/botctl'), ['-C', ws, 'board', 'set', '001', 'doing'], { env })
     const baseHead = git(ws, 'rev-parse', 'HEAD')
     const runId = `20261128T010000Z-turn-${randomBytes(8).toString('hex')}`
-    const scratch = JSON.parse(execFileSync(process.execPath, [join(repo, 'bin/turn-state.mjs'), '--create', ws, runId], { encoding: 'utf8', env })).dir
+    const scratch = (await createDurableTurnDir(ws, runId, env)).dir
     const token = randomBytes(32).toString('hex')
     const header = { kind: 'begin', schemaVersion: 1, botId: 'bot-bench', sessionId: 'session-parent', turn: 1, request: 'bench', requestIds: [],
       writerScope: 'agent-runtime', runtimeOwnership: { schemaVersion: 2, mode: 'foreground-workers', workerDepth: 1, maxWorkers: 2, tools: ['botctl'], workerTools: ['botctl'] } }
@@ -144,27 +153,28 @@ async function benchWorkerEvents(eventCounts) {
       await chmod(f, 0o600)
     }
     const reqId = '11111111-1111-4111-8111-111111111111'
-    const delegated = JSON.parse(execFileSync(process.execPath, [join(repo, 'bin/turn-actor.mjs'), scratch, ws],
-      { input: JSON.stringify({ kind: 'delegate', token, requestId: reqId, sessionId: 'mbot-worker-bench', role: 'coder', taskId: '001', native: true }),
-        encoding: 'utf8', env }))
-    if (delegated.kind !== 'delegated') throw new Error(`delegate failed: ${JSON.stringify(delegated)}`)
-    const actorId = delegated.actorId
-    const t0 = performance.now()
-    for (let i = 0; i < count; i++) {
-      const frame = { kind: 'actor-event', token, requestId: reqId, actorId,
-        event: { seq: i, type: 'assistant/message', data: { turn: 1, step: i + 1, text: `event-${i}` } } }
-      const out = JSON.parse(execFileSync(process.execPath, [join(repo, 'bin/turn-actor.mjs'), scratch, ws],
-        { input: JSON.stringify(frame), encoding: 'utf8', env }))
-      if (out.kind !== 'recorded') throw new Error(`actor-event failed: ${JSON.stringify(out)}`)
-    }
-    const elapsedMs = performance.now() - t0
-    const eventFileSize = (await stat(join(scratch, `actor-${actorId}.events.jsonl`))).size
-    results.push({
-      events: count,
-      subprocesses: count,
-      totalMs: Number(elapsedMs.toFixed(2)),
-      perEventMs: Number((elapsedMs / count).toFixed(2)),
-      eventFileBytes: eventFileSize,
+    await withRepoLock(ws, { kind: 'data' }, async () => {
+      const delegated = await withRepoLock(ws, { kind: 'tool' }, () => runActorControl({ scratch, workspace: ws, env,
+        request: { kind: 'delegate', token, requestId: reqId, sessionId: 'mbot-worker-bench', role: 'coder', taskId: '001', native: true } }))
+      if (delegated.kind !== 'delegated') throw new Error(`delegate failed: ${JSON.stringify(delegated)}`)
+      const actorId = delegated.actorId
+      const t0 = performance.now()
+      for (let i = 0; i < count; i++) {
+        const frame = { kind: 'actor-event', token, requestId: reqId, actorId,
+          event: { seq: i, type: 'assistant/message', data: { turn: 1, step: i + 1, text: `event-${i}` } } }
+        const out = await withRepoLock(ws, { kind: 'tool' }, () => runActorControl({ scratch, workspace: ws, request: frame, env }))
+        if (out.kind !== 'recorded') throw new Error(`actor-event failed: ${JSON.stringify(out)}`)
+      }
+      const elapsedMs = performance.now() - t0
+      const eventFileSize = (await stat(join(scratch, `actor-${actorId}.events.jsonl`))).size
+      results.push({
+        events: count,
+        dataHelperSubprocesses: 0,
+        lockSubprocesses: count,
+        totalMs: Number(elapsedMs.toFixed(2)),
+        perEventMs: Number((elapsedMs / count).toFixed(2)),
+        eventFileBytes: eventFileSize,
+      })
     })
   }
   return results
@@ -179,12 +189,12 @@ async function benchGuardSnapshot(sizesMiB) {
     for (let i = 0; i < mib; i++) {
       await writeFile(join(ws, `.mbot/runs/history-${String(i).padStart(3, '0')}.jsonl`), chunk)
     }
-    // Create lock files required by mbot_guard_snapshot
+    // Use the production dual-lock ignored-file snapshot path.
     await writeFile(join(ws, '.mbot/lock'), '')
     await writeFile(join(ws, '.mbot/botctl.lock'), '')
     const scratch = await mkdtemp(join(root, `guard-scratch-${mib}-`))
     const t0 = performance.now()
-    execFileSync('bash', ['-c', `set -Eeuo pipefail; MBOT_ROOT="$1"; MBOT_WS="$2"; MBOT_SCRATCH="$3"; MBOT_GIT_DIR="$MBOT_WS/.git"; source "$MBOT_ROOT/lib/guard.sh"; mbot_guard_snapshot`, '--', repo, ws, scratch], { env })
+    await withRepoLock(ws, { kind: 'both' }, () => snapshotIgnoredFiles(ws, scratch, { gitDir: join(ws, '.git') }))
     const elapsedMs = performance.now() - t0
     results.push({
       ignoredMiB: mib,
@@ -207,7 +217,7 @@ try {
     generatedAt: new Date().toISOString(),
     mode: quick ? 'quick' : 'full',
     node: process.version,
-    peakRssMiB: Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(1)),
+    peakRssMiB: Number((process.resourceUsage().maxRSS / 1024).toFixed(1)),
     checkpointRestore: checkpoint,
     workerActorEvents: workerEvents,
     guardIgnoredSnapshot: guardSnapshot,
@@ -219,9 +229,9 @@ try {
     console.log(`Mode: ${report.mode} | Node: ${report.node} | Parent RSS: ${report.peakRssMiB} MiB`)
     console.log('\n1. Context Checkpoint Restore (bin/context-checkpoint.mjs --restore):')
     console.table(checkpoint)
-    console.log('\n2. Worker Actor-Event Recording (bin/turn-actor.mjs):')
+    console.log('\n2. Worker Actor-Event Recording (core Actor + per-frame tool lock):')
     console.table(workerEvents)
-    console.log('\n3. Guard Ignored-File Snapshot (lib/guard.sh mbot_guard_snapshot):')
+    console.log('\n3. Guard Ignored-File Snapshot (core + dual lock):')
     console.table(guardSnapshot)
   }
 } finally {

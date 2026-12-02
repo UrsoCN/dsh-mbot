@@ -1,3 +1,5 @@
+import { proveTurnReceipt } from '../plugin/receipt-proof.js'
+import { runtimeRecoveryData } from '../plugin/runtime-recovery-data.js'
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
@@ -3335,7 +3337,7 @@ test('failed Worker recovery retries derived inputs and rejects edits to its rec
   assert.equal(git(ws, 'rev-list', '--count', `${base}..HEAD`), '1')
 })
 
-test('Worker audit helpers preserve UTF-8 when stdin splits inside a Chinese context character', { timeout: 30000 }, async t => {
+test('in-process Worker audit readers preserve Chinese context in native and Git proofs', { timeout: 30000 }, async t => {
   const { ctx, ws, bot, agent } = await app(t, workerRecoveryScript(), { workers: true, main: true, persistence: true })
   await workerTasks(ctx)
   const mailbox = mainMailbox(ctx, agent)
@@ -3347,23 +3349,13 @@ test('Worker audit helpers preserve UTF-8 when stdin splits inside a Chinese con
   const turn = index.turns.get(record.turn)
   const events = log.events.filter(event => event.seq >= turn.startSeq && event.seq <= turn.endSeq && contextAuditEvent(event))
   const workers = await ctx.mbotRuntime.workerLogs(events), current = ctx.mbotRuntime.states.get(agent).current
-  const payload = Buffer.from(JSON.stringify({ workspace: ws, botId: bot.botId, sessionId: agent.id, record, turn, events, workers,
+  const input = { workspace: ws, botId: bot.botId, sessionId: agent.id, record, turn, events, workers,
     confirmation: 'confirmed', result: current.result, header: { botId: bot.botId, sessionId: agent.id, turn: current.turn,
-      writerScope: 'agent-runtime', messages: current.messages } }))
-  const cut = payload.lastIndexOf(Buffer.from('工作区协议')) + 1
-  assert.ok(cut > 1)
-  for (const args of [['bin/turn-receipt.mjs'], ['bin/turn-runtime-recovery.mjs', '--audit-input']]) {
-    const child = spawn(process.execPath, args, { cwd: fileURLToPath(new URL('../', import.meta.url)), stdio: 'pipe' })
-    child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8')
-    let stdout = '', stderr = ''
-    child.stdout.on('data', text => { stdout += text }); child.stderr.on('data', text => { stderr += text })
-    const ended = new Promise(resolve => child.once('exit', resolve))
-    await new Promise((resolve, reject) => child.stdin.write(payload.subarray(0, cut), error => error ? reject(error) : resolve()))
-    await delay(100)
-    child.stdin.end(payload.subarray(cut))
-    assert.equal(await ended, 0, stderr)
-    if (args.length === 1) assert.equal(JSON.parse(stdout).final, true, stdout)
-  }
+      writerScope: 'agent-runtime', messages: current.messages } }
+  assert.ok(JSON.stringify(input).includes('工作区协议'))
+  const receipt = await proveTurnReceipt(input)
+  assert.equal(receipt.final, true)
+  await runtimeRecoveryData({ mode: 'audit-input', input })
 })
 
 test('native Worker repair proves an assistant tool request interrupted before its dispatch', { timeout: 30000 }, async t => {
