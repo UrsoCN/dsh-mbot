@@ -20,6 +20,14 @@
 
 Dreaming 的 `git revert` 回滚记忆和输入进度，失败备份不回滚本地 dream。数据 clone、turn 恢复和睡眠维护恢复分别有不同证明，不能以“有备份”替代原生/Git/journal 一致性。详细边界见 [持久证据](durable-recovery.md)、[Runtime 恢复](runtime-recovery.md)、[Worker 恢复](worker-recovery.md)。
 
+## Transcript 归档与 Git GC
+
+离线工作区使用 `mbot -C <目录> maintain archive-transcripts --before-month YYYY-MM --dry-run` 预览，去掉 `--dry-run` 执行；默认截止月为当前 UTC 月，只移动更早月份的私人 daily transcript，保留 blob、metadata 与域归属。`archive` 原命令仍是任务归档。活动 Host 使用 `botctl maintain --profile <名称> --bot <稳定 Bot ID> --operation archive-transcripts [--before-month YYYY-MM] [--dry-run]`，或绑定私人 Session 的 `/mbot maintain archive-transcripts`；聊天命令按绑定 Bot 选择，否则使用当前默认 Bot。额外域仍拒绝所有者命令。
+
+Host 入口持有 BotCoordinator 与现有原生 Agent 维护屏障，不创建 Session；忙碌回合和未结算事务拒绝。执行持有双数据锁，要求干净工作树/index，工作树外 journal 封存计划与固定 Git 提交意图。中断后通过相同入口的 `recover-archive` 恢复，例如 `botctl maintain --profile <名称> --bot <稳定 Bot ID> --operation recover-archive`；离线用 `mbot -C <目录> maintain recover-archive`。恢复补原写集或已提交后的结算，未知修改保留并拒绝；不能删除 marker/journal 或以普通 HEAD 前进代替恢复。归档证明不替代 turn/compact/sleep 的恢复证明。
+
+`mbot -C <目录> maintain gc`、`botctl maintain --profile <名称> --bot <稳定 Bot ID> --operation gc` 和 `/mbot maintain gc` 执行前台普通 Git GC，持有同样双锁且拒绝未结算事务；不提供 aggressive 或审计历史删除选项。运行内数据工具不能进入这些所有者维护入口。IPC 断连不取消已经交付的维护，未确认时先检查原 Bot 状态和 journal，再用原稳定 ID 恢复，不创建替代 Session。
+
 ## 长期观察验收
 
 人类通过 `ops/observe.sh` 加锁、脱敏并提交 `wiki/ops-log.md`，记录首次 UTC、当天状态、预算/lint、最近 dream 和留存违规。该文件对所有 Bot/Dreaming 只读，快照不替代人工核对；违规计数只来自当前留存 metadata，revert 后仍需检查 Git 历史。

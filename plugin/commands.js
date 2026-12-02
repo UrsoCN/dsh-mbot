@@ -1,3 +1,4 @@
+import { repositoryArgs } from '../core/maintenance/control.js'
 import { resolveNativeAgent } from './dsh-adapter/sessions.js'
 import { redact } from './redact.js'
 import { nativeBindingAvailable, sessionResult } from './binding.js'
@@ -5,7 +6,7 @@ import { conversationForSession } from './conversations.js'
 
 export const name = 'command-mbot'
 export const inject = ['commands', 'mbot']
-export const usage = '/mbot init [directory] | import <directory> | list | overview | removed | remove <botId or name> | select <botId or name> | open [botId or name] | repair [botId or name] | runtime [botId or name] | stop [botId or name] | compact [botId or name] | sleep [botId or name] | wake [botId or name] | recover [Bot ID or name] | status | lint | board | run <request> | tick | archive | dream | pause [reason] | resume'
+export const usage = '/mbot init [directory] | import <directory> | list | overview | removed | remove <botId or name> | select <botId or name> | open [botId or name] | repair [botId or name] | runtime [botId or name] | stop [botId or name] | compact [botId or name] | sleep [botId or name] | wake [botId or name] | recover [Bot ID or name] | maintain <archive-transcripts|gc|recover-archive> [--before-month YYYY-MM] [--dry-run] | status | lint | board | run <request> | tick | archive | dream | pause [reason] | resume'
 
 /** Human grammar: everything after run/pause is literal text, without shell quote parsing. */
 export function commandArgs(raw) {
@@ -13,6 +14,7 @@ export function commandArgs(raw) {
   const match = /^(\S+)(?:\s+([\s\S]*))?$/u.exec(input)
   const action = match?.[1] ?? 'status'
   const rest = match?.[2] ?? ''
+  if (action === 'maintain') return { program: 'host', argv: ['maintain', ...rest.split(/\s+/u).filter(Boolean)] }
   if (action === 'help') return null
   if (['list', 'removed', 'overview'].includes(action) && !rest) return { program: 'host', argv: [action] }
   if (action === 'recover') return { program: 'host', argv: ['recover', ...(rest ? [rest] : [])] }
@@ -41,6 +43,13 @@ export function apply(ctx) {
         const options = { signal: invocation.signal, sessionId: invocation.agent?.id ?? invocation.agent?.session?.id }
         if (conversationForSession(ctx.mbot.registry(), options.sessionId)) throw new Error('Conversation inputs cannot invoke owner management commands')
         if (command.program === 'host') {
+          if (command.argv[0] === 'maintain') {
+            const runtime = ctx.get('mbotRuntime')
+            if (!runtime) throw new Error('MBot Runtime is unavailable')
+            const bot = ctx.mbot.bot(options)
+            const result = await runtime.repositoryMaintenance(bot.botId, repositoryArgs(command.argv.slice(1)), { signal: options.signal })
+            return { kind: 'success', text: await redact(JSON.stringify(result) + '\n', bot.workspacePath) }
+          }
           if (['runtime', 'stop', 'compact'].includes(command.argv[0])) {
             const runtime = ctx.get('mbotRuntime')
             if (!runtime) throw new Error('MBot Runtime is unavailable')

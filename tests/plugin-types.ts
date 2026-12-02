@@ -121,3 +121,5 @@ domainMailbox.dispose()
 ctx.plugin(ipc, { directory: '/tmp/mbot-ipc-types' })
 const ipcStatus: ipc.IpcStatus = ctx.mbotIpc.status()
 void ipcStatus
+const repositoryResult = ctx.mbotRuntime.repositoryMaintenance('example', { operation: 'archive-transcripts', beforeMonth: '2026-11', dryRun: true })
+void repositoryResult

@@ -138,6 +138,8 @@ export declare class MBotRuntime extends Service {
   sleep(botId: string, options?: { signal?: AbortSignal; skipDream?: boolean; compact?: boolean }): Promise<{ kind: 'slept'; alreadySleeping: boolean; botId: string; maintenanceId: string; sessionId: string | null; cutoffHead: string; dreamCommit: string | null; dreamSkipped: boolean; compacted: boolean; knowledgeVersion: string }>
   /** Wake a sleeping Bot while retaining its original main Session ID. */
   wake(botId: string, options?: { signal?: AbortSignal }): Promise<{ kind: 'woken'; wasSleeping: boolean; botId: string; sessionId: string | null; head: string; knowledgeVersion: string; queued: { nextTurn: number; nextStep: number } }>
+  /** Owner-only repository maintenance, under Bot and native maintenance barriers. */
+  repositoryMaintenance(botId: string, input: { operation: 'archive-transcripts' | 'recover-archive' | 'gc'; beforeMonth?: string; dryRun?: boolean }, options?: { signal?: AbortSignal }): Promise<Record<string, unknown>>
   /** Read-only overview of all registered Bots (queues, knowledge version, budgets, faults, repair state). */
   overview(): Promise<{ schemaVersion: 1; revision: number; selectedBotId: string | null; bots: Record<string, unknown>[]; retiredBots: import('./instances.js').RetiredBot[] }>
   /** Flushed native context sealed by reachable Git audit; null before the first audited snapshot. */

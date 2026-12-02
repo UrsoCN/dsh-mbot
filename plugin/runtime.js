@@ -1,3 +1,4 @@
+import { repositoryRequest, runRepositoryControl } from '../core/maintenance/control.js'
 import { acquireRecoveryWorkerWriter } from './dsh-adapter/sessions.js'
 import { readAgentInboxCounts, restoreAgentClaims } from './dsh-adapter/agents.js'
 import z from '@deepseek-ai/schemastery'
@@ -95,6 +96,7 @@ export class MBotRuntime extends Service {
   close() {
     if (this.shutdown) return this.shutdown
     this.closed = true
+    for (const controller of this.repositoryControllers ?? []) controller.abort(new Error('MBot Runtime disposed during repository maintenance'))
     for (const controller of this.domainDreamControllers ?? []) controller.abort(new Error('MBot Runtime disposed during domain maintenance'))
     for (const controller of this.domainCompactControllers ?? []) controller.abort(new Error('MBot Runtime disposed during domain maintenance'))
     const states = [...this.states.values()]
@@ -174,6 +176,7 @@ export class MBotRuntime extends Service {
   async attachNew(agent, botId) {
     if (this.closed) throw new Error('MBot Runtime is disposed')
     if (this.removals.has(botId)) throw new Error('Bot removal is in progress; its Session cannot activate')
+    if (this.coordinator.maintenance.has(botId)) throw new Error('Bot maintenance is in progress; its Session cannot attach')
     if (this.ctx.mbot.registry().retiredBots.some(entry => entry.sessionIds.includes(agent.id)) || cells.get(agent)?.retired) throw new Error('Removed Bot Session cannot be redirected to another Bot')
     if (this.states.has(agent)) {
       if (this.states.get(agent).botId !== botId) throw new Error('Managed Session cannot be redirected to another Bot')
@@ -189,6 +192,7 @@ export class MBotRuntime extends Service {
     if (cell?.quiescence) await cell.quiescence
     if (agent.status !== 'idle') throw new Error('Attach MBot Runtime before Agent work starts')
     if (this.closed) throw new Error('MBot Runtime closed while waiting for prior writers')
+    if (this.coordinator.maintenance.has(botId)) throw new Error('Bot maintenance is in progress; its Session cannot attach')
     if (!cell) {
       cell = createGateCell()
       cells.set(agent, cell)
@@ -460,6 +464,35 @@ export class MBotRuntime extends Service {
         : state.conversation.state === 'reserved' ? 'reserved' : record && !record.ended ? record.lease ? 'active' : 'admitting' : record && !record.settled ? 'auditing' : 'idle',
       queued: readAgentInboxCounts(agent),
       ...(lastReceipt ? { lastReceipt } : {}), ...(error ? { error } : {}) })
+  }
+
+  /** Owner repository maintenance holds the fixed Bot and native Agent cohort. */
+  async repositoryMaintenance(botId, input, options = {}) {
+    const request = repositoryRequest(input)
+    const bot = structuredClone(this.ctx.mbot.bot({ botId }))
+    if (!bot) throw new Error('Unknown Bot')
+    const barrier = await this.coordinator.acquireBarrier(bot.botId, `repository-${request.operation}`, options)
+    const controller = new AbortController()
+    ;(this.repositoryControllers ??= new Set()).add(controller)
+    const env = { ...process.env }
+    const states = barrier.states.filter(state => !state.worker)
+    const signal = AbortSignal.any([controller.signal, ...(options.signal ? [options.signal] : [])])
+    const enter = async index => {
+      signal.throwIfAborted()
+      if (this.closed) throw new Error('MBot Runtime is disposed')
+      const currentBot = this.ctx.mbot.bot({ botId })
+      if (!currentBot || currentBot.workspacePath !== bot.workspacePath || currentBot.mainSessionId !== bot.mainSessionId) throw new Error('Bot binding changed during repository maintenance')
+      const state = states[index]
+      if (!state) return runRepositoryControl(bot.workspacePath, request, { env, signal })
+      return state.agent.runMaintenance(async nativeSignal => {
+        const cancel = () => controller.abort(nativeSignal.reason)
+        nativeSignal.addEventListener('abort', cancel, { once: true })
+        try { nativeSignal.throwIfAborted(); return await enter(index + 1) }
+        finally { nativeSignal.removeEventListener('abort', cancel) }
+      })
+    }
+    try { return await enter(0) }
+    finally { this.repositoryControllers.delete(controller); barrier.release() }
   }
 
   /** Cancel the captured turn; later accepted inputs remain in the native Inbox. */

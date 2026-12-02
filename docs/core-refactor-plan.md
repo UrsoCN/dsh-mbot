@@ -184,8 +184,8 @@
 
 - 固定快照完整性校验已由 Node turn-engine 执行，回合回复与 context/candidate/compaction 封存直接在 `bin/mbot-turn` 的受锁事务内调用核心/Host 证明函数；删除无生产调用者的 snapshot/reply/state/actor/receipt/runtime-recovery CLI helper，测试与 benchmark 直接调用生产核心/Host 证明接口。其余兼容 helper 与写者归属验收仍继续推进。
 - 域视图与契约函数已迁入 `core/conversation/profile.js`；`ConversationProfile` 已绑定 Session/上下文 schema、工具模式与维护身份，知识读/缓存已由 `core/conversation/knowledge.js` 共享；`plugin/conversation-tools.js` 统一私人/域/Worker 工具注册、审批和执行生命周期，固定 argv 与结果处理由核心提供，原生声明及各 scope 能力保持独立。固定私人/域/Worker 提示段与 turn 元数据投影已共用 `core/conversation/context.js`；原生上下文编排与 Dreaming/compaction 维护算法仍待合流，不能把描述符接线视为整个管道完成。
-- `core/maintenance/index.js` 提供 transcript 归档、GC 与配置编辑；仅配置编辑接入管理服务，UI 仍待交付。维护写入必须拒绝未结算 turn/维护 journal；归档须保留原始域归属及 Dreaming 消费偏移，不修改旧审计。
-- 核心归档已持久封存计划与精确 blob 写集，重推报告/目标 tree/提交意图；支持部分移动及已提交中断的单次恢复，未知修改拒绝保留。正式入口/Native 维护屏障、历史 checkpoint/reply/域维护兼容仍待联合验收。历史版本实际 CLI 生成的冻结 Git bundle 已用于当前私人数据迁移链（含域 VIEW 范围/跨 Bot 读取拒绝）；合成 Golden 布局仍仅作补充，不能用这些私人数据证据代替原生 checkpoint/reply/域维护归档联合验收。
+- `core/maintenance/index.js` 提供 transcript 归档、GC 与配置编辑；配置编辑接入管理服务；归档/恢复/GC 接入 maintain CLI、Host IPC 与私人聊天命令，完整配置 UI 仍待交付。维护写入必须拒绝未结算 turn/维护 journal；归档须保留原始域归属及 Dreaming 消费偏移，不修改旧审计。
+- 核心归档已持久封存计划与精确 blob 写集，重推报告/目标 tree/提交意图；支持部分移动及已提交中断的单次恢复，未知修改拒绝保留。正式入口/Native 维护屏障已接通；历史 checkpoint/reply/域维护兼容仍待联合验收。历史版本实际 CLI 生成的冻结 Git bundle 已用于当前私人数据迁移链（含域 VIEW 范围/跨 Bot 读取拒绝）；合成 Golden 布局仍仅作补充，不能用这些私人数据证据代替原生 checkpoint/reply/域维护归档联合验收。
 
 ### Phase 4 · 收紧宿主支持范围（待迁移调用者）
 

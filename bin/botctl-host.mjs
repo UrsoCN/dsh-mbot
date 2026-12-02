@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 import { ipcLocation, profileLocation, requestHost, hostActions } from '../plugin/ipc-protocol.js'
+import { repositoryRequest } from '../core/maintenance/control.js'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const usage = `Usage: botctl talk --profile NAME --bot ID --request-id ID --text TEXT|--stdin
        botctl receipt --profile NAME --bot ID --request-id ID [--wait --timeout-ms 60000]
        botctl runtime|stop|compact|wake|recover --profile NAME --bot ID
        botctl sleep --profile NAME --bot ID [--skip-dream] [--compact]
+       botctl maintain --profile NAME --bot ID --operation archive-transcripts|recover-archive|gc [--before-month YYYY-MM] [--dry-run]
        botctl overview|bots|removed --profile NAME
        botctl remove --profile NAME --bot ID [--revision NUMBER]
 Use --endpoint-dir DIR instead of --profile for an explicitly configured Host.
@@ -32,8 +34,8 @@ async function main() {
   const values = {}
   while (args.length) {
     const name = args.shift()
-    if (!['--profile', '--endpoint-dir', '--bot', '--request-id', '--text', '--stdin', '--correlation-id', '--wait', '--timeout-ms', '--revision', '--skip-dream', '--compact'].includes(name) || name in values) throw new Error('Unknown or duplicate Host option')
-    if (['--stdin', '--wait', '--skip-dream', '--compact'].includes(name)) values[name] = true
+    if (!['--profile', '--endpoint-dir', '--bot', '--request-id', '--text', '--stdin', '--correlation-id', '--wait', '--timeout-ms', '--revision', '--skip-dream', '--compact', '--operation', '--before-month', '--dry-run'].includes(name) || name in values) throw new Error('Unknown or duplicate Host option')
+    if (['--stdin', '--wait', '--skip-dream', '--compact', '--dry-run'].includes(name)) values[name] = true
     else {
       if (!args.length) throw new Error('Host option requires a value')
       values[name] = args.shift()
@@ -46,12 +48,16 @@ async function main() {
   const allowed = ['--profile', '--endpoint-dir', ...(['bots', 'removed', 'overview'].includes(action) ? [] : ['--bot']),
     ...(['talk', 'receipt'].includes(action) ? ['--request-id'] : []), ...(action === 'talk' ? ['--text', '--stdin', '--correlation-id'] : []),
     ...(action === 'receipt' ? ['--wait', '--timeout-ms'] : []), ...(action === 'remove' ? ['--revision'] : []),
-    ...(action === 'sleep' ? ['--skip-dream', '--compact'] : [])]
+    ...(action === 'sleep' ? ['--skip-dream', '--compact'] : []),
+    ...(action === 'maintain' ? ['--operation', '--before-month', '--dry-run'] : [])]
   if (Object.keys(values).some(name => !allowed.includes(name))) throw new Error('Option does not apply to this Host command')
   const waitMs = values['--timeout-ms'] === undefined ? 60000 : Number(values['--timeout-ms'])
   if (!Number.isSafeInteger(waitMs) || waitMs < 1 || waitMs > 3600000 || ('--timeout-ms' in values && !values['--wait'])) throw new Error('--timeout-ms requires --wait and 1–3600000 milliseconds')
   if ('--revision' in values && (!Number.isSafeInteger(Number(values['--revision'])) || Number(values['--revision']) < 0)) throw new Error('Invalid registry revision')
-  const input = { action, ...(values['--bot'] ? { botId: values['--bot'] } : {}),
+  const maintenance = action === 'maintain' ? repositoryRequest({ operation: values['--operation'],
+    ...(values['--before-month'] === undefined ? {} : { beforeMonth: values['--before-month'] }),
+    ...(values['--dry-run'] === undefined ? {} : { dryRun: true }) }) : {}
+  const input = { action, ...maintenance, ...(values['--bot'] ? { botId: values['--bot'] } : {}),
     ...(values['--request-id'] ? { requestId: values['--request-id'] } : {}),
     ...(values['--revision'] === undefined ? {} : { revision: Number(values['--revision']) }),
     ...(action === 'sleep' ? { ...(values['--skip-dream'] ? { skipDream: true } : {}), ...(values['--compact'] ? { compact: true } : {}) } : {}),

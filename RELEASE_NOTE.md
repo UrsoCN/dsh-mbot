@@ -4,6 +4,13 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构正式仓库维护入口（2026-12-03）
+
+- 归档/恢复/普通 GC 共用 `core/maintenance/control.js` 严格请求解析；离线 `mbot maintain`、稳定 Bot ID 的 `botctl maintain` Host IPC 与私人 `/mbot maintain` 接通。任务 archive 保持原语义，额外域所有者命令继续拒绝。Host 持有 BotCoordinator 与固定现有 Agent 的原生维护屏障，维护期间禁止新附着，复核 Bot 绑定；关闭取消并 drain，IPC 断连不取消已交付操作。
+- GC 固定独立 canonical Git 仓库，屏蔽 ambient Git 路径重定向，Git 子进程继承双锁且前台完成；拒绝运行内许可/代理身份、非法选项和未结算事务。归档仍按原持久计划恢复，未知数据与证明拒绝保留；历史 checkpoint/reply/域维护归档与 GC 联合验收继续在 TODO，不宣称整体核心重构完成。
+- **Node 24.9.0 验证**：完整 `npm test` 通过（378 项 Node：377 通过、1 真实模型跳过、0 失败；Bash 64/64，`/tmp/mbot-maintain-full249.log`）。最后的附着/IPC 断连/统一运行内拒绝补强后专项 4/4 通过（`/tmp/mbot-maintain-last249.log`），未重复完整回归。类型、四类安装（`/tmp/mbot-plugin-install.unZJib`）、pack 维护资源与 `git diff --check` 通过。
+- 安装包真实 GUI 完成维护预览/GC 卡片、零辅助模型调用、同 Session 后续睡眠/Inbox/刷新/真实 Host SIGKILL 重启/唤醒续聊（`/tmp/mbot-gui-sleep.ZMqfqR`、`/tmp/mbot-maintain-gui249-focus.log`）。初次缺 Chromium，隔离下载到 `/tmp`；随后初始化超时暴露旧测试仅中文 onboarding 与未真实 pointer focus 的问题，修正双语 Continue 和 composer click 后全流程通过；失败日志保留，不计为验收成功。
+
 ### 核心重构持久 transcript 归档事务基础（2026-12-03）
 
 - `core/maintenance/archive.js` 替代临时 rename/rollback 实现：在双数据锁内，以基准 HEAD/分支/锁与 Git inode、逐文件 mode/blob、ignored 指纹、固定报告及提交意图封存工作树外 0700/0600 journal。Git 子进程继承锁，私有 index 重推目标 tree；报告与逐文件移动同次提交，保留原 transcript/meta blob 和归属。

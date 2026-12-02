@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Pure Node CLI; managed data and standalone model transactions share core.
+import { repositoryArgs, runRepositoryControl } from '../core/maintenance/control.js'
 import { runHeadless } from '../core/headless/run.js'
 import { readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
@@ -12,7 +13,7 @@ import { archiveHeadless, headlessStatus, pauseHeadless, resumeHeadless } from '
 process.umask(0o077)
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const defined = (env, key) => Object.hasOwn(env, key) && env[key] !== undefined
-const usage = 'Usage: mbot [-C dir] init [dir]\n       mbot [-C dir] run [bot] "request" [--task id]\n       mbot [-C dir] tick|archive|dream|status|pause [reason]|resume|recover\n'
+const usage = 'Usage: mbot [-C dir] init [dir]\n       mbot [-C dir] run [bot] "request" [--task id]\n       mbot [-C dir] tick|archive|dream|status|pause [reason]|resume|recover\n       mbot [-C dir] maintain archive-transcripts [--before-month YYYY-MM] [--dry-run] | gc | recover-archive\n'
 
 async function child(program, args, env) {
   const processChild = spawn(program, args, { stdio: 'inherit', env })
@@ -74,6 +75,14 @@ async function main() {
     if (rest.length) throw new Error('usage: mbot dream')
     const result = await runHeadless({ cliWorkspace, frameworkRoot: root, env, bot: 'dream', request: 'Consolidate memory from selected inputs', dream: true })
     process.stdout.write(result.stdout); process.exitCode = result.exitCode
+    return
+  }
+  if (command === 'maintain') {
+    if (['MBOT_RUN_ID', 'MBOT_PERMIT_TOKEN', 'DSH_MBOT_PROXY_SOCK'].some(key => defined(env, key))) throw new Error('Managed tools cannot invoke owner maintenance')
+    const request = repositoryArgs(rest)
+    const { workspace } = loadWorkspace({ cliWorkspace, frameworkRoot: root, env })
+    const result = await runRepositoryControl(workspace, request, { env })
+    process.stdout.write(JSON.stringify(result) + '\n')
     return
   }
   if (command === 'recover') {

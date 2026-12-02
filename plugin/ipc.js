@@ -1,3 +1,4 @@
+import { repositoryRequest } from '../core/maintenance/control.js'
 import { Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { createServer } from 'node:net'
@@ -23,14 +24,16 @@ function validateRequest(input, profileId) {
     : input?.action === 'receipt' ? ['botId', 'requestId']
     : ['bots', 'removed', 'overview'].includes(input?.action) ? []
     : input?.action === 'remove' ? ['botId', 'revision']
+    : input?.action === 'maintain' ? ['botId', 'operation', 'beforeMonth', 'dryRun']
     : input?.action === 'sleep' ? ['botId', 'skipDream', 'compact']
     : ['botId']
   if (!input || Array.isArray(input) || input.schemaVersion !== ipcVersion || input.profileId !== profileId
     || !hostActions.includes(input.action) || typeof input.transportId !== 'string' || !/^[0-9a-f-]{36}$/u.test(input.transportId)
     || Object.keys(input).some(key => ![...common, ...fields].includes(key))) throw new Error('Invalid IPC request version, profile, action or fields')
   if (!['bots', 'removed', 'overview'].includes(input.action) && (typeof input.botId !== 'string' || !input.botId || input.botId.length > 1024 || /[\0\r\n]/u.test(input.botId))) throw new Error('IPC operation requires a Bot identity')
+  if (input.action === 'maintain') repositoryRequest(Object.fromEntries(['operation', 'beforeMonth', 'dryRun'].filter(key => input[key] !== undefined).map(key => [key, input[key]])))
   if (input.action === 'sleep' && ((input.skipDream !== undefined && typeof input.skipDream !== 'boolean') || (input.compact !== undefined && typeof input.compact !== 'boolean'))) throw new Error('Invalid sleep options')
-  if (['remove', 'recover'].includes(input.action) && (!/^bot-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(input.botId)
+  if (['remove', 'recover', 'maintain'].includes(input.action) && (!/^bot-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(input.botId)
     || input.revision !== undefined && (!Number.isSafeInteger(input.revision) || input.revision < 0))) throw new Error('IPC removal/recovery requires a stable Bot ID and valid optional revision')
   return input
 }
@@ -192,6 +195,10 @@ export class MBotIpc extends Service {
         const bot = this.ctx.mbot.bot({ botId: input.botId })
         workspace = bot.workspacePath
         response.value = await this.ctx.mbotRuntime.wake(bot.botId)
+      } else if (input.action === 'maintain') {
+        const bot = this.ctx.mbot.bot({ botId: input.botId })
+        workspace = bot.workspacePath
+        response.value = await this.ctx.mbotRuntime.repositoryMaintenance(bot.botId, Object.fromEntries(['operation', 'beforeMonth', 'dryRun'].filter(key => input[key] !== undefined).map(key => [key, input[key]])))
       } else if (input.action === 'recover') response.value = await this.ctx.mbot.recoverTurn({ botId: input.botId })
       else if (input.action === 'remove') response.value = await this.ctx.mbot.removeBot(input.botId, { revision: input.revision })
       else {

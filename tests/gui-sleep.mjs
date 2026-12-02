@@ -59,8 +59,8 @@ try {
   page = await browser.newPage({ viewport: { width: 1280, height: 1000 } })
   const errors = []; page.on('pageerror', error => errors.push(error.message))
   await page.goto(url); await page.locator('[contenteditable=true]').waitFor()
-  await page.getByRole('button', { name: '继续', exact: true }).waitFor({ timeout: 3000 }).then(() => page.getByRole('button', { name: '继续', exact: true }).click(), () => {})
-  const send = async text => { const input = page.locator('[contenteditable=true]'); await input.fill(text); await input.press('Enter') }
+  await page.getByRole('button', { name: /^(?:继续|Continue)$/u }).waitFor({ timeout: 3000 }).then(() => page.getByRole('button', { name: /^(?:继续|Continue)$/u }).click(), () => {})
+  const send = async text => { const input = page.locator('[contenteditable=true]'); await input.click(); await input.fill(text); await input.press('Enter') }
   async function command(text) {
     const before = (await rows('events.jsonl')).filter(row => row.event.type === 'command/done').length
     await send(text)
@@ -72,6 +72,13 @@ try {
   const ws = join(root, 'GUI Sleep Bot'), init = await command(`/mbot init ${ws}`)
   const sessionId = /^Main Session: (session-[0-9a-f-]+)$/mu.exec(init)[1]
   const status = await command('/mbot runtime'), botId = /^Bot: (.+)$/mu.exec(status)[1]
+  const maintenanceRequests = (await rows('requests.jsonl')).length
+  const preview = JSON.parse(await command('/mbot maintain archive-transcripts --before-month 2026-11 --dry-run'))
+  assert.equal(preview.operation, 'archive-transcripts'); assert.equal(preview.commit, null)
+  await page.getByText('archive-transcripts', { exact: false }).last().waitFor()
+  assert.equal(JSON.parse(await command('/mbot maintain gc')).ok, true)
+  assert.equal((await rows('requests.jsonl')).length, maintenanceRequests)
+  assert.ok((await command('/mbot runtime')).includes(sessionId))
   await send('before sleep')
   await until(() => page.locator('[data-mbot-audit="1"]').getAttribute('data-phase').catch(() => null).then(value => value === 'committed'))
   const checkpoint = JSON.parse(await command('/mbot_fixture_checkpoint'))
@@ -130,7 +137,7 @@ try {
   assert.equal(execFileSync('git', ['-C', ws, 'status', '--porcelain'], { encoding: 'utf8' }), '')
   assert.deepEqual(errors, [])
   await page.screenshot({ path: join(root, 'wake-continued.png'), fullPage: true })
-  console.log(`Installed GUI sleep passed: ${sessionId}, sleeping card, original Inbox, refresh, SIGKILL/restart, wake and continued audit.`)
+  console.log(`Installed GUI sleep passed: ${sessionId}, repository preview/GC cards without model calls, sleeping card, original Inbox, refresh, SIGKILL/restart, wake and continued audit.`)
 } catch (error) {
   if (page) await page.screenshot({ path: join(root, 'failure.png'), fullPage: true }).catch(() => {})
   await writeFile(join(root, 'failure.txt'), error.stack ?? String(error)); throw error

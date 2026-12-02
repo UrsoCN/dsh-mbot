@@ -43,6 +43,11 @@ export async function recoverTranscriptArchive(workspace, options = {}) {
  * Run safe repository `git gc` under both Bot repository locks so maintenance never races active turns.
  */
 export async function runRepoGc(workspace, { aggressive = false, auto = true, env = process.env, signal } = {}) {
+  if (typeof aggressive !== 'boolean' || typeof auto !== 'boolean') throw new Error('Invalid git gc options')
+  if (['MBOT_RUN_ID', 'DSH_MBOT_RUN_ID', 'MBOT_PERMIT_TOKEN', 'DSH_MBOT_PERMIT_TOKEN', 'DSH_MBOT_PROXY_SOCK', 'DSH_MBOT_HOST_GEN'].some(key => env[key] !== undefined)) throw new Error('Managed tools cannot enter repository maintenance')
+  if (realpathSync(workspace) !== workspace || !lstatSync(join(workspace, '.git')).isDirectory() || lstatSync(join(workspace, '.git')).isSymbolicLink()) throw new Error('GC requires an independent canonical repository')
+  env = { ...env, GIT_DIR: join(workspace, '.git'), GIT_WORK_TREE: workspace, GIT_INDEX_FILE: join(workspace, '.git/index') }
+  for (const key of ['GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE']) delete env[key]
   return withRepoLock(workspace, { kind: 'both', nonBlocking: true, signal,
     busyMessage: 'Bot repository is busy; retry git gc after active runs finish' }, async () => {
     requireSettledRepository(workspace, env)

@@ -5694,3 +5694,67 @@ test('sleep/wake blocks turns while retaining native Inbox, persists across jour
   await settle(ctx, agent)
   assert.ok(JSON.stringify(requests[beforeCalls].messages).includes('Dreaming landed before crash.'))
 })
+
+test('repository maintenance enters existing native Agent scope and refuses a busy Bot', { timeout: 30000 }, async t => {
+  const { ctx, bot, agent, requests } = await app(t, () => response('after repository maintenance'))
+  const original = agent.runMaintenance.bind(agent)
+  let entered = 0
+  agent.runMaintenance = async callback => original(async signal => {
+    entered++
+    await assert.rejects(ctx.mbotRuntime.attachNew(agent, bot.botId), /maintenance is in progress/u)
+    assert.equal((await ctx.mbotRuntime.status(agent)).state, 'maintaining')
+    await assert.rejects(ctx.mbotRuntime.repositoryMaintenance(bot.botId, { operation: 'gc' }), /blocked by an active lifecycle/u)
+    return callback(signal)
+  })
+  t.after(() => { agent.runMaintenance = original })
+  const result = await ctx.mbotRuntime.repositoryMaintenance(bot.botId, { operation: 'archive-transcripts', beforeMonth: '2026-11', dryRun: true })
+  assert.equal(result.operation, 'archive-transcripts')
+  assert.equal(result.commit, null)
+  assert.equal(entered, 1)
+  assert.equal(requests.length, 0)
+  assert.equal(ctx.agents.get(agent.id), agent)
+  assert.equal((await ctx.mbotRuntime.repositoryMaintenance(bot.botId, { operation: 'gc' })).ok, true)
+  await assert.rejects(ctx.mbotRuntime.repositoryMaintenance('unknown', { operation: 'gc' }), /Unknown|not found/u)
+  const state = ctx.mbotRuntime.states.get(agent)
+  state.current = { settled: false }
+  try { await assert.rejects(ctx.mbotRuntime.repositoryMaintenance(bot.botId, { operation: 'gc' }), /busy/u) }
+  finally { state.current = undefined }
+  agent.followup(message('after repository maintenance'))
+  await settle(ctx, agent)
+  assert.equal((await ctx.mbotRuntime.status(agent)).lastReceipt.phase, 'committed')
+})
+
+test('real botctl maintain dispatches validated repository requests through Host IPC', { timeout: 30000 }, async t => {
+  const { ctx, bot, agent, endpoint, requests } = await ipcApp(t)
+  const options = ['--endpoint-dir', endpoint.directory, '--bot', bot.botId]
+  const dry = await cli(['maintain', ...options, '--operation', 'archive-transcripts', '--before-month', '2026-11', '--dry-run'])
+  assert.equal(dry.exitCode, 0, dry.stderr || dry.stdout)
+  assert.equal(JSON.parse(dry.stdout).value.operation, 'archive-transcripts')
+  assert.equal((await cli(['maintain', ...options, '--operation', 'gc'])).exitCode, 0)
+  assert.equal((await cli(['maintain', ...options, '--operation', 'gc', '--dry-run'])).exitCode, 2)
+  assert.equal((await requestHost(endpoint, { action: 'maintain', botId: bot.botId, operation: 'gc', dryRun: true })).ok, false)
+  assert.equal((await requestHost(endpoint, { action: 'maintain', botId: bot.name, operation: 'gc' })).ok, false)
+  assert.equal(requests.length, 0)
+  assert.equal(ctx.agents.get(agent.id), agent)
+})
+
+test('unconfirmed repository IPC remains owned until maintenance drains', { timeout: 30000 }, async t => {
+  const { ctx, bot, agent, endpoint } = await ipcApp(t)
+  const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  const original = agent.runMaintenance.bind(agent)
+  agent.runMaintenance = async callback => original(async signal => {
+    entered.resolve()
+    await release.promise
+    assert.equal(signal.aborted, false, 'IPC disconnect must not cancel transferred maintenance')
+    return callback(signal)
+  })
+  t.after(() => { release.resolve(); agent.runMaintenance = original })
+  const failed = assert.rejects(requestHost(endpoint, { action: 'maintain', botId: bot.botId, operation: 'gc' }, { timeoutMs: 100 }), error => error.code === 'IPC_UNCONFIRMED' && error.uncertain)
+  await entered.promise
+  await failed
+  assert.equal((await ctx.mbotRuntime.status(agent)).state, 'maintaining')
+  release.resolve()
+  await until(() => !ctx.mbotRuntime.coordinator.maintenance.has(bot.botId))
+  agent.runMaintenance = original
+  assert.equal((await requestHost(endpoint, { action: 'maintain', botId: bot.botId, operation: 'gc' })).ok, true)
+})
