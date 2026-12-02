@@ -86,7 +86,7 @@ async function recoverNativeTurn(ctx, options) {
       const match = /Cannot inspect possible writer pid (\d+)/u.exec(error.message)
       if (!match || attempt >= 3) throw error
       let gone = false
-      const deadline = Date.now() + 500
+      const deadline = Date.now() + 5000
       while (Date.now() < deadline) {
         try {
           const value = await readFile(`/proc/${match[1]}/stat`, 'utf8')
@@ -577,10 +577,10 @@ test('domain maintenance recovers durable plans and committed results after writ
     await assert.rejects(ctx.mbotRuntime.dream(agent), /requires recovery/u)
     assert.equal(cell.domainDreamProof, proof)
     delete cell.domainDreamProof
-    await assert.rejects(ctx.mbot.recoverTurn({ botId: bot.botId }), /drained ownership proof/u)
+    await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }), /drained ownership proof/u)
     cell.domainDreamProof = proof
     await f.owner.dispose(); await ctx.plugin(runtime, { workers: false })
-    const recovered = await ctx.mbot.recoverTurn({ botId: bot.botId })
+    const recovered = await recoverNativeTurn(ctx, { botId: bot.botId })
     assert.equal(recovered.domainDreamRecovered, true)
     assert.equal(f.requests.length, calls)
     assert.equal(git(ws, 'rev-list', '--count', `${base}..HEAD`), stop === 'start' ? '0' : '1')
@@ -589,7 +589,7 @@ test('domain maintenance recovers durable plans and committed results after writ
     assert.equal(await readMaintenanceJournal(ws), null)
     const results = (await ctx.sessionQuery.readSession(agent.id)).events.filter(event => event.type === dreamResultType)
     assert.equal(results.length, 1); assert.equal(results[0].data.outcome, stop === 'start' ? 'aborted' : 'committed')
-    assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).needed, false)
+    assert.equal((await recoverNativeTurn(ctx, { botId: bot.botId })).needed, false)
   })
 })
 
@@ -603,16 +603,16 @@ test('domain maintenance preserves unknown changes and refuses forged derived wr
   const hash = contextHash(tampered), forged = join(journal.record.directory, `${hash}.json`)
   await writeFile(forged, JSON.stringify(tampered) + '\n', { mode: 0o600 })
   await writeFile(journal.file, JSON.stringify({ ...journal.record, stateHash: hash }))
-  await assert.rejects(ctx.mbot.recoverTurn({ botId: bot.botId }), /derived write set changed/u)
+  await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }), /derived write set changed/u)
   await writeFile(journal.file, originalJournal)
   const privatePath = join(ws, 'MEMORY.md'), privateBytes = await readFile(privatePath)
   await writeFile(privatePath, 'unknown concurrent writer')
   const head = git(ws, 'rev-parse', 'HEAD')
-  await assert.rejects(ctx.mbot.recoverTurn({ botId: bot.botId }), /worktree differs/u)
+  await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }), /worktree differs/u)
   assert.equal(await readFile(privatePath, 'utf8'), 'unknown concurrent writer')
   assert.equal(git(ws, 'rev-parse', 'HEAD'), head)
   await writeFile(privatePath, privateBytes)
-  assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).domainDreamRecovered, true)
+  assert.equal((await recoverNativeTurn(ctx, { botId: bot.botId })).domainDreamRecovered, true)
   assert.equal(f.requests.filter(request => request.purpose === 'mbot-domain-dream').length, 1)
 })
 
@@ -630,7 +630,7 @@ test('domain maintenance reuses the committed audit after native receipt flush f
   await assert.rejects(ctx.mbotRuntime.dream(agent), /flush/u)
   ctx.sessions.flush = flush
   const head = git(ws, 'rev-parse', 'HEAD'), count = f.requests.length
-  assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).domainDreamRecovered, true)
+  assert.equal((await recoverNativeTurn(ctx, { botId: bot.botId })).domainDreamRecovered, true)
   assert.equal(git(ws, 'rev-parse', 'HEAD'), head); assert.equal(f.requests.length, count)
   assert.equal((await ctx.sessionQuery.readSession(agent.id)).events.filter(event => event.type === dreamResultType).length, 1)
 })
@@ -648,7 +648,7 @@ test('domain maintenance recovers SIGKILL before and after the Git ref update', 
     ctx.subprocess.spawn = spawn
     const head = git(ws, 'rev-parse', 'HEAD'), count = f.requests.length
     assert.equal((await readMaintenanceJournal(ws)).record.phase, phase === 'commit-tree' ? 'applying' : 'committing')
-    assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).domainDreamRecovered, true)
+    assert.equal((await recoverNativeTurn(ctx, { botId: bot.botId })).domainDreamRecovered, true)
     assert.equal(git(ws, 'rev-list', '--count', `${base}..HEAD`), '1')
     if (phase === 'update-ref') assert.equal(git(ws, 'rev-parse', 'HEAD'), head)
     assert.equal(f.requests.length, count); assert.equal(git(ws, 'status', '--porcelain'), '')
@@ -718,7 +718,7 @@ exec /usr/bin/git "$@"
     const base = git(ws, 'rev-parse', 'HEAD')
     await assert.rejects(ctx.mbotRuntime.dream(agent)); ctx.subprocess.spawn = originalSpawn
     const pid = (await readFile(started, 'utf8')).trim()
-    await assert.rejects(ctx.mbot.recoverTurn({ botId: bot.botId }), /lock is busy/u)
+    await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }), /lock is busy/u)
     assert.equal(git(ws, 'rev-parse', 'HEAD'), base)
     await writeFile(released, 'release')
     const deadline = Date.now() + 5000
@@ -730,7 +730,7 @@ exec /usr/bin/git "$@"
       if (Date.now() > deadline) throw new Error('Git writer has not exited')
       await delay(20)
     }
-    assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).domainDreamRecovered, true)
+    assert.equal((await recoverNativeTurn(ctx, { botId: bot.botId })).domainDreamRecovered, true)
     assert.equal(git(ws, 'rev-list', '--count', `${base}..HEAD`), phase === 'update-ref' ? '1' : '0')
   })
 })
@@ -795,7 +795,7 @@ test('domain maintenance resumes a real partial memory write after SIGKILL', { t
   assert.match(await readFile(join(ws, f.policy.memory[0]), 'utf8'), /Candidate \(unconfirmed\)/u)
   await assert.rejects(readFile(join(ws, dreamCheckpointPath(f.scope))), { code: 'ENOENT' })
   const calls = f.requests.length
-  assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).domainDreamRecovered, true)
+  assert.equal((await recoverNativeTurn(ctx, { botId: bot.botId })).domainDreamRecovered, true)
   assert.equal(f.requests.length, calls)
   assert.equal(git(ws, 'rev-list', '--count', `${base}..HEAD`), '1')
   assert.equal(git(ws, 'status', '--porcelain'), '')
@@ -1377,15 +1377,15 @@ test('domain manual compact recovers before plan and after commit without replay
     assert.equal(journal.record.phase, { start: 'prepared', plan: 'running', commit: 'planned', finish: 'committed' }[stop])
     const proof = runtimeCells.get(agent).domainCompactProof
     delete runtimeCells.get(agent).domainCompactProof
-    await assert.rejects(ctx.mbot.recoverTurn({ botId: bot.botId }), /drained ownership proof/u)
+    await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }), /drained ownership proof/u)
     runtimeCells.get(agent).domainCompactProof = proof
     await f.owner.dispose(); await ctx.plugin(await replacementRuntime(), { workers: false })
-    assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).domainCompactRecovered, true)
+    assert.equal((await recoverNativeTurn(ctx, { botId: bot.botId })).domainCompactRecovered, true)
     assert.equal(f.requests.length, calls)
     assert.equal(git(ws, 'rev-list', '--count', `${base}..HEAD`), stop === 'start' ? '0' : '1')
     assert.equal(await readMaintenanceJournal(ws), null); assert.equal(git(ws, 'status', '--porcelain'), '')
     assert.equal((await ctx.sessionQuery.readSession(agent.id)).events.filter(event => event.type === domainCompactResultType).length, 1)
-    assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).needed, false)
+    assert.equal((await recoverNativeTurn(ctx, { botId: bot.botId })).needed, false)
   })
 })
 
@@ -1425,9 +1425,9 @@ test('domain manual compact recovers Git writer SIGKILL and rejects unknown data
     await assert.rejects(ctx.mbotRuntime.compact(agent)); ctx.subprocess.spawn = spawn
     const count = f.requests.length, path = join(ws, 'MEMORY.md'), original = await readFile(path)
     await writeFile(path, 'unknown concurrent change')
-    await assert.rejects(ctx.mbot.recoverTurn({ botId: bot.botId }), /worktree differs/u)
+    await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }), /worktree differs/u)
     await writeFile(path, original)
-    assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).domainCompactRecovered, true)
+    assert.equal((await recoverNativeTurn(ctx, { botId: bot.botId })).domainCompactRecovered, true)
     assert.equal(f.requests.length, count); assert.equal(git(ws, 'rev-list', '--count', `${base}..HEAD`), '1')
     assert.equal(git(ws, 'status', '--porcelain'), '')
   })
@@ -1454,7 +1454,7 @@ test('domain manual compact joins a cancelled model before Runtime replacement a
   release.resolve(); await refused; await closing
   await ctx.plugin(await replacementRuntime(), { workers: false })
   const calls = f.requests.length
-  assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).domainCompactRecovered, true)
+  assert.equal((await recoverNativeTurn(ctx, { botId: bot.botId })).domainCompactRecovered, true)
   assert.equal(f.requests.length, calls); assert.deepEqual(agent.inbox.nextTurn, [late])
   assert.equal((await ctx.mbotRuntime.status(agent)).state, 'reserved')
   assert.equal(await readMaintenanceJournal(ws), null)
@@ -1473,7 +1473,7 @@ test('domain manual compact repairs receipt flush and refuses modified Git audit
   }
   await assert.rejects(ctx.mbotRuntime.compact(agent), /flush/u); ctx.sessions.flush = flush
   const journal = await readMaintenanceJournal(ws), head = git(ws, 'rev-parse', 'HEAD'), calls = f.requests.length
-  assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).domainCompactRecovered, true)
+  assert.equal((await recoverNativeTurn(ctx, { botId: bot.botId })).domainCompactRecovered, true)
   assert.equal(git(ws, 'rev-parse', 'HEAD'), head); assert.equal(f.requests.length, calls)
   const path = compactReportPath(f.scope, journal.record.maintenanceId), original = await readFile(join(ws, path))
   const forged = JSON.parse(original); forged.proofs[0].input.conversation.conversationId = 'foreign-domain'
@@ -5519,7 +5519,7 @@ test('sleep cohort freezes private and domain cutoffs, preserves late Inbox and 
     bootId: '00000000-0000-4000-8000-000000000009' }))
   await writeFile(join(ws, 'MEMORY.md'), 'Unrelated human memory update.\n')
   git(ws, 'add', 'MEMORY.md'); git(ws, 'commit', '-m', 'human: unrelated update during offline sleep')
-  const recovered = await ctx.mbot.recoverTurn({ botId: bot.botId })
+  const recovered = await recoverNativeTurn(ctx, { botId: bot.botId })
   assert.equal(recovered.sleepRecovered, true); assert.equal(await readMaintenanceJournal(ws), null)
   assert.equal(recovered.dreamAlreadyCommitted, false)
   assert.deepEqual(agent.inbox.nextTurn, [late]); assert.equal(f.requests.length, calls)
@@ -5895,4 +5895,43 @@ test('historical repository archive and GC preserve domain reply attribution Dre
     assert.equal(git(ws, 'status', '--porcelain'), '')
     assert.doesNotMatch(JSON.stringify(f.requests), /PRIVATE_/u)
   })
+})
+
+test('private manual compact holds native maintenance through journal flush and final settlement', { timeout: 30000 }, async t => {
+  const f = await app(t, request => {
+    if (request.purpose === summaryPurpose) {
+      const sources = JSON.parse(request.messages.at(-1).content[0].text)
+      return response(JSON.stringify({ items: [{ text: 'The owner requested native maintenance.', sourceEventSeqs: sources[0].sourceEventSeqs }] }))
+    }
+    return response('A private conversation observation. '.repeat(800))
+  }, { main: true, persistence: true, compaction: true })
+  const { ctx, agent, ws } = f
+  for (const text of ['first private maintenance source', 'second private maintenance source']) {
+    agent.followup(message(text)); await settle(ctx, agent)
+  }
+  const sessions = ctx.sessions
+  const native = agent.runMaintenance.bind(agent), flush = sessions.flush.bind(sessions)
+  let held = false, auditedFlushes = 0, closures = 0
+  agent.runMaintenance = task => native(async signal => {
+    held = true
+    try {
+      const result = await task(signal)
+      assert.equal(await readMaintenanceJournal(ws), null, 'Settlement must finish before native maintenance releases')
+      closures++
+      return result
+    } finally { held = false }
+  })
+  sessions.flush = async session => {
+    if (session === agent.session && await readMaintenanceJournal(ws)) {
+      assert.equal(held, true, 'Journal/native audit flush must retain the native maintenance scope')
+      auditedFlushes++
+    }
+    return flush(session)
+  }
+  t.after(() => { agent.runMaintenance = native; sessions.flush = flush })
+  const result = await ctx.mbotRuntime.compact(agent)
+  assert.equal(result.compacted, true)
+  assert.ok(auditedFlushes > 0); assert.equal(closures, 1)
+  assert.equal(held, false)
+  assert.equal(ctx.agents.get(agent.id), agent)
 })

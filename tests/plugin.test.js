@@ -1604,7 +1604,7 @@ test('delegated journal downgrade or missing ownership proof cannot enable actor
   await lease.child.waitForExit()
   const abandoned = await readFile(journalPath, 'utf8')
   await assert.rejects(actor.execute('botctl', ['remember', 'dead transport']), /transport ended/u)
-  await assert.rejects(ctx.mbot.recoverTurn({ botId: bot.botId }), /active MBot Runtime|native Session|incomplete turn journal/u)
+  await assert.rejects(recoverDataAfterExitedScan(ctx, { botId: bot.botId }), /active MBot Runtime|native Session|incomplete turn journal/u)
   assert.equal(await readFile(journalPath, 'utf8'), abandoned)
   await assert.rejects(lease.cancel())
 })
@@ -1743,14 +1743,14 @@ test('recovery audits an interrupted turn once and retains PAUSED for explicit r
   const config = await readFile(join(ws, '.mbot/config'), 'utf8')
   const record = JSON.parse(await readFile(join(ws, '.mbot/runs/active-turn.json'), 'utf8'))
   t.after(() => rm(record.scratch, { recursive: true, force: true }))
-  await assert.rejects(ctx.mbot.recoverTurn({ botId: bot.botId }), /still active/u)
+  await assert.rejects(recoverDataAfterExitedScan(ctx, { botId: bot.botId }), /still active/u)
   assert.equal((await lease.execute('botctl', ['board', 'add', 'preserved task'])).exitCode, 0)
   await writeFile(join(ws, 'MEMORY.md'), 'forbidden interrupted memory edit\n')
   process.kill(record.pid, 'SIGKILL')
   await lease.child.done
   assert.equal(JSON.parse(await readFile(join(ws, '.mbot/runs/active-turn.json'), 'utf8')).phase, 'active')
   await writeFile(join(record.scratch, 'finish.json'), '{}')
-  await assert.rejects(ctx.mbot.recoverTurn({ botId: bot.botId }), /invalid saved turn completion/u)
+  await assert.rejects(recoverDataAfterExitedScan(ctx, { botId: bot.botId }), /invalid saved turn completion/u)
   assert.equal(JSON.parse(await readFile(join(ws, '.mbot/runs/active-turn.json'), 'utf8')).phase, 'abandoned')
   const stale = await ctx.mbot.execute('botctl', ['board', 'add', 'late recovery write'],
     { permit: { runId: record.runId, token: record.token } })
@@ -1760,7 +1760,7 @@ test('recovery audits an interrupted turn once and retains PAUSED for explicit r
   await rm(join(record.scratch, 'finish.json'))
   // Recovery uses the saved limits even when the live configuration is corrupt.
   await writeFile(join(ws, '.mbot/config'), 'invalid configuration\n')
-  const recovered = await ctx.mbot.recoverTurn({ botId: bot.botId })
+  const recovered = await recoverDataAfterExitedScan(ctx, { botId: bot.botId })
   assert.equal(recovered.kind, 'recovered')
   assert.equal(recovered.success, false)
   assert.equal(git(ws, 'rev-list', '--count', `${base}..HEAD`), '1')
@@ -1774,7 +1774,7 @@ test('recovery audits an interrupted turn once and retains PAUSED for explicit r
   assert.ok(await readFile(join(ws, '.mbot/PAUSED'), 'utf8'))
   assert.equal(await readFile(join(ws, '.mbot/failures'), 'utf8'), '1\n')
   const head = git(ws, 'rev-parse', 'HEAD')
-  assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).needed, false)
+  assert.equal((await recoverDataAfterExitedScan(ctx, { botId: bot.botId })).needed, false)
   assert.equal(git(ws, 'rev-parse', 'HEAD'), head)
   assert.equal((await ctx.mbot.execute('mbot', ['resume'])).exitCode, 0)
   const next = await ctx.mbot.beginTurn({ botId: bot.botId, sessionId: 'recovery-session', turn: 2, request: 'next turn' })
@@ -1796,7 +1796,7 @@ test('recovery refuses a surviving permit process and succeeds after it settles'
   lease.child.stdin.end()
   await lease.child.done
   const head = git(ws, 'rev-parse', 'HEAD')
-  await assert.rejects(ctx.mbot.recoverTurn({ botId: bot.botId }), /permit-bearing process/u)
+  await assert.rejects(recoverDataAfterExitedScan(ctx, { botId: bot.botId }), /permit-bearing process/u)
   assert.equal(git(ws, 'rev-parse', 'HEAD'), head)
   assert.ok(await readFile(join(ws, '.mbot/runs/active-turn.json'), 'utf8'))
   writer.kill('SIGTERM')
@@ -1804,12 +1804,12 @@ test('recovery refuses a surviving permit process and succeeds after it settles'
   const baseline = { head: git(ws, 'rev-parse', 'HEAD'), status: git(ws, 'status', '--porcelain'),
     journal: await readFile(join(ws, '.mbot/runs/active-turn.json'), 'utf8') }
   for (let attempt = 0; ; attempt++) {
-    try { assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).success, false); break }
+    try { assert.equal((await recoverDataAfterExitedScan(ctx, { botId: bot.botId })).success, false); break }
     catch (error) {
       const pid = /Cannot inspect possible writer pid (\d+)/u.exec(error.message)?.[1]
       if (!pid || attempt >= 3) throw error
       let gone = false
-      for (let observation = 0; observation < 25; observation++) {
+      for (let observation = 0; observation < 250; observation++) {
         try {
           const stat = await readFile(`/proc/${pid}/stat`, 'utf8')
           if (stat.slice(stat.lastIndexOf(')') + 2).split(/\s+/u)[0] === 'Z') { gone = true; break }
@@ -1827,7 +1827,13 @@ test('recovery refuses a surviving permit process and succeeds after it settles'
 // Preserve the exact refusal scene and retry the public API only after the
 // reported process has exited. This does not treat a live unreadable writer as
 // quiescent, nor replace the original fixture with a new successful scene.
-async function recoverDataAfterExitedScan(ctx, botId, workspace) {
+async function recoverDataAfterExitedScan(ctx, input, workspace) {
+  const options = typeof input === 'string' ? { botId: input } : input
+  const botId = options.botId
+  if (!workspace) {
+    const registry = ctx.mbot.registry()
+    workspace = (registry.retiredBots.find(entry => entry.bot.botId === botId)?.bot ?? ctx.mbot.bot(options)).workspacePath
+  }
   const journal = join(workspace, '.mbot/runs/active-turn.json')
   const digest = bytes => createHash('sha256').update(bytes).digest('hex')
   const journalHash = async () => {
@@ -1837,7 +1843,7 @@ async function recoverDataAfterExitedScan(ctx, botId, workspace) {
   const before = { head: git(workspace, 'rev-parse', 'HEAD'), status: git(workspace, 'status', '--porcelain'),
     journal: await journalHash() }
   for (let attempt = 0; ; attempt++) {
-    try { return await ctx.mbot.recoverTurn({ botId }) }
+    try { return await ctx.mbot.recoverTurn(options) }
     catch (error) {
       const pid = /Cannot inspect possible writer pid (\d+)/u.exec(error.message)?.[1]
       if (!pid || attempt >= 3) throw error
@@ -2008,12 +2014,12 @@ test('unfinished v1 journal retains legacy failure semantics when recovered by t
   await writeFile(join(record.scratch, 'ledger.json'), JSON.stringify({ ...JSON.parse(await readFile(join(record.scratch, 'ledger.json'), 'utf8')), schemaVersion: 1 }))
   await writeFile(join(record.scratch, 'finish.json'), JSON.stringify({ kind: 'finish', token: record.token,
     reason: { kind: 'aborted', reason: { kind: 'user' } }, text: '' }))
-  const result = await ctx.mbot.recoverTurn({ botId: bot.botId })
+  const result = await recoverDataAfterExitedScan(ctx, { botId: bot.botId })
   assert.equal(result.outcome, 'failed')
   assert.equal(result.failureCountEffect, 'increment')
   assert.equal(result.alreadyCommitted, false)
   assert.equal(await readFile(join(ws, '.mbot/failures'), 'utf8'), '3\n')
-  assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).needed, false)
+  assert.equal((await recoverDataAfterExitedScan(ctx, { botId: bot.botId })).needed, false)
   assert.equal(await readFile(join(ws, '.mbot/failures'), 'utf8'), '3\n')
 })
 
@@ -2039,12 +2045,12 @@ test('durable turn state survives outside /tmp, validates cross-boot PID reuse, 
   const badVersion = { ...JSON.parse(originalJournal), scratchFormatVersion: 2 }
   await writeFile(journalPath, JSON.stringify(badVersion))
   await writeFile(join(record.scratch, 'ledger.json'), JSON.stringify({ ...JSON.parse(originalLedger), scratchFormatVersion: 2 }))
-  await assert.rejects(ctx.mbot.recoverTurn({ botId: bot.botId }), /incomplete turn journal|unsafe/iu)
+  await assert.rejects(recoverDataAfterExitedScan(ctx, { botId: bot.botId }), /incomplete turn journal|unsafe/iu)
   // 2. Replacing scratch directory permissions with group/other bits must be refused.
   await writeFile(journalPath, originalJournal)
   await writeFile(join(record.scratch, 'ledger.json'), originalLedger)
   await chmod(record.scratch, 0o755)
-  try { await assert.rejects(ctx.mbot.recoverTurn({ botId: bot.botId }), /unsafe|missing/iu) }
+  try { await assert.rejects(recoverDataAfterExitedScan(ctx, { botId: bot.botId }), /unsafe|missing/iu) }
   finally { await chmod(record.scratch, 0o700) }
   // 3. Simulate a host reboot where the previous bootId differs AND the old helper PID
   //    was reused by a live process with matching starttime ticks: recovery must NOT
@@ -2060,17 +2066,17 @@ test('durable turn state survives outside /tmp, validates cross-boot PID reuse, 
   t.after(() => permitHolder.kill('SIGKILL'))
   const holderExited = new Promise(resolve => permitHolder.once('exit', resolve))
   await new Promise(resolve => permitHolder.stdout.once('data', resolve))
-  await assert.rejects(ctx.mbot.recoverTurn({ botId: bot.botId }), /permit-bearing process/u)
+  await assert.rejects(recoverDataAfterExitedScan(ctx, { botId: bot.botId }), /permit-bearing process/u)
   permitHolder.kill('SIGTERM')
   await holderExited
   // Once no permit holder exists, cross-boot recovery succeeds cleanly despite PID reuse.
-  const recovered = await ctx.mbot.recoverTurn({ botId: bot.botId })
+  const recovered = await recoverDataAfterExitedScan(ctx, { botId: bot.botId })
   assert.equal(recovered.kind, 'recovered')
   assert.equal(recovered.needed, true)
   assert.equal(git(ws, 'rev-list', '--count', `${base}..HEAD`), '1')
   assert.match(await readFile(join(ws, 'BOARD.md'), 'utf8'), /survives reboot/u)
   await assert.rejects(access(record.scratch))
-  assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).needed, false)
+  assert.equal((await recoverDataAfterExitedScan(ctx, { botId: bot.botId })).needed, false)
 })
 
 test('legacy /tmp/mbot-turn.* snapshots remain readable for pre-R1 journal recovery without migration', async t => {
@@ -2093,7 +2099,7 @@ test('legacy /tmp/mbot-turn.* snapshots remain readable for pre-R1 journal recov
   await writeFile(join(legacyDir, 'ledger.json'), JSON.stringify({ ...legacyRecord, phase: 'active' }))
   await writeFile(journalPath, JSON.stringify({ ...legacyRecord, phase: 'abandoned' }))
   await rm(record.scratch, { recursive: true, force: true })
-  const recovered = await ctx.mbot.recoverTurn({ botId: bot.botId })
+  const recovered = await recoverDataAfterExitedScan(ctx, { botId: bot.botId })
   assert.equal(recovered.kind, 'recovered')
   assert.equal(recovered.needed, true)
   await assert.rejects(access(legacyDir))
@@ -2290,7 +2296,7 @@ test('management owner service serializes revisioned writes and rejects stale or
   assert.equal(await readFile(journalPath, 'utf8'), journal)
   assert.equal(git(directory, 'rev-parse', 'HEAD'), head)
   assert.equal(await readFile(join(directory, '.mbot/config'), 'utf8'), config)
-  assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).kind, 'recovered')
+  assert.equal((await recoverDataAfterExitedScan(ctx, { botId: bot.botId })).kind, 'recovered')
   const afterRecovery = await service.execute({ action: 'config', revision: rev, botId: bot.botId, updates: { MBOT_TIMEOUT: 180 } })
   assert.equal(afterRecovery.ok, true, afterRecovery.text)
   assert.equal(afterRecovery.effective.MBOT_TIMEOUT.value, 180)
@@ -2371,11 +2377,11 @@ test('frozen version-generated repositories survive current read conversation Dr
     assert.equal((await lease.execute('botctl', ['board', 'add', 'Recovered historical upgrade task', '--owner', 'researcher'])).exitCode, 0)
     lease.child.stdin.end()
     await lease.child.done
-    const recovered = await ctx.mbot.recoverTurn({ botId: bot.botId })
+    const recovered = await recoverDataAfterExitedScan(ctx, { botId: bot.botId })
     assert.equal(recovered.needed, true)
     assert.equal(git(ws, 'rev-list', '--count', `${base}..HEAD`), '1')
     assert.match(await readFile(join(ws, 'BOARD.md'), 'utf8'), /Recovered historical upgrade task/u)
-    assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).needed, false)
+    assert.equal((await recoverDataAfterExitedScan(ctx, { botId: bot.botId })).needed, false)
     assert.equal(git(ws, 'rev-list', '--count', `${base}..HEAD`), '1')
     await access(join(ws, '.mbot/PAUSED'))
     for (const [path, expected] of Object.entries(item.preserved)) assert.equal(hash(await readFile(join(ws, path))), expected)
@@ -2407,7 +2413,7 @@ test('0.1 data repo import preserves custom roles/protocols and data-subprocesse
   assert.equal((await lease.execute('botctl', ['board', 'add', 'decoupled recovery task', '--owner', 'researcher'])).exitCode, 0)
   lease.child.stdin.end()
   await lease.child.done
-  const recovered = await ctx.mbot.recoverTurn({ botId: bot.botId })
+  const recovered = await recoverDataAfterExitedScan(ctx, { botId: bot.botId })
   assert.equal(recovered.kind, 'recovered')
   assert.equal(recovered.needed, true)
   assert.match(await readFile(join(goldenWs, 'BOARD.md'), 'utf8'), /decoupled recovery task/u)

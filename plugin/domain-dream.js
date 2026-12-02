@@ -1,3 +1,4 @@
+import { runMaintenanceLifecycle, recoverMaintenanceLifecycle } from '../core/maintenance/lifecycle.js'
 import { AuxiliaryResponse } from './dsh-adapter/llm.js'
 import { resolveNativeAgent } from './dsh-adapter/sessions.js'
 import { maintenanceConnection as connection, domainMaintenanceOwner as owner } from './domain-maintenance.js'
@@ -28,74 +29,71 @@ export async function runDomainDream(runtime, agent, options = {}) {
   if (options.timeoutMs !== undefined && (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs < 1 || options.timeoutMs > 3600000)) throw new Error('Invalid domain maintenance timeout')
   const { state, bot, scope, cell } = owner(runtime, agent)
   const barrier = await runtime.coordinator.acquireBarrier(bot.botId, 'domain-dream', options)
-  let transport, prepared, committing = false
+  let transport
   const controller = new AbortController(), maintenanceId = `dream-${randomUUID()}`
   runtime.domainDreamControllers ??= new Set()
   runtime.domainDreamControllers.add(controller)
   try {
     const host = { pid: process.pid, start: await processStart(), bootId: await currentBootId() }
     return await agent.runMaintenance(async nativeSignal => {
+      const signal = AbortSignal.any([nativeSignal, controller.signal, AbortSignal.timeout(options.timeoutMs ?? 300000), ...(options.signal ? [options.signal] : [])])
+      let activeSignal = signal
       try {
-        const signal = AbortSignal.any([nativeSignal, controller.signal, AbortSignal.timeout(options.timeoutMs ?? 300000), ...(options.signal ? [options.signal] : [])])
-        signal.throwIfAborted()
-        await runtime.ctx.sessions.flush(agent.session)
-        const log = await runtime.ctx.sessionQuery.readSession(agent.id), selection = agent.model.current()
-        if (!selection?.provider || !selection.model) throw new Error('Domain Dreaming requires an explicit current model selection')
-        const model = { provider: selection.provider, model: selection.model, maxTokens: 4096 }
-        if (await readMaintenanceJournal(bot.workspacePath)) throw new Error('Existing maintenance requires recovery')
-        transport = await connection(runtime, bot.workspacePath, 'begin')
-        const lost = new AbortController()
-        void transport.child.done.then(() => lost.abort(new Error('Maintenance writer exited')), error => lost.abort(error))
-        const activeSignal = AbortSignal.any([signal, lost.signal])
-        cell.domainDreamProof = { maintenanceId, host, drained: false }
-        prepared = await transport.request({ kind: 'begin', scope, role: bot.defaultRole, log, model, host, maintenanceId })
-        if (prepared.kind === 'empty') return { kind: 'empty', more: false }
-        appendPluginRecord(agent.session, dreamInputType, { schemaVersion: 1, maintenanceId: prepared.maintenanceId, scope,
-          head: prepared.capture.head, captureHash: prepared.capture.captureHash, requestHash: contextHash(prepared.request) })
-        await runtime.ctx.sessions.flush(agent.session)
-        await transport.request({ kind: 'start' })
-        activeSignal.throwIfAborted()
-        const request = Object.freeze({ ...prepared.request, messages: freezeContext(prepared.request.messages), signal: activeSignal })
-        cell.domainDreamRequests ??= new WeakSet()
-        cell.domainDreamRequests.add(request)
-        cell.activeDomainDream = prepared.maintenanceId
-        const assembler = new AuxiliaryResponse('Domain Dreaming stream exceeds its byte budget')
-        try {
-          await assembler.consume(agent.ctx, request)
-        } finally { cell.activeDomainDream = undefined; cell.domainDreamRequests.delete(request) }
-        activeSignal.throwIfAborted()
-        const blocks = assembler.blocks()
-        if (!assembler.isCompleteText(blocks)) {
-          throw new Error(`Domain Dreaming did not complete a text-only response (${assembler.finish.kind}${assembler.finish.failure?.message ? ': ' + assembler.finish.failure.message : ''})`)
-        }
-        const raw = blocks.filter(block => block.type === 'text').map(block => block.text).join('')
-        const plan = await validateDomainDreamPlan(bot.workspacePath, prepared.capture, raw)
-        owner(runtime, agent)
-        appendPluginRecord(agent.session, dreamOutputType, { schemaVersion: 1, maintenanceId: prepared.maintenanceId,
-          captureHash: prepared.capture.captureHash, requestHash: contextHash(prepared.request), planHash: plan.planHash,
-          rawOutputHash: plan.rawOutputHash, usage: dreamUsage(assembler.usage) })
-        await runtime.ctx.sessions.flush(agent.session)
-        await transport.request({ kind: 'plan', raw, log: await runtime.ctx.sessionQuery.readSession(agent.id) })
-        activeSignal.throwIfAborted()
-        committing = true
-        const result = await transport.request({ kind: 'commit' })
-        await publishResult(runtime, agent, result)
-        await restoreContext(state)
-        await transport.request({ kind: 'finish' })
-        return result
-      } catch (error) {
-        if (prepared?.kind === 'prepared' && !committing) {
-          try {
-            const result = await transport.request({ kind: 'abort' })
-            await publishResult(runtime, agent, result)
-            await transport.request({ kind: 'finish' })
-          } catch { /* Unknown changes or a lost writer retain durable evidence. */ }
-        }
-        throw new Error(await redact(error.message ?? String(error), bot.workspacePath))
-      } finally {
-        await transport?.close(); transport = undefined
-        if (cell.domainDreamProof?.maintenanceId === maintenanceId) cell.domainDreamProof.drained = true
-      }
+        return await runMaintenanceLifecycle({
+          execution: 'model',
+          checkCancellation: () => activeSignal.throwIfAborted(),
+          begin: async () => {
+            signal.throwIfAborted()
+            await runtime.ctx.sessions.flush(agent.session)
+            const log = await runtime.ctx.sessionQuery.readSession(agent.id), selection = agent.model.current()
+            if (!selection?.provider || !selection.model) throw new Error('Domain Dreaming requires an explicit current model selection')
+            const model = { provider: selection.provider, model: selection.model, maxTokens: 4096 }
+            if (await readMaintenanceJournal(bot.workspacePath)) throw new Error('Existing maintenance requires recovery')
+            transport = await connection(runtime, bot.workspacePath, 'begin')
+            const lost = new AbortController()
+            void transport.child.done.then(() => lost.abort(new Error('Maintenance writer exited')), error => lost.abort(error))
+            activeSignal = AbortSignal.any([signal, lost.signal])
+            cell.domainDreamProof = { maintenanceId, host, drained: false }
+            return transport.request({ kind: 'begin', scope, role: bot.defaultRole, log, model, host, maintenanceId })
+          },
+          start: async prepared => {
+            appendPluginRecord(agent.session, dreamInputType, { schemaVersion: 1, maintenanceId: prepared.maintenanceId, scope,
+              head: prepared.capture.head, captureHash: prepared.capture.captureHash, requestHash: contextHash(prepared.request) })
+            await runtime.ctx.sessions.flush(agent.session)
+            await transport.request({ kind: 'start' })
+          },
+          execute: async prepared => {
+            const request = Object.freeze({ ...prepared.request, messages: freezeContext(prepared.request.messages), signal: activeSignal })
+            cell.domainDreamRequests ??= new WeakSet()
+            cell.domainDreamRequests.add(request); cell.activeDomainDream = prepared.maintenanceId
+            const assembler = new AuxiliaryResponse('Domain Dreaming stream exceeds its byte budget')
+            try { await assembler.consume(agent.ctx, request) }
+            finally { cell.activeDomainDream = undefined; cell.domainDreamRequests.delete(request) }
+            activeSignal.throwIfAborted()
+            const blocks = assembler.blocks()
+            if (!assembler.isCompleteText(blocks)) throw new Error(`Domain Dreaming did not complete a text-only response (${assembler.finish.kind}${assembler.finish.failure?.message ? ': ' + assembler.finish.failure.message : ''})`)
+            const raw = blocks.filter(block => block.type === 'text').map(block => block.text).join('')
+            return { raw, plan: await validateDomainDreamPlan(bot.workspacePath, prepared.capture, raw), usage: dreamUsage(assembler.usage) }
+          },
+          plan: async (prepared, output) => {
+            owner(runtime, agent)
+            appendPluginRecord(agent.session, dreamOutputType, { schemaVersion: 1, maintenanceId: prepared.maintenanceId,
+              captureHash: prepared.capture.captureHash, requestHash: contextHash(prepared.request), planHash: output.plan.planHash,
+              rawOutputHash: output.plan.rawOutputHash, usage: output.usage })
+            await runtime.ctx.sessions.flush(agent.session)
+            await transport.request({ kind: 'plan', raw: output.raw, log: await runtime.ctx.sessionQuery.readSession(agent.id) })
+          },
+          commit: () => transport.request({ kind: 'commit' }),
+          publish: result => publishResult(runtime, agent, result),
+          refresh: () => restoreContext(state),
+          finish: () => transport.request({ kind: 'finish' }),
+          abort: () => transport.request({ kind: 'abort' }),
+          close: async () => {
+            await transport?.close(); transport = undefined
+            if (cell.domainDreamProof?.maintenanceId === maintenanceId) cell.domainDreamProof.drained = true
+          },
+        })
+      } catch (error) { throw new Error(await redact(error.message ?? String(error), bot.workspacePath)) }
     })
   } finally {
     runtime.domainDreamControllers.delete(controller)
@@ -125,14 +123,14 @@ export async function recoverDomainDream(runtime, bot, options = {}) {
         const proof = owned.cell.domainDreamProof
         signal.throwIfAborted()
         transport = await connection(runtime, bot.workspacePath, 'recover')
-        const result = await transport.request({ kind: 'recover', scope: owned.scope, role: bot.defaultRole,
-          log: await runtime.ctx.sessionQuery.readSession(agent.id), host,
-          captured: proof?.maintenanceId === journal.record.maintenanceId && proof.drained && isDeepStrictEqual(proof.host, host) })
-        await publishResult(runtime, agent, result)
-        await restoreContext(owned.state)
-        await transport.request({ kind: 'finish' })
-        return { kind: 'recovered', needed: true, maintenanceRecovered: true, domainDreamRecovered: true,
-          maintenanceId: result.maintenanceId, ...(result.commit ? { head: result.commit } : {}) }
+        return await recoverMaintenanceLifecycle({
+          recover: async () => transport.request({ kind: 'recover', scope: owned.scope, role: bot.defaultRole,
+            log: await runtime.ctx.sessionQuery.readSession(agent.id), host, captured: proof?.maintenanceId === journal.record.maintenanceId && proof.drained && isDeepStrictEqual(proof.host, host) }),
+          publish: result => publishResult(runtime, agent, result), refresh: () => restoreContext(owned.state),
+          finish: () => transport.request({ kind: 'finish' }), close: async () => { await transport?.close(); transport = undefined },
+          result: result => ({ kind: 'recovered', needed: true, maintenanceRecovered: true, domainDreamRecovered: true,
+            maintenanceId: result.maintenanceId, ...(result.commit ? { head: result.commit } : {}) }),
+        })
       } finally { await transport?.close(); transport = undefined }
     })
   } finally { barrier.release() }

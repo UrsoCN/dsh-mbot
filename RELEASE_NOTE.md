@@ -4,6 +4,14 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构共用维护控制流与私人原生维护闭合（2026-12-03）
+
+- `core/maintenance/lifecycle.js` 接管准备 → 执行 → 封存 → 提交 → 发布/刷新 → 结算/关闭及无模型恢复；域 Dreaming、域 compact、私人 compact、headless Dreaming/事务均接入实际调用链。模型提案仅提交前可中止，域原生摘要失败也先审计结果再抛错，私人旧契约失败保留 journal 待恢复，headless 保留真实子进程 rc、guard、失败提交/计数与推送。核心不导入 Host/SDK，不新建 Session 或改旧持久格式。
+- 私人 compact 使用官方 ManualCompactAgentContext，将真实 Agent.runMaintenance 保持到 journal flush、来源校验、上下文刷新和最终清理；冷恢复也在原生维护内补认证 closer 并结算，禁止重新执行模型或 native replacement。新增真实 Agent 流程验证 journal/native flush 在维护回调内、journal 清理后才释放，保留同 Session；域 source/plan/report 算法及统一 journal/写者迁移继续在 TODO。
+- 测试中剩余直接恢复调用接入已有同现场重试辅助函数（Runtime/Plugin 各 19 处，AST 修改避免触及生成夹具字符串）；仅在报告 PID 明确退出或内核 zombie 后、HEAD/工作树/journal 不变时重走公开 API，观察窗口最多 5 秒，活着/不明写者仍拒绝，全部原有失败/单次结算断言保留。生产扫描与权限范围未放宽。
+- **Node 24.9.0 验证**：完整回归 388 项 Node 中 386 通过、1 真实模型跳过、1 因 PID 2461831 不可检查拒绝；事后该 PID 已不存在，独立补跑恢复/私人维护专项 2/2 通过，不证明原清理现场已恢复。日志 `/tmp/mbot-maintenance-lifecycle-full249.log`、`/tmp/mbot-maintenance-lifecycle-recovery-final249.log`。此前域/compact/历史专项 55 项（54 通过、1 真实模型跳过）、私人/headless/历史入口补充专项 6/6 通过；初次新测试在 Context 释放后恢复 ctx.sessions 引用失败，改保存原服务引用后通过，未改产品行为。
+- Bash 64/64、类型、四类安装（`/tmp/mbot-plugin-install.FmwtrQ`，要求新 lifecycle 入包）、文档源码链接与 `git diff --check` 通过。安装包真实摘要 GUI 验证原生来源、Git checkpoint、重载及维护闸门（`/tmp/mbot-gui-compaction.zKwvYr`、`/tmp/mbot-maintenance-lifecycle-gui249.log`）；完整回归的环境间歇拒绝待办继续保留，不宣称整体迁移完成或全回归全绿。
+
 ### 核心重构统一上下文规划与摘要证明算法（2026-12-03）
 
 - `core/conversation/reconcile.js` 统一私人/Worker/域原生 surface 的系统提示更新、旧上下文快照替换和知识版本变化后的摘要退役；域 presentation 并入共享 context。旧私人 context 与 domain-context Host 桥合并为 `dsh-adapter/prompt.js`，仍持有最新原生 cut、scoped context masks、消息/工具来源校验与 append 操作；普通最终模型请求只校验、不改写，上游未提供完整来源语义的文案检查继续保留。

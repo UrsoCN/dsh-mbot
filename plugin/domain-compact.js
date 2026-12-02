@@ -1,3 +1,4 @@
+import { runMaintenanceLifecycle, recoverMaintenanceLifecycle } from '../core/maintenance/lifecycle.js'
 import { resolveNativeAgent } from './dsh-adapter/sessions.js'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
@@ -31,7 +32,7 @@ export async function runDomainCompact(runtime, agent, options = {}) {
   const barrier = await runtime.coordinator.acquireBarrier(bot.botId, 'domain-compact', options)
   const controller = new AbortController(), maintenanceId = `compact-${randomUUID()}`
   runtime.domainCompactControllers ??= new Set(); runtime.domainCompactControllers.add(controller)
-  let transport, prepared, nativeEntered = false
+  let transport
   try {
     const host = { pid: process.pid, start: await processStart(), bootId: await currentBootId() }
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(options.timeoutMs ?? 300000), ...(options.signal ? [options.signal] : [])])
@@ -39,50 +40,49 @@ export async function runDomainCompact(runtime, agent, options = {}) {
     // callback to the real Agent and keep audit/flush/helper drain inside it.
     const owner = { session: agent.session, options: agent.options,
       runMaintenance: task => agent.runMaintenance(async nativeSignal => {
+        const activeSignal = AbortSignal.any([signal, nativeSignal])
+        let operationSignal = activeSignal
         try {
-          const activeSignal = AbortSignal.any([signal, nativeSignal])
-          activeSignal.throwIfAborted()
-          await runtime.ctx.sessions.flush(agent.session)
-          if (await readMaintenanceJournal(bot.workspacePath)) throw new Error('Existing maintenance requires recovery')
-          transport = await maintenanceConnection(runtime, bot.workspacePath, 'begin')
-          const lost = new AbortController()
-          void transport.child.done.then(() => lost.abort(new Error('Maintenance writer exited')), error => lost.abort(error))
-          const operationSignal = AbortSignal.any([activeSignal, lost.signal])
-          cell.domainCompactProof = { maintenanceId, host, drained: false }
-          prepared = await transport.request({ kind: 'begin', maintenanceKind: 'domain-compact', maintenanceId, host,
-            scope, role: bot.defaultRole, log: await runtime.ctx.sessionQuery.readSession(agent.id), model: null })
-          await restoreContext(state)
-          await transport.request({ kind: 'start' })
-          operationSignal.throwIfAborted()
-          cell.activeMaintenanceCompaction = { schemaVersion: 2, maintenanceId, workspace: bot.workspacePath,
-            memoryCommit: prepared.capture.head, knowledgeVersion: prepared.capture.knowledge.version, conversation: scope }
-          let result, failure
-          try { nativeEntered = true; result = await task(operationSignal) }
-          catch (error) { failure = error }
-          finally { cell.activeMaintenanceCompaction = undefined }
-          domainMaintenanceOwner(runtime, agent)
-          await runtime.ctx.sessions.flush(agent.session)
-          await transport.request({ kind: 'plan', raw: null, log: await runtime.ctx.sessionQuery.readSession(agent.id) })
-          const committed = await transport.request({ kind: 'commit' })
-          await publish(runtime, agent, committed)
-          await restoreContext(state)
-          await transport.request({ kind: 'finish' })
-          if (failure) throw failure
-          return { kind: 'compacted', maintenanceId, compacted: result !== null, memoryCommit: prepared.capture.head,
-            knowledgeVersion: prepared.capture.knowledge.version, commit: committed.commit,
-            ...(result ? { compactionId: result.compactionId, shadowedCount: result.shadowedSeqs.length,
-              shadowedTokenCount: result.shadowedTokenCount, summarySeq: result.summarySeq } : {}),
-            proofs: [...state.compactionCatalog.values()].filter(proof => proof.input.runId === maintenanceId) }
-        } catch (error) {
-          if (prepared && !nativeEntered) {
-            try { const result = await transport.request({ kind: 'abort' }); await publish(runtime, agent, result); await transport.request({ kind: 'finish' }) } catch {}
-          }
-          throw new Error(await redact(error.message ?? String(error), bot.workspacePath))
-        } finally {
-          cell.activeMaintenanceCompaction = undefined
-          await transport?.close(); transport = undefined
-          if (cell.domainCompactProof?.maintenanceId === maintenanceId) cell.domainCompactProof.drained = true
-        }
+          return await runMaintenanceLifecycle({
+            execution: 'native', checkCancellation: () => operationSignal.throwIfAborted(),
+            begin: async () => {
+              activeSignal.throwIfAborted()
+              await runtime.ctx.sessions.flush(agent.session)
+              if (await readMaintenanceJournal(bot.workspacePath)) throw new Error('Existing maintenance requires recovery')
+              transport = await maintenanceConnection(runtime, bot.workspacePath, 'begin')
+              const lost = new AbortController()
+              void transport.child.done.then(() => lost.abort(new Error('Maintenance writer exited')), error => lost.abort(error))
+              operationSignal = AbortSignal.any([activeSignal, lost.signal])
+              cell.domainCompactProof = { maintenanceId, host, drained: false }
+              return transport.request({ kind: 'begin', maintenanceKind: 'domain-compact', maintenanceId, host,
+                scope, role: bot.defaultRole, log: await runtime.ctx.sessionQuery.readSession(agent.id), model: null })
+            },
+            start: async () => { await restoreContext(state); await transport.request({ kind: 'start' }) },
+            execute: async prepared => {
+              cell.activeMaintenanceCompaction = { schemaVersion: 2, maintenanceId, workspace: bot.workspacePath,
+                memoryCommit: prepared.capture.head, knowledgeVersion: prepared.capture.knowledge.version, conversation: scope }
+              try { return await task(operationSignal) } finally { cell.activeMaintenanceCompaction = undefined }
+            },
+            plan: async () => {
+              domainMaintenanceOwner(runtime, agent)
+              await runtime.ctx.sessions.flush(agent.session)
+              await transport.request({ kind: 'plan', raw: null, log: await runtime.ctx.sessionQuery.readSession(agent.id) })
+            },
+            commit: () => transport.request({ kind: 'commit' }),
+            publish: result => publish(runtime, agent, result), refresh: () => restoreContext(state),
+            finish: () => transport.request({ kind: 'finish' }), abort: () => transport.request({ kind: 'abort' }),
+            close: async () => {
+              cell.activeMaintenanceCompaction = undefined
+              await transport?.close(); transport = undefined
+              if (cell.domainCompactProof?.maintenanceId === maintenanceId) cell.domainCompactProof.drained = true
+            },
+            result: (prepared, result, committed) => ({ kind: 'compacted', maintenanceId, compacted: result !== null,
+              memoryCommit: prepared.capture.head, knowledgeVersion: prepared.capture.knowledge.version, commit: committed.commit,
+              ...(result ? { compactionId: result.compactionId, shadowedCount: result.shadowedSeqs.length,
+                shadowedTokenCount: result.shadowedTokenCount, summarySeq: result.summarySeq } : {}),
+              proofs: [...state.compactionCatalog.values()].filter(proof => proof.input.runId === maintenanceId) }),
+          })
+        } catch (error) { throw new Error(await redact(error.message ?? String(error), bot.workspacePath)) }
       }) }
     return await compactor.compactNow(owner, signal, options.sourceCommandId)
   } finally { runtime.domainCompactControllers.delete(controller); barrier.release() }
@@ -110,18 +110,19 @@ export async function recoverDomainCompact(runtime, bot, options = {}) {
         transport = await maintenanceConnection(runtime, bot.workspacePath, 'recover')
         const request = { kind: 'recover', maintenanceKind: 'domain-compact', scope: owned.scope, role: bot.defaultRole, host,
           captured: proof?.maintenanceId === journal.record.maintenanceId && proof.drained && isDeepStrictEqual(proof.host, host) }
-        let result = await transport.request({ ...request, log: await runtime.ctx.sessionQuery.readSession(agent.id) })
-        if (result.kind === 'native-pending') {
-          signal.throwIfAborted()
-          for (const closure of result.closures) agent.session.append('compaction/end', closure)
-          await runtime.ctx.sessions.flush(agent.session)
-          result = await transport.request({ ...request, log: await runtime.ctx.sessionQuery.readSession(agent.id) })
-        }
-        await publish(runtime, agent, result)
-        await restoreContext(owned.state)
-        await transport.request({ kind: 'finish' })
-        return { kind: 'recovered', needed: true, maintenanceRecovered: true, domainCompactRecovered: true,
-          maintenanceId: result.maintenanceId, ...(result.commit ? { head: result.commit } : {}) }
+        return await recoverMaintenanceLifecycle({
+          recover: async () => transport.request({ ...request, log: await runtime.ctx.sessionQuery.readSession(agent.id) }),
+          closeNative: async closures => {
+            signal.throwIfAborted()
+            for (const closure of closures) agent.session.append('compaction/end', closure)
+            await runtime.ctx.sessions.flush(agent.session)
+          },
+          publish: result => publish(runtime, agent, result), refresh: () => restoreContext(owned.state),
+          finish: () => transport.request({ kind: 'finish' }),
+          close: async () => { await transport?.close(); transport = undefined },
+          result: result => ({ kind: 'recovered', needed: true, maintenanceRecovered: true, domainCompactRecovered: true,
+            maintenanceId: result.maintenanceId, ...(result.commit ? { head: result.commit } : {}) }),
+        })
       } finally { await transport?.close(); transport = undefined }
     })
   } finally { barrier.release() }

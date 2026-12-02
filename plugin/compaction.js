@@ -1,3 +1,4 @@
+import { runMaintenanceLifecycle, recoverMaintenanceLifecycle } from '../core/maintenance/lifecycle.js'
 import { AuxiliaryResponse } from './dsh-adapter/llm.js'
 import { resolveNativeAgent } from './dsh-adapter/sessions.js'
 import { validateProfileSnapshot } from '../core/conversation/profile.js'
@@ -227,65 +228,49 @@ export async function runManualCompaction(runtime, agent, cell, options = {}) {
       if (bot.defaultRole !== state.profile.role) throw new Error('Conversation maintenance role changed')
       const knowledge = readConversationKnowledge(bot.workspacePath, memoryCommit, state.profile)
       const maintenanceId = existing?.record.maintenanceId ?? `compact-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`
-      const beforeLog = await runtime.ctx.sessionQuery.readSession(agent.id)
-      const baselineSeq = existing?.record.baselineSeq ?? (beforeLog.events.at(-1)?.seq ?? -1)
-      const beforeStartIds = new Set(beforeLog.events.filter(event => event.type === 'compaction/start').map(event => event.data.compactionId))
-      await writeMaintenanceJournal(bot.workspacePath, {
-        kind: 'compact',
-        phase: 'running',
-        maintenanceId,
-        botId: bot.botId,
-        sessionId: agent.id,
-        memoryCommit,
-        knowledgeVersion: knowledge.version,
-        baselineSeq,
-      })
-      cell.activeMaintenanceCompaction = {
-        maintenanceId,
-        workspace: bot.workspacePath,
-        memoryCommit,
-        knowledgeVersion: knowledge.version,
-      }
-      let result = null
-      try {
-        result = await compactor.compactNow(agent, signal, options.sourceCommandId)
-      } finally {
-        cell.activeMaintenanceCompaction = undefined
-      }
-      await runtime.ctx.sessions.flush(agent.session)
-      const afterLog = await runtime.ctx.sessionQuery.readSession(agent.id)
-      const slice = afterLog.events.filter(event => event.seq > baselineSeq)
-      const meta = { run_id: maintenanceId, base_head: memoryCommit, runtime: { bot_id: bot.botId, session_id: agent.id, turn: null } }
-      const proofs = sealCompactionAudit(meta, slice, { standalone: true }) ?? []
-      const trusted = new Map(state.compactionCatalog)
-      for (const proof of proofs) {
-        verifyCompactionSources(proof, afterLog.events, trusted)
-        trusted.set(proof.compactionId, proof)
-        state.compactionCatalog.set(proof.compactionId, proof)
-      }
-      await writeMaintenanceJournal(bot.workspacePath, {
-        kind: 'compact',
-        phase: 'flushed',
-        maintenanceId,
-        botId: bot.botId,
-        sessionId: agent.id,
-        memoryCommit,
-        knowledgeVersion: knowledge.version,
-        baselineSeq,
-        compactionId: result?.compactionId ?? null,
-      })
-      void beforeStartIds
-      await restoreContext(state)
-      await clearMaintenanceJournal(bot.workspacePath)
-      return {
-        kind: 'compacted',
-        maintenanceId,
-        compacted: result !== null,
-        memoryCommit,
-        knowledgeVersion: knowledge.version,
-        ...(result ? { compactionId: result.compactionId, shadowedCount: result.shadowedSeqs.length, shadowedTokenCount: result.shadowedTokenCount, summarySeq: result.summarySeq } : {}),
-        proofs,
-      }
+      const owner = { session: agent.session, options: agent.options,
+        runMaintenance: task => agent.runMaintenance(async nativeSignal => {
+          const activeSignal = AbortSignal.any([signal, nativeSignal])
+          let baselineSeq, proofs
+          return runMaintenanceLifecycle({
+            execution: 'native', failureSettlement: 'recover', checkCancellation: () => activeSignal.throwIfAborted(),
+            begin: async () => {
+              activeSignal.throwIfAborted()
+              const beforeLog = await runtime.ctx.sessionQuery.readSession(agent.id)
+              baselineSeq = existing?.record.baselineSeq ?? (beforeLog.events.at(-1)?.seq ?? -1)
+              await writeMaintenanceJournal(bot.workspacePath, { kind: 'compact', phase: 'running', maintenanceId,
+                botId: bot.botId, sessionId: agent.id, memoryCommit, knowledgeVersion: knowledge.version, baselineSeq })
+              return { memoryCommit, knowledgeVersion: knowledge.version }
+            },
+            start: async () => {},
+            execute: async () => {
+              cell.activeMaintenanceCompaction = { maintenanceId, workspace: bot.workspacePath, memoryCommit, knowledgeVersion: knowledge.version }
+              try { return await task(activeSignal) } finally { cell.activeMaintenanceCompaction = undefined }
+            },
+            plan: async (_prepared, result) => {
+              await runtime.ctx.sessions.flush(agent.session)
+              const afterLog = await runtime.ctx.sessionQuery.readSession(agent.id)
+              const slice = afterLog.events.filter(event => event.seq > baselineSeq)
+              const meta = { run_id: maintenanceId, base_head: memoryCommit, runtime: { bot_id: bot.botId, session_id: agent.id, turn: null } }
+              proofs = sealCompactionAudit(meta, slice, { standalone: true }) ?? []
+              const trusted = new Map(state.compactionCatalog)
+              for (const proof of proofs) {
+                verifyCompactionSources(proof, afterLog.events, trusted)
+                trusted.set(proof.compactionId, proof); state.compactionCatalog.set(proof.compactionId, proof)
+              }
+              await writeMaintenanceJournal(bot.workspacePath, { kind: 'compact', phase: 'flushed', maintenanceId,
+                botId: bot.botId, sessionId: agent.id, memoryCommit, knowledgeVersion: knowledge.version,
+                baselineSeq, compactionId: result?.compactionId ?? null })
+            },
+            commit: async () => null, publish: async () => {}, refresh: () => restoreContext(state),
+            finish: () => clearMaintenanceJournal(bot.workspacePath), close: async () => { cell.activeMaintenanceCompaction = undefined },
+            result: (_prepared, result) => ({ kind: 'compacted', maintenanceId, compacted: result !== null, memoryCommit,
+              knowledgeVersion: knowledge.version,
+              ...(result ? { compactionId: result.compactionId, shadowedCount: result.shadowedSeqs.length,
+                shadowedTokenCount: result.shadowedTokenCount, summarySeq: result.summarySeq } : {}), proofs }),
+          })
+        }) }
+      return compactor.compactNow(owner, signal, options.sourceCommandId)
     })
   } finally {
     barrier.release()
@@ -314,40 +299,42 @@ export async function recoverMaintenanceCompaction(runtime, bot, options = {}) {
   const barrier = await runtime.coordinator.acquireBarrier(bot.botId, 'compact-recover', options)
   try {
     return await withBotDataLock(runtime, bot.workspacePath, options.signal, async () => {
-      await runtime.ctx.sessions.flush(agent.session)
-      const log = await runtime.ctx.sessionQuery.readSession(agent.id)
-      const slice = log.events.filter(event => event.seq > record.baselineSeq)
-      const starts = slice.filter(event => event.type === 'compaction/start' && event.data.turn === null)
-      for (const start of starts) {
-        const hasEnd = slice.some(event => event.type === 'compaction/end' && event.data.compactionId === start.data.compactionId)
-        if (!hasEnd) {
-          const hasSummary = slice.some(event => event.type === 'compaction/summary' && event.data.compactionId === start.data.compactionId)
-          const hasReplacement = hasSummary && slice.some(event => event.type === 'user/message'
-            && event.data.source?.kind === 'compact-checkpoint' && event.data.source.compactionId === start.data.compactionId)
-          if (hasSummary && !hasReplacement) {
-            throw new Error('Interrupted manual compaction has summary without native replacement; review manually')
-          }
-          agent.session.append('compaction/end', {
-            compactionId: start.data.compactionId,
-            turn: null,
-            ...(hasReplacement ? {} : { error: { name: 'Error', message: 'Manual compaction interrupted before completion; recovered' } }),
-          })
-        }
-      }
-      await runtime.ctx.sessions.flush(agent.session)
-      const settledLog = await runtime.ctx.sessionQuery.readSession(agent.id)
-      const settledSlice = settledLog.events.filter(event => event.seq > record.baselineSeq)
-      const meta = { run_id: record.maintenanceId, base_head: record.memoryCommit, runtime: { bot_id: bot.botId, session_id: agent.id, turn: null } }
-      const proofs = sealCompactionAudit(meta, settledSlice, { standalone: true }) ?? []
-      const trusted = new Map(state.compactionCatalog)
-      for (const proof of proofs) {
-        verifyCompactionSources(proof, settledLog.events, trusted)
-        trusted.set(proof.compactionId, proof)
-        state.compactionCatalog.set(proof.compactionId, proof)
-      }
-      await restoreContext(state)
-      await clearMaintenanceJournal(bot.workspacePath)
-      return { kind: 'recovered', needed: true, maintenanceRecovered: true, maintenanceId: record.maintenanceId, proofs }
+      return agent.runMaintenance(async nativeSignal => {
+        const signal = AbortSignal.any([nativeSignal, ...(options.signal ? [options.signal] : [])])
+        signal.throwIfAborted()
+        return recoverMaintenanceLifecycle({
+          recover: async () => {
+            await runtime.ctx.sessions.flush(agent.session)
+            const log = await runtime.ctx.sessionQuery.readSession(agent.id)
+            const slice = log.events.filter(event => event.seq > record.baselineSeq)
+            const closures = []
+            for (const start of slice.filter(event => event.type === 'compaction/start' && event.data.turn === null)) {
+              if (slice.some(event => event.type === 'compaction/end' && event.data.compactionId === start.data.compactionId)) continue
+              const hasSummary = slice.some(event => event.type === 'compaction/summary' && event.data.compactionId === start.data.compactionId)
+              const hasReplacement = hasSummary && slice.some(event => event.type === 'user/message'
+                && event.data.source?.kind === 'compact-checkpoint' && event.data.source.compactionId === start.data.compactionId)
+              if (hasSummary && !hasReplacement) throw new Error('Interrupted manual compaction has summary without native replacement; review manually')
+              closures.push({ compactionId: start.data.compactionId, turn: null,
+                ...(hasReplacement ? {} : { error: { name: 'Error', message: 'Manual compaction interrupted before completion; recovered' } }) })
+            }
+            if (closures.length) return { kind: 'native-pending', closures }
+            const meta = { run_id: record.maintenanceId, base_head: record.memoryCommit, runtime: { bot_id: bot.botId, session_id: agent.id, turn: null } }
+            const proofs = sealCompactionAudit(meta, slice, { standalone: true }) ?? []
+            const trusted = new Map(state.compactionCatalog)
+            for (const proof of proofs) {
+              verifyCompactionSources(proof, log.events, trusted)
+              trusted.set(proof.compactionId, proof); state.compactionCatalog.set(proof.compactionId, proof)
+            }
+            return { kind: 'recovered', needed: true, maintenanceRecovered: true, maintenanceId: record.maintenanceId, proofs }
+          },
+          closeNative: async closures => {
+            signal.throwIfAborted()
+            for (const closure of closures) agent.session.append('compaction/end', closure)
+            await runtime.ctx.sessions.flush(agent.session)
+          },
+          publish: async () => {}, refresh: () => restoreContext(state), finish: () => clearMaintenanceJournal(bot.workspacePath), close: async () => {},
+        })
+      })
     })
   } finally {
     barrier.release()

@@ -1,3 +1,4 @@
+import { runMaintenanceLifecycle } from '../maintenance/lifecycle.js'
 // Standalone run/tick transaction, without a Shell orchestration layer.
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -129,59 +130,76 @@ export async function runHeadless({ cliWorkspace, frameworkRoot, env = process.e
         const startedAt = new Date().toISOString().replace(/\.\d{3}Z$/u, 'Z'), start = Date.now()
         const childEnv = { ...env, MBOT_RUN_ID: runId, MBOT_WS: workspace, MBOT_MODE: mode, MBOT_BOT: bot, MBOT_DSH: program, MBOT_GRANTS: dream ? '' : config.MBOT_GRANTS, PATH: join(frameworkRoot, 'bin') + ':' + (env.PATH || '') }
         const args = ['--profile', 'headless', '--patch', join(frameworkRoot, dream ? 'patches/dream.yml' : 'patches/run.yml'), ...grants.flatMap(path => ['--add-dir', path]), '--json', '--permission-mode', 'workspace-write', '--approval-policy', 'never', '-']
-        let rc
-        if (prepared?.blocked) {
-          writeFileSync(join(scratch, 'stderr'), 'Dream input budget cannot fit a complete line; increase MBOT_DREAM_MAX_BYTES.\n')
-          writeFileSync(join(scratch, 'raw.jsonl'), JSON.stringify({ type: 'final', reason: { kind: 'error' }, text: 'Input budget too small' }) + '\n')
-          mkdirSync(join(workspace, 'dream-reports'), { recursive: true })
-          copyFileSync(join(scratch, 'stderr'), safeRepoPathSync(workspace, prepared.report))
-          recordViolation(scratch, 'inbox', 'input_budget_too_small'); rc = 1
-        } else rc = await modelProcess(program, args, workspace, childEnv, scratch, config.MBOT_TIMEOUT, false, signal)
-        const elapsed = Date.now() - start
+        let rc, elapsed, audit, failed, published, pushMessage = '', validating = false
         const raw = () => {
           guardParent(workspace, `.mbot/runs/${runId}.jsonl`)
           for (const [from, suffix] of [['raw.jsonl', 'jsonl'], ['stderr', 'stderr']]) copyFileSync(join(scratch, from), join(workspace, `.mbot/runs/${runId}.${suffix}`))
         }
         try {
-          const current = lstatSync(gitDir)
-          if (current.dev !== inode.dev || current.ino !== inode.ino || realpathSync(gitDir) !== gitDir) throw new Error('Git directory replaced during run')
-          const { observedHead } = runGuard({ workspace, scratch, baseHead, baseRef, gitDir, lockInode, boardMaxLines: config.MBOT_BOARD_MAX_LINES, mode, dreamReport: prepared?.report || '' })
-          if (dream) validateDream(workspace, scratch, baseHead, prepared.report, config)
-          const audit = renderAudit({ workspace, scratch, runId, mode, bot, task, request, elapsed, rc, baseHead, observedHead, startedAt, secrets, grants: scrubValue(grants, secrets), recordViolation })
-          raw()
-          let failed = !audit.meta.success
-          let published
-          if (dream) published = publishDream(workspace, scratch, baseHead, prepared, audit, failed, secrets)
-          else {
-            const day = formatLocalDate(), transcript = `transcripts/${day}/${runId}.md`, meta = `transcripts/${day}/${runId}.meta.json`
-            safeRepoPathSync(workspace, transcript); safeRepoPathSync(workspace, meta)
-            mkdirSync(join(workspace, 'transcripts', day), { recursive: true })
-            copyFileSync(join(scratch, 'transcript.md'), join(workspace, transcript)); copyFileSync(join(scratch, 'meta.json'), join(workspace, meta))
-            published = { record: transcript, prefix: `run(${bot})`, paths: ['BOARD.md', 'tasks', 'inbox', transcript, meta] }
-          }
-          git('add', '-A', '--', ...published.paths)
-          try { git('commit', '-q', '-m', `${published.prefix}: ${runId} ${audit.meta.summary}`) }
-          catch { markPaused(workspace, 'Commit failed; review the preserved workspace changes.'); failed = true }
-          const failures = failed ? baseFailures + 1 : 0
-          writeFileSync(safeRepoPathSync(workspace, '.mbot/failures'), failures + '\n')
-          if (failures >= 3) markPaused(workspace, `Automatically paused after ${failures} consecutive failed runs.`)
-          let pushMessage = ''
-          if (dream && !failed && config.MBOT_PUSH_AFTER_DREAM === 1) {
-            let pushRc = 128, attempted = false
-            const current = baseRef ? dreamUpstream(workspace, gitDir, baseRef) : null
-            if (upstream?.urls && upstream.ref && JSON.stringify(current) === JSON.stringify(upstream)) {
-              attempted = true
-              pushRc = await modelProcess('git', [`--git-dir=${gitDir}`, `--work-tree=${workspace}`, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', 'push', upstream.remote, `${baseRef}:${upstream.ref}`], workspace,
-                { ...env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never' }, scratch, config.MBOT_PUSH_TIMEOUT, true, signal)
-            } else writeFileSync(join(scratch, 'push.log'), 'Push skipped: no prepared upstream or upstream changed.\n')
-            const logPath = `.mbot/runs/${runId}.push.log`
-            writeFileSync(safeRepoPathSync(workspace, logPath), scrubText(readFileSync(join(scratch, 'push.log'), 'utf8'), secrets))
-            writeFileSync(safeRepoPathSync(workspace, `.mbot/runs/${runId}.push.json`), JSON.stringify(scrubValue({ run_id: runId, remote: upstream?.remote || '', ref: upstream?.ref || '', attempted, exit_code: pushRc, success: pushRc === 0 }, secrets)) + '\n')
-            pushMessage = pushRc ? `Push failed/skipped (exit ${pushRc}); local dream commit retained. Log: ${workspace}/${logPath}\n` : 'Pushed successful dream to configured upstream.\n'
-          }
-          const final = audit.cleanEvents.findLast(event => event.type === 'final')?.text
-          return { exitCode: failed ? 1 : 0, stdout: pushMessage + (final ? final + '\n' : '') + `${mode} ${runId}: success=${failed ? 0 : 1}; record=${workspace}/${published.record}\n` }
+          return await runMaintenanceLifecycle({
+            execution: 'transaction', failureSettlement: 'recover',
+            // The subprocess records cancellation as its actual audited rc;
+            // pre-abort already refuses the repository lock before preparation.
+            checkCancellation: () => {}, begin: async () => prepared ?? {}, start: async () => {},
+            execute: async () => {
+              if (prepared?.blocked) {
+                writeFileSync(join(scratch, 'stderr'), 'Dream input budget cannot fit a complete line; increase MBOT_DREAM_MAX_BYTES.\n')
+                writeFileSync(join(scratch, 'raw.jsonl'), JSON.stringify({ type: 'final', reason: { kind: 'error' }, text: 'Input budget too small' }) + '\n')
+                mkdirSync(join(workspace, 'dream-reports'), { recursive: true })
+                copyFileSync(join(scratch, 'stderr'), safeRepoPathSync(workspace, prepared.report))
+                recordViolation(scratch, 'inbox', 'input_budget_too_small'); rc = 1
+              } else rc = await modelProcess(program, args, workspace, childEnv, scratch, config.MBOT_TIMEOUT, false, signal)
+              elapsed = Date.now() - start
+            },
+            plan: async () => {
+              validating = true
+              const current = lstatSync(gitDir)
+              if (current.dev !== inode.dev || current.ino !== inode.ino || realpathSync(gitDir) !== gitDir) throw new Error('Git directory replaced during run')
+              const { observedHead } = runGuard({ workspace, scratch, baseHead, baseRef, gitDir, lockInode, boardMaxLines: config.MBOT_BOARD_MAX_LINES, mode, dreamReport: prepared?.report || '' })
+              if (dream) validateDream(workspace, scratch, baseHead, prepared.report, config)
+              audit = renderAudit({ workspace, scratch, runId, mode, bot, task, request, elapsed, rc, baseHead, observedHead, startedAt, secrets, grants: scrubValue(grants, secrets), recordViolation })
+              raw()
+              failed = !audit.meta.success
+              if (dream) published = publishDream(workspace, scratch, baseHead, prepared, audit, failed, secrets)
+              else {
+                const day = formatLocalDate(), transcript = `transcripts/${day}/${runId}.md`, meta = `transcripts/${day}/${runId}.meta.json`
+                safeRepoPathSync(workspace, transcript); safeRepoPathSync(workspace, meta)
+                mkdirSync(join(workspace, 'transcripts', day), { recursive: true })
+                copyFileSync(join(scratch, 'transcript.md'), join(workspace, transcript)); copyFileSync(join(scratch, 'meta.json'), join(workspace, meta))
+                published = { record: transcript, prefix: `run(${bot})`, paths: ['BOARD.md', 'tasks', 'inbox', transcript, meta] }
+              }
+            },
+            commit: async () => {
+              git('add', '-A', '--', ...published.paths)
+              try { git('commit', '-q', '-m', `${published.prefix}: ${runId} ${audit.meta.summary}`) }
+              catch { markPaused(workspace, 'Commit failed; review the preserved workspace changes.'); failed = true }
+            },
+            publish: async () => {
+              const failures = failed ? baseFailures + 1 : 0
+              writeFileSync(safeRepoPathSync(workspace, '.mbot/failures'), failures + '\n')
+              if (failures >= 3) markPaused(workspace, `Automatically paused after ${failures} consecutive failed runs.`)
+              if (dream && !failed && config.MBOT_PUSH_AFTER_DREAM === 1) {
+                let pushRc = 128, attempted = false
+                const current = baseRef ? dreamUpstream(workspace, gitDir, baseRef) : null
+                if (upstream?.urls && upstream.ref && JSON.stringify(current) === JSON.stringify(upstream)) {
+                  attempted = true
+                  pushRc = await modelProcess('git', [`--git-dir=${gitDir}`, `--work-tree=${workspace}`, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', 'push', upstream.remote, `${baseRef}:${upstream.ref}`], workspace,
+                    { ...env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never' }, scratch, config.MBOT_PUSH_TIMEOUT, true, signal)
+                } else writeFileSync(join(scratch, 'push.log'), 'Push skipped: no prepared upstream or upstream changed.\n')
+                const logPath = `.mbot/runs/${runId}.push.log`
+                writeFileSync(safeRepoPathSync(workspace, logPath), scrubText(readFileSync(join(scratch, 'push.log'), 'utf8'), secrets))
+                writeFileSync(safeRepoPathSync(workspace, `.mbot/runs/${runId}.push.json`), JSON.stringify(scrubValue({ run_id: runId, remote: upstream?.remote || '', ref: upstream?.ref || '', attempted, exit_code: pushRc, success: pushRc === 0 }, secrets)) + '\n')
+                pushMessage = pushRc ? `Push failed/skipped (exit ${pushRc}); local dream commit retained. Log: ${workspace}/${logPath}\n` : 'Pushed successful dream to configured upstream.\n'
+              }
+            },
+            refresh: async () => {}, finish: async () => {}, close: async () => {},
+            result: () => {
+              const final = audit.cleanEvents.findLast(event => event.type === 'final')?.text
+              return { exitCode: failed ? 1 : 0, stdout: pushMessage + (final ? final + '\n' : '') + `${mode} ${runId}: success=${failed ? 0 : 1}; record=${workspace}/${published.record}\n` }
+            },
+          })
         } catch (error) {
+          if (!validating) throw error
           raw()
           writeFileSync(safeRepoPathSync(workspace, '.mbot/failures'), baseFailures + 1 + '\n')
           markPaused(workspace, 'Host validation failed; inspect raw logs and workspace before resuming.')
