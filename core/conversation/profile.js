@@ -177,8 +177,10 @@ export function inspectConversationView(view) {
  * or an explicit domain conversation bound to `memory/conversations/<id>/VIEW.json`.
  */
 export function createConversationProfile({ botId, sessionId, role, conversationScope = null, state = 'active' }) {
+  if (!roleName.test(role ?? '') || role === 'human' || !['active', 'reserved'].includes(state)) throw new Error('Invalid conversation profile role or state')
   if (conversationScope) {
     const scope = validateDomainScope(conversationScope)
+    if (botId !== undefined && botId !== scope.botId || sessionId !== undefined && sessionId !== scope.sessionId) throw new Error('Conversation profile identity contradicts its scope')
     return freezeContext({
       kind: 'domain',
       botId: scope.botId,
@@ -193,6 +195,8 @@ export function createConversationProfile({ botId, sessionId, role, conversation
       toolMode: 'domain-scoped',
     })
   }
+  if (state !== 'active' || typeof botId !== 'string' || !botId || typeof sessionId !== 'string' || !sessionId
+    || /[\0\r\n]/u.test(botId + sessionId)) throw new Error('Invalid private conversation profile identity')
   return freezeContext({
     kind: 'owner-private',
     botId,
@@ -206,4 +210,26 @@ export function createConversationProfile({ botId, sessionId, role, conversation
     knowledgeSchemaVersion: 1,
     toolMode: 'owner-full',
   })
+}
+
+export function validateConversationProfile(profile) {
+  if (!profile || typeof profile !== 'object') throw new Error('Invalid conversation profile')
+  const expected = createConversationProfile({ botId: profile.botId, sessionId: profile.sessionId, role: profile.role,
+    conversationScope: profile.scope, state: profile.state })
+  if (!isDeepStrictEqual(profile, expected)) throw new Error('Conversation profile policy or identity changed')
+  return profile
+}
+
+export function conversationContextFields(profile) {
+  validateConversationProfile(profile)
+  return { schemaVersion: profile.knowledgeSchemaVersion, kind: 'turn-input', visibility: profile.visibility,
+    botId: profile.botId, sessionId: profile.sessionId, conversationId: profile.conversationId }
+}
+
+export function validateProfileSnapshot(profile, snapshot) {
+  validateConversationProfile(profile)
+  if (snapshot?.role !== profile.role || snapshot.knowledge?.schemaVersion !== profile.knowledgeSchemaVersion
+    || !isDeepStrictEqual(snapshot.conversation, profile.kind === 'domain' ? profile.scope : undefined)
+    || !isDeepStrictEqual(snapshot.knowledge.scope, profile.kind === 'domain' ? profile.scope : undefined)) throw new Error('Conversation profile and knowledge snapshot disagree')
+  return snapshot
 }

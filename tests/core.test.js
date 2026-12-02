@@ -1,3 +1,4 @@
+import { readConversationKnowledge } from '../core/conversation/knowledge.js'
 import { maintenanceHead, lockIdentity } from '../core/maintenance/files.js'
 import { writeFileSync } from 'node:fs'
 import { selectDreamInputs } from '../core/maintenance/dream-inputs.js'
@@ -15,7 +16,7 @@ import { addBoardTask, appendRememberCandidate, appendTaskResult, setBoardTask, 
 import { safeRepoPath, safeRepoPathSync } from '../core/repo/index.js'
 import { acquireFlock, buildFlockExecArgs, withRepoLock } from '../core/repo/lock.js'
 import { createGitBatchReader } from '../core/repo/batch.js'
-import { createConversationProfile } from '../core/conversation/profile.js'
+import { createConversationProfile, conversationContextFields, validateProfileSnapshot } from '../core/conversation/profile.js'
 import { applyRedactions, redactionSpans } from '../core/transaction/reply-proof.js'
 import { currentBootId, processStart, validBootId } from '../core/transaction/process.js'
 import { HostWriteProxy, sendProxyRequest } from '../core/transaction/write-proxy.js'
@@ -41,6 +42,28 @@ import { probeHostCapabilities, VERIFIED_DSH_VERSIONS } from '../plugin/dsh-adap
 const root = fileURLToPath(new URL('../', import.meta.url))
 const golden = JSON.parse(await readFile(new URL('./fixtures/core-compat/outcomes.json', import.meta.url), 'utf8'))
 const metaGolden = JSON.parse(await readFile(new URL('./fixtures/core-compat/managed-meta.json', import.meta.url), 'utf8'))
+
+test('conversation profiles bind owner identity and knowledge schema without upgrading or redirecting scope', async t => {
+  const { ws } = await reviewFixture(t, 'conversation-profile-binding')
+  const profile = createConversationProfile({ botId: 'bot-profile', sessionId: 'session-profile', role: 'chief' })
+  const head = execFileSync('git', ['-C', ws, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+  const knowledge = readConversationKnowledge(ws, head, profile)
+  assert.deepEqual(conversationContextFields(profile), { schemaVersion: 1, kind: 'turn-input', visibility: 'owner-private',
+    botId: 'bot-profile', sessionId: 'session-profile', conversationId: 'session-profile' })
+  validateProfileSnapshot(profile, { role: 'chief', knowledge })
+  assert.throws(() => validateProfileSnapshot(profile, { role: 'coder', knowledge }), /disagree/u)
+  assert.throws(() => validateProfileSnapshot(profile, { role: 'chief', knowledge: { ...knowledge, schemaVersion: 2 } }), /disagree/u)
+  assert.throws(() => conversationContextFields({ ...profile, toolMode: 'domain-scoped' }), /policy or identity/u)
+  assert.throws(() => createConversationProfile({ botId: 'bot-profile', sessionId: 'session-profile', role: 'human' }), /role or state/u)
+  const scope = { botId: 'bot-00000000-0000-4000-8000-000000000001', sessionId: 'session-00000000-0000-4000-8000-000000000002',
+    conversationId: 'conversation-00000000-0000-4000-8000-000000000003', conversationKey: `domain:${'a'.repeat(64)}`, visibility: 'group', accessHash: 'b'.repeat(64) }
+  assert.throws(() => createConversationProfile({ botId: 'foreign-bot', role: 'chief', conversationScope: scope }), /contradicts/u)
+  assert.throws(() => createConversationProfile({ sessionId: 'foreign-session', role: 'chief', conversationScope: scope }), /contradicts/u)
+  const domain = createConversationProfile({ role: 'chief', conversationScope: scope, state: 'reserved' })
+  assert.equal(domain.state, 'reserved')
+  assert.equal(conversationContextFields(domain).schemaVersion, 2)
+  assert.throws(() => validateProfileSnapshot(domain, { role: 'chief', conversation: scope, knowledge: { schemaVersion: 1, scope } }), /disagree/u)
+})
 
 test('maintenance Git reads require two owned locks and refuse a replaced lock inode', async t => {
   const { ws } = await reviewFixture(t, 'maintenance-lock-scope')

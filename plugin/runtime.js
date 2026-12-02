@@ -238,8 +238,8 @@ export class MBotRuntime extends Service {
         })
       }
       if (this.closed) throw new Error('MBot Runtime disposed during attachment')
-      const workerControls = !conversation && this.workersEnabled && this.workerManager && this.ctx.mbot.bot({ botId: state.botId }).defaultRole === 'chief'
-      if (conversation) {
+      const workerControls = state.profile.toolMode === 'owner-full' && this.workersEnabled && this.workerManager && this.ctx.mbot.bot({ botId: state.botId }).defaultRole === 'chief'
+      if (state.profile.toolMode === 'domain-scoped') {
         // Refresh owned handlers after the previous Runtime has drained. The
         // restriction itself survives reload with the Agent-owned gate.
         await cell.controlTool?.dispose()

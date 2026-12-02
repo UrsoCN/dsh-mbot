@@ -1,3 +1,4 @@
+import { validateConversationProfile } from '../core/conversation/profile.js'
 // Shared trusted Host maintenance ownership and locked helper transport.
 import { createInterface } from 'node:readline'
 import { join } from 'node:path'
@@ -50,8 +51,11 @@ export function domainMaintenanceOwner(runtime, agent) {
   if (!state || !state.domainScope || !registration || state.closing || state.initializing || state.retiring
     || runtime.closed || !runtime.ready || state.botId !== registration.botId
     || !isDeepStrictEqual(state.domainScope, conversationViewScope(registration))) throw new Error('Domain maintenance requires the current registered domain owner')
+  validateConversationProfile(state.profile)
+  if (state.profile.kind !== 'domain' || !isDeepStrictEqual(state.profile.scope, state.domainScope)) throw new Error('Domain maintenance conversation profile changed')
   const bot = runtime.ctx.mbot.bot({ botId: state.botId })
   if (!bot || bot.workspacePath !== agent.session.header.cwd) throw new Error('Domain maintenance Bot workspace changed')
-  return { state, bot, scope: conversationViewScope(registration), cell: runtimeCells.get(agent) }
+  if (bot.defaultRole !== state.profile.role) throw new Error('Domain maintenance role changed')
+  return { state, bot, scope: state.profile.scope, cell: runtimeCells.get(agent) }
 }
 

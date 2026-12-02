@@ -4,6 +4,13 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构 ConversationProfile 与知识读取接线（2026-12-03）
+
+- `ConversationSession` 持有不可替换、深冻结的 Profile，绑定 Bot/原生 Session/角色/域 scope；上下文捕获由 Profile 选择既有 schema 1/2 和身份字段，拒绝身份矛盾、知识 schema 降级、隐藏 scope 或角色改变。工具注册按 Profile 模式投影，维护所有者复核 Profile/registry/scope/role。
+- 新增 `core/conversation/knowledge.js` 共享私人/域 Git 知识读取与 batch/cache；旧 proof reader API 重导出同一实现，私人手动 compaction 直接使用 Profile 知识选择。journal v1–v6、上下文格式和域 reserved 闸门保持，输入组装、工具执行及维护算法进一步合流仍待完成。
+- 新增 Profile 身份/知识/工具模式矛盾与降级拒绝验收。修正迁移时遗漏的本地知识 import，并让真实 ESM Runtime 替换夹具解析新增 `../core/` 引用，保留原 Session/Inbox/恢复验收。
+- **Node 24.9.0 验证**：完整 `npm test` 通过（356 项 Node：355 通过、1 真实模型跳过、0 失败；Bash 64/64），四类安装全部通过（`/tmp/mbot-plugin-install.bbNCio`），`git diff --check` 通过。初次接线失败日志 `/tmp/mbot-profile-node249.log` 与修正后 `/tmp/mbot-profile-final-node249.log` 保留。
+
 ### 核心重构维护事务桥与 scoped 锁迁移（2026-12-03）
 
 - `bin/mbot-maintenance` 改为 Node：取得同一数据/工具双锁，保留 begin/recover、暂停/回合/marker/lint 闸门，在本进程执行核心协议，不再 Bash→Node。协议在 `core/maintenance/protocol.js`，原生事务工厂由 Host 注入；`bin/domain-maintenance.mjs` 暂留旧 fd 8/9 调用者的兼容入口。

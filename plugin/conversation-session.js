@@ -1,3 +1,4 @@
+import { createConversationProfile } from '../core/conversation/profile.js'
 // Per-conversation session turn state machine.
 // Reserves explicit conversationKey/visibility/sessionId identity boundaries
 // while preserving current single owner-private main conversation admission.
@@ -8,7 +9,6 @@ import { MessageIndex, requestIdentity, validateSource } from './messages.js'
 import { captureContext, restoreContext } from './context-checkpoint.js'
 import { verifyManagedCompactions } from './compaction.js'
 import { conversationViewScope } from './conversation-view.js'
-import { freezeContext } from './context-hash.js'
 import { conversationForSession } from './conversations.js'
 import { validateConversationMessage } from './conversation-messages.js'
 
@@ -40,13 +40,15 @@ export class ConversationSession {
     this.runtime = runtime
     this.agent = agent
     this.botId = botId
-    this.domainScope = options.conversationId ? freezeContext(conversationViewScope(options)) : undefined
+    Object.defineProperty(this, 'profile', { value: createConversationProfile({ botId, sessionId: agent.id, role: runtime.ctx.mbot.bot({ botId }).defaultRole,
+      conversationScope: options.conversationId ? conversationViewScope(options) : null, state: options.conversationId ? options.state : 'active' }) })
+    this.domainScope = this.profile.scope ?? undefined
     // Versioned identity descriptor separating Host Bot, conversation, and native Session.
     this.conversation = Object.freeze({
       schemaVersion: 1,
       botId,
-      conversationKey: options.conversationKey ?? 'main',
-      visibility: options.source?.visibility ?? options.visibility ?? 'owner-private',
+      conversationKey: this.profile.conversationKey,
+      visibility: this.profile.visibility,
       sessionId: agent.id,
       ...(options.conversationId ? { conversationId: options.conversationId, state: options.state } : {}),
     })

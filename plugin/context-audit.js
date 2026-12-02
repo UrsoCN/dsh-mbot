@@ -1,45 +1,13 @@
 // Pure Node/Git proof shared by standalone helpers; no Harness peer imports.
 import { isDeepStrictEqual } from 'node:util'
-import { contextSnapshotType, contextHash, contentHash, knowledgeFiles, validateContextSnapshot } from './context-state.js'
-import { readDomainView } from './domain-view.js'
+import { contextSnapshotType, contextHash, contentHash, validateContextSnapshot } from './context-state.js'
 import { validateDomainScope } from './domain-contract.js'
-import { createGitBatchReader as createRawBatchReader } from '../core/repo/batch.js'
 
 export { contextGit } from './context-git.js'
 import { contextGit } from './context-git.js'
 
-/** Batch-load Git objects and knowledge snapshots via core/repo/batch.js. */
-export function createGitBatchReader(workspace) {
-  const raw = createRawBatchReader(workspace)
-  const knowledgeCache = new Map()
-  const readKnowledgeAsync = async (commit, role, conversation) => {
-    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(commit)) throw new Error('Invalid knowledge Git commit')
-    const cacheKey = `${commit}:${role}:${conversation ? contextHash(validateDomainScope(conversation)) : 'private'}`
-    if (knowledgeCache.has(cacheKey)) return knowledgeCache.get(cacheKey)
-    if (conversation) {
-      const knowledge = readDomainView(workspace, commit, conversation, role).knowledge
-      knowledgeCache.set(cacheKey, knowledge)
-      return knowledge
-    }
-    const files = knowledgeFiles(role)
-    const objs = await Promise.all(files.map(path => raw.readBlob(`${commit}:${path}`)))
-    const documents = files.map((path, index) => ({ path, blob: objs[index].oid, contentHash: raw.hashBlob(objs[index].oid, objs[index].body) }))
-    const result = { schemaVersion: 1, role, documents, version: contextHash({ role, documents }) }
-    knowledgeCache.set(cacheKey, result)
-    return result
-  }
-  return { readObject: raw.readObject, readBlob: raw.readBlob, readKnowledge: readKnowledgeAsync, close: raw.close }
-}
-
-export function readKnowledge(workspace, commit, role, conversation) {
-  if (conversation) return readDomainView(workspace, commit, conversation, role).knowledge
-  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(commit)) throw new Error('Invalid knowledge Git commit')
-  const documents = knowledgeFiles(role).map(path => ({ path,
-    blob: contextGit(workspace, 'rev-parse', `${commit}:${path}`).toString('utf8').trim(),
-    contentHash: contentHash(contextGit(workspace, 'show', `${commit}:${path}`)),
-  }))
-  return { schemaVersion: 1, role, documents, version: contextHash({ role, documents }) }
-}
+export { createConversationKnowledgeReader as createGitBatchReader, readKnowledgeAtScope as readKnowledge } from '../core/conversation/knowledge.js'
+import { readKnowledgeAtScope as readKnowledge } from '../core/conversation/knowledge.js'
 
 /** Seal only a captured native snapshot; older turns retain their old format. */
 export function sealContextAudit(meta, events, workspace, knownKnowledge) {

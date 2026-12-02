@@ -1,9 +1,9 @@
+import { conversationContextFields, validateProfileSnapshot } from '../core/conversation/profile.js'
 import { appendPluginRecord, foldSurface } from '@deepseek-ai/dsh-session'
 import { contextSnapshotType, contextHash, contextReferences, verifyContextCut, validateKnowledge } from './context-state.js'
 import { verifyWorkerAudit } from './worker-recovery-proof.js'
 import { verifyCompactionSources, sealCompactionAudit, compactInputType, compactOutputType, domainHistoryAuthority } from './compaction-data.js'
 import { readContextEvidence } from './context-restore.js'
-import { isDeepStrictEqual } from 'node:util'
 import { conversationForSession } from './conversations.js'
 import { conversationViewScope } from './conversation-view.js'
 class ContextObservationChanged extends Error {
@@ -81,9 +81,10 @@ export async function recoverCompactionCatalog(runtime, bot, agent, log, { withA
 }
 
 export async function captureContext(state, record) {
-  const { agent, botId, runtime } = state, snapshot = record.lease.snapshot
+  const { agent, runtime } = state, snapshot = record.lease.snapshot
   validateKnowledge(snapshot.knowledge, snapshot.role)
-  if (!isDeepStrictEqual(snapshot.conversation, state.domainScope)) throw new Error('Turn context changed its registered domain identity')
+  validateProfileSnapshot(state.profile, snapshot)
+  if (record.lease.identity.botId !== state.profile.botId || record.lease.identity.sessionId !== state.profile.sessionId) throw new Error('Turn context changed its conversation owner')
   if (state.checkpoint && state.checkpoint.commit !== snapshot.head) await restoreContext(state)
   const prior = state.checkpoint
   const previous = prior ? { schemaVersion: 1, snapshotHash: prior.snapshotHash, knowledgeVersion: prior.snapshot.knowledge.version,
@@ -94,7 +95,7 @@ export async function captureContext(state, record) {
     const throughSeq = surface.capturedThroughSeq ?? -1
     if (throughSeq !== agent.session.seq - 1) continue
     if (surface.session.id !== agent.id || surface.session.cwd !== snapshot.workspace) throw new Error('Context capture Session identity changed')
-    const data = { schemaVersion: state.domainScope ? 2 : 1, kind: 'turn-input', visibility: state.domainScope?.visibility ?? 'owner-private', botId, sessionId: agent.id, conversationId: state.domainScope?.conversationId ?? agent.id,
+    const data = { ...conversationContextFields(state.profile),
       turn: record.turn, runId: record.lease.identity.runId, role: snapshot.role, memoryCommit: snapshot.head, knowledge: snapshot.knowledge,
       ...(record.lease.compactionPolicyVersion ? { compactionPolicyVersion: record.lease.compactionPolicyVersion } : {}),
       ...(snapshot.candidateVersion !== undefined ? { candidateVersion: snapshot.candidateVersion } : {}),

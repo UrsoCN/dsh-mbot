@@ -182,7 +182,7 @@
 
 ### Phase 3 · 统一 Conversation 与维护（尚未合流）
 
-- 域视图与契约函数已迁入 `core/conversation/profile.js`；`ConversationProfile` 本身尚无生产调用者，私人/域上下文、Dreaming、compaction 与工具仍各自实现。
+- 域视图与契约函数已迁入 `core/conversation/profile.js`；`ConversationProfile` 已绑定 Session/上下文 schema、工具模式与维护身份，知识读/缓存已由 `core/conversation/knowledge.js` 共享。私人/域输入组装、工具执行和 Dreaming/compaction 维护算法仍待合流，不能把描述符接线视为整个管道完成。
 - `core/maintenance/index.js` 提供 transcript 归档、GC 与配置编辑；仅配置编辑接入管理服务，UI 仍待交付。维护写入必须拒绝未结算 turn/维护 journal；归档须保留原始域归属及 Dreaming 消费偏移，不修改旧审计。
 - 正式归档入口及中断恢复、历史 checkpoint/reply/域维护兼容仍待验收。合成 Golden 布局不能替代历史版本真实仓库的全链路迁移证明。
 

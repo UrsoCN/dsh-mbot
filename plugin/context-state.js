@@ -8,10 +8,8 @@ import { validateDomainKnowledge } from './domain-contract.js'
 const hash = /^[a-f0-9]{64}$/u
 const gitHash = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u
 
-export function knowledgeFiles(role) {
-  if (!/^[a-z][a-z0-9_-]{0,31}$/u.test(role) || role === 'human') throw new Error('Invalid context role')
-  return ['AGENTS.md', `bots/${role}/SOUL.md`, 'MEMORY.md', `bots/${role}/MEMORY.md`]
-}
+export { knowledgeFiles } from '../core/conversation/knowledge.js'
+import { knowledgeFiles } from '../core/conversation/knowledge.js'
 
 export function validateKnowledge(knowledge, role) {
   if (knowledge?.schemaVersion === 2) return validateDomainKnowledge(knowledge, role)

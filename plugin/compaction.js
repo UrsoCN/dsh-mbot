@@ -1,3 +1,4 @@
+import { validateProfileSnapshot } from '../core/conversation/profile.js'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session'
 import { BlockAssembler, isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import { withRepoLock } from '../core/repo/lock.js'
@@ -8,7 +9,7 @@ import { turnContext } from './context.js'
 import { contextHash, freezeContext } from './context-state.js'
 import { redactionSpans } from './reply-proof.js'
 import { redact } from './redact.js'
-import { readKnowledge } from './context-audit.js'
+import { readConversationKnowledge } from '../core/conversation/knowledge.js'
 import { gitSync } from '../core/repo/index.js'
 import { readMaintenanceJournal, writeMaintenanceJournal, clearMaintenanceJournal, isMaintenanceOwnerLive } from './maintenance-journal.js'
 import { readJournal } from './recovery-proof.js'
@@ -47,6 +48,7 @@ function nativeRegion(agent, surface, options) {
 
 export async function verifyManagedCompactions(state, record, { open = false } = {}) {
   if (!record.compactionSeen) return []
+  validateProfileSnapshot(state.profile, record.lease.snapshot)
   const log = await state.runtime.ctx.sessionQuery.readSession(state.agent.id)
   const starts = log.events.filter(event => event.type === 'compaction/start' && event.data.turn === record.turn)
   // Use an exact native turn slice; compaction records carry IDs, not all carry turn.
@@ -227,7 +229,8 @@ export async function runManualCompaction(runtime, agent, cell, options = {}) {
         throw new Error('Another manual compaction owner is still active')
       }
       const memoryCommit = gitSync(bot.workspacePath, ['rev-parse', 'HEAD']).trim()
-      const knowledge = readKnowledge(bot.workspacePath, memoryCommit, bot.defaultRole)
+      if (bot.defaultRole !== state.profile.role) throw new Error('Conversation maintenance role changed')
+      const knowledge = readConversationKnowledge(bot.workspacePath, memoryCommit, state.profile)
       const maintenanceId = existing?.record.maintenanceId ?? `compact-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`
       const beforeLog = await runtime.ctx.sessionQuery.readSession(agent.id)
       const baselineSeq = existing?.record.baselineSeq ?? (beforeLog.events.at(-1)?.seq ?? -1)

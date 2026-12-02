@@ -7,7 +7,7 @@
 共享配置、outcome、repo/workspace/board、部分资料读取、证明核验、`bin/mbot-turn` 回合/恢复事务（`core/transaction/{turn-engine,guard,render}.js`）、受管回合 `HostWriteProxy`（含运行内代理端口 `turn-proxy.sock`）以及纯 Node `bin/botctl` 已进入生产调用链；其他私人/域维护事务桥与部分 SDK 编排仍在旧路径。模块文件存在或原型测试通过不代表迁移完成。剩余事项：
 
 - [ ] 吸收其余 `bin/turn-*.mjs` helper，并清理无生产调用者的兼容入口；`bin/mbot-maintenance` 已为 Node，维护协议/文件核验已复用核心，旧 permit Shell 已删除；完成全部写者归属、撤销/drain 和旧现场恢复验收后删除 `bin/turn-writers.mjs`。双 CLI 与 headless init/run/tick/dream 已为 Node，旧 Shell 模型事务及 shell-permit 已下线。
-- [ ] 将 `ConversationProfile` 接入私人/域的上下文、工具与维护管道，合并 Dreaming/compaction 平行实现；当前仅域视图/契约函数已复用核心。
+- [ ] 在已接线的 `ConversationProfile` 身份/上下文 schema/工具模式/维护身份与共享知识读取基础上，合流私人/域输入组装、工具执行和 Dreaming/compaction 平行实现；描述符接线不等于统一管道交付。
 - [ ] 按实际宿主行为迁移 Session/Agent/Tool adapter 调用者，删除无用转发；现有 `sessions/agents/tools` 封装尚未接入业务。
 - [ ] 在旧执行路径完全下线后收敛统一 journal，隔离冻结 v1–v6 reader，并完成 drain → 重启恢复验收后撤除 ABI 升级分支；宿主文案断言须等上游完整来源语义。
 - [ ] 从历史版本生成并冻结真实 0.1/rc.1/dev 数据仓库，覆盖“读取 → 对话提交 → Dreaming → 中断恢复”；当前 Golden builder 只覆盖合成布局与部分行为。

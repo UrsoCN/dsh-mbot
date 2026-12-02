@@ -4715,7 +4715,7 @@ async function replacementRuntime(rewrite = source => source) {
   const localFiles = new Set(['runtime.js', 'gate-driver.js', 'conversation-session.js', 'bot-coordinator.js', 'mailbox-facade.js', 'runtime-cells.js'])
   for (const name of localFiles) {
     let source = (await readFile(new URL(`../plugin/${name}`, import.meta.url), 'utf8'))
-      .replace(/from '(\.\/[^']+)'/gu, (match, path) => localFiles.has(path.slice(2)) ? match
+      .replace(/from '(\.{1,2}\/[^']+)'/gu, (match, path) => path.startsWith('./') && localFiles.has(path.slice(2)) ? match
         : `from '${new URL(path, new URL(`../plugin/${name}`, import.meta.url)).href}'`)
     if (name === 'gate-driver.js') source = rewrite(source)
     await writeFile(join(directory, name), source)
