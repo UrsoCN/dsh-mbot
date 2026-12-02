@@ -6,7 +6,7 @@ DeepSeek Harness 的 Cordis 插件，以 Markdown/Git 管理任务和长期记�
 
 开发分支已增加 [conversation 身份与来源权限预留](docs/conversations.md)，registry v3 兼容 v1/v2；显式域资料清单可按固定 Git 版本检查。内部域事务已支持隔离资料快照、只读 boot/view、预算/脱敏与 checkpoint 恢复；原生提示和工具已接线，核验最终模型请求及历史来源；新 v5 契约支持本域候选写入、脱敏与原生/Git 审计，保留 v4 只读恢复。可信 Host 可通过 conversationMailbox 向已存在的域原生 Inbox 收信并去重。[独立域 Dreaming](docs/domain-dreaming.md) 已接通可信 Host 的无工具模型请求、持久维护、记忆/报告/checkpoint 同次提交及中断恢复。[活动域回合摘要](docs/managed-compaction.md#活动域回合摘要) 已增加 journal v6/policy 2、发送者来源、摘要复用/退役和单次恢复；[独立域手动 compact](docs/managed-compaction.md#独立域手动维护) 已接通可信 Host、Git 审计与冷恢复；额外域仍保持 `reserved`。全 Bot 睡眠 cutoff 与唤醒前校验已接入；默认多域 Dreaming/compact 串联、公开回合准入与实体激活、实际适配器继续开发。
 
-开发分支正在推进 [核心架构重构](DESIGN.md#核心架构重构)：配置、outcome、repo/workspace/board、Host 常规数据工具及部分资料/证明读取已复用 `core/`。受管回合 `HostWriteProxy`、纯 Node `bin/botctl` 与 `bin/mbot-turn` 的 Node 事务核、guard/render 已接入主调用链；统一 `ConversationProfile` 与部分 DSH adapter 尚未接线，私人/域维护仍走旧路径。transcript 月归档/GC 目前只有核心接口，完整配置编辑 UI 与历史仓库全链路验收仍在 [TODO](TODO.md)，不能将这些原型视为已交付功能。
+开发分支正在推进 [核心架构重构](DESIGN.md#核心架构重构)：配置、outcome、repo/workspace/board、Host 常规数据工具及部分资料/证明读取已复用 `core/`。受管回合 `HostWriteProxy`、纯 Node `bin/botctl` 与 `bin/mbot-turn` 的 Node 事务核、guard/render 已接入主调用链；统一 `ConversationProfile` 与部分 DSH adapter 尚未接线，headless run/tick/dream 已共用 Node 事务，其他私人/域维护仍有旧桥。transcript 月归档/GC 目前只有核心接口，完整配置编辑 UI 与历史仓库全链路验收仍在 [TODO](TODO.md)，不能将这些原型视为已交付功能。
 
 | 文档 | 内容 |
 |---|---|
@@ -53,7 +53,7 @@ Web profile 的 `init` 创建独立 Git 数据、登记 Bot 和原生 DSH 工作
 |---|---|
 | `/mbot` 人类控制 | `init/import/list/select/open/repair/remove/removed`；`status/runtime/stop/recover`；`compact/sleep/wake/overview`；`lint/board/run/tick/archive/dream/pause/resume` |
 | 原生 `botctl` 模型工具 | `boot/status/lint`、`board_show/add/set`、`task_show/result`、`remember`；Chief 另有 `worker_spawn/wait/message/stop` |
-| `botctl -C <数据目录>` | 独立 Bash 数据操作，任务/结果/候选通过受控事务修改 |
+| `botctl -C <数据目录>` | 独立数据操作，任务/结果/候选通过受控事务修改 |
 | `botctl --profile …` | 连接已运行 Host 的 `talk/receipt/runtime/stop/bots/recover/remove/removed/compact/sleep/wake/overview` |
 | `mbot -C <数据目录>` | 独立 headless 的 `run/tick/dream` 和数据管理；每次运行新建会话 |
 
@@ -76,7 +76,7 @@ Web profile 的 `init` 创建独立 Git 数据、登记 Bot 和原生 DSH 工作
 
 Host 操作按显式 Bot → 调用 Session 的持久绑定 → profile 当前选择 → 旧 `workspace` 路由，在途操作固定原身份。配置保存走官方 ConfigEditor；升级保留角色、记忆、历史及旧 Session 归属。
 
-独立 Bash 的目录优先级为 `-C` → `MBOT_WS` → XDG 用户配置 → `~/.mbot-ws`。长期使用可执行 `bash install.sh --workspace ~/.mbot-ws`，安装入口到 `~/.local/bin`。`.mbot/config` 使用静态 `KEY=value`，不执行 shell/插值，环境优先；独立 CLI 不读取 DSH profile YAML。
+独立 CLI 的目录优先级为 `-C` → `MBOT_WS` → XDG 用户配置 → `~/.mbot-ws`。长期使用可执行 `bash install.sh --workspace ~/.mbot-ws`，安装入口到 `~/.local/bin`。`.mbot/config` 使用静态 `KEY=value`，不执行 shell/插值，环境优先；独立 CLI 不读取 DSH profile YAML。
 
 | 数据配置 | 默认值 |
 |---|---:|

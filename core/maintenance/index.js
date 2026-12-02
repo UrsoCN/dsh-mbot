@@ -15,7 +15,7 @@ const EDITABLE_CONFIG_KEYS = Object.freeze(Object.keys(workspaceDefaults))
 
 // A free lock/clean worktree does not imply a settled transaction. Ignored
 // markers and the external maintenance journal survive their owner process.
-export function requireSettledRepository(workspace, env) {
+export function requireSettledRepository(workspace, env, maintenanceCheck) {
   const paths = ['.mbot/runs/active-turn.json', '.mbot/runs/maintenance.json']
     .map(path => safeRepoPathSync(workspace, path))
   let stateRoot = resolveStateRoot(env)
@@ -23,6 +23,7 @@ export function requireSettledRepository(workspace, env) {
   paths.push(join(stateRoot, 'maintenance', workspaceKey(workspace), 'current.json'))
   for (const path of paths) {
     try { lstatSync(path) } catch (error) { if (error.code === 'ENOENT') continue; throw error }
+    if (path === paths[2] && maintenanceCheck && maintenanceCheck(path) === true) continue
     throw new Error('Bot transaction or maintenance needs recovery before repository maintenance')
   }
 }

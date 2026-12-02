@@ -4,7 +4,7 @@ set -Eeuo pipefail
 shopt -s nullglob globstar
 umask 077
 MBOT_ROOT=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd -P)
-for lib in config ws lint guard render run; do source "$MBOT_ROOT/lib/$lib.sh"; done
+for lib in config ws lint guard render; do source "$MBOT_ROOT/lib/$lib.sh"; done
 [[ ! -v MBOT_RUN_ID ]] || { mbot_error 'Bots must not invoke observation'; exit 1; }
 if [[ ${1:-} == -C ]]; then
   [[ $# -ge 2 && -n $2 ]] || { mbot_error '-C requires a directory'; exit 2; }

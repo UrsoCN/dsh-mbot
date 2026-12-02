@@ -17,7 +17,7 @@ export interface Config { workspace: Volatile<string>; registry: Volatile<BotReg
 export declare const Config: z<{ workspace?: string | null; registry?: BotRegistryInput | null }, Config>
 export declare const packageRoot: string
 export interface BotSelection { botId?: string; sessionId?: string }
-export interface ExecuteOptions extends BotSelection { signal?: AbortSignal; input?: string; /** Trusted Host override; not exposed to the model tool. */ workspace?: string; /** Host-held active transaction identity. */ permit?: { runId: string; token: string }; /** Host asserts its owned data calls have settled. */ recoveryOwner?: { pid: number; start: string; runtimeProof?: string } }
+export interface ExecuteOptions extends BotSelection { /** Trusted Runtime-only check of its exact owned durable maintenance record; never a tool/CLI parameter. */ maintenanceCheck?: (path: string) => boolean; signal?: AbortSignal; input?: string; /** Trusted Host override; not exposed to the model tool. */ workspace?: string; /** Host-held active transaction identity. */ permit?: { runId: string; token: string }; /** Host asserts its owned data calls have settled. */ recoveryOwner?: { pid: number; start: string; runtimeProof?: string } }
 export interface ManagementOptions { signal?: AbortSignal; revision?: number }
 export interface ImportOptions extends ManagementOptions { name?: string; defaultRole?: string }
 export type RemoveBotResult = RetiredBot & { alreadyRemoved: boolean }

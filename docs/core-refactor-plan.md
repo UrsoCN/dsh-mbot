@@ -137,14 +137,14 @@
 
 | 现有路径 | 处置方式 | 目标位置 / 说明 |
 |---|---|---|
-| `lib/config.sh`, `lib/ws.sh`, `lib/lint.sh`, `lib/ops.sh` | **核心已迁至 `core/`，旧事务退出前保留薄桥；`lib/ops.sh` 待迁** | `core/repo/index.js`, `core/workspace/{config,index,lint}.js` |
+| `lib/config.sh`, `lib/ws.sh`, `lib/lint.sh`, `lib/ops.sh` | **核心已迁；config/ws/lint 为薄桥，ops 已删除** | `core/repo/index.js`, `core/workspace/{config,index,lint}.js` |
 | `lib/board.sh` | **已迁移并删除** | `core/board/index.js` + `bin/botctl-core.mjs` |
 | `lib/turn.sh`, `lib/turn-recovery.sh` | **已迁移并删除** | `core/transaction/turn-engine.js`（由 Node `bin/mbot-turn` 直调） |
-| `lib/guard.sh`, `lib/render.sh` | **受管回合已切至 `core/`；旧 `lib/run.sh`/`lib/dream.sh` 下线后删除** | `core/transaction/{guard,render}.js` |
+| `lib/guard.sh`, `lib/render.sh` | **模型事务已切至 `core/`；guard/render 暂供人类 ops 与维护桥** | `core/transaction/{guard,render}.js` |
 | `lib/turn-outcome.jq` | **首批已迁移并删除** | `core/transaction/outcome.js` + `plugin/dsh-adapter/turn-outcome.js` |
-| `lib/dream.sh` | **重写后删除** | `core/maintenance/dream.js` |
-| `lib/run.sh`, `lib/schedule.sh` | **run/tick 已迁，schedule 已删除；run.sh 暂供 Dreaming** | `core/headless/`（仅保留独立 headless 调 `dsh --profile headless`） |
-| `lib/permit.sh`, `lib/shell-permit.sh` | **可清理删除（`HostWriteProxy` 已接管受管回合写入，待清理旧引用的下一阶段移除）** | 由内存 lease + Host `HostWriteProxy` 代理替代 |
+| `lib/dream.sh` | **已迁移并删除** | `core/maintenance/dream.js` |
+| `lib/run.sh`, `lib/schedule.sh` | **已迁移并删除** | `core/headless/`（仅保留独立 headless 调 `dsh --profile headless`） |
+| `lib/permit.sh`, `lib/shell-permit.sh` | **shell-permit 已删除，permit 仍由维护桥依赖** | 由内存 lease + Host `HostWriteProxy` 代理替代 |
 | `bin/botctl`, `bin/mbot` | **`bin/botctl` 已改写为纯 Node**；`bin/mbot` 管理命令已迁，Dreaming 待迁 | 薄 CLI 入口，`bin/botctl` 直接 `import` `core/` 或走 `HostWriteProxy` socket |
 | `bin/mbot-turn`, `bin/mbot-maintenance`, `bin/turn-*.mjs`, `bin/context-checkpoint.mjs`, `bin/conversation-view.mjs`, `bin/domain-maintenance.mjs`, `bin/dream-source.mjs` | **全部吸收后删除** | 原本全是 Bash 反向调 Node 的胶水脚本，迁入 `core/` 后不再需要独立子进程入口 |
 | `bin/botctl-migrate.mjs`, `plugin/readonly-migration.js` | **归档或移至独立工具** | 仅服务历史只读旧 Host 迁移，不留在主干运行时 |
@@ -176,7 +176,9 @@
 
 - 已复用仓库互斥、脱敏/哈希、Git batch、持久状态与回执证明；常规 Host `botctl`、视图检查、checkpoint 恢复和审计证明核验已在进程内执行。仓库锁由 Node 持有描述符，实际 Git 子进程继承；CLI 的 Node → Git 边界也须保留描述符。
 - `HostWriteProxy` 已接入实际受管回合与委派 Actor 生命周期：`openTurn` 按需启动私有 `turn-proxy.sock` 并签发 turn/actor lease，`MBotService.execute` 与纯 Node `bin/botctl`（经 `DSH_MBOT_PROXY_SOCK` / `DSH_MBOT_HOST_GEN` / `DSH_MBOT_REQUEST_ID`）通过代理串行执行受管数据操作（含 `signal` 中断传播、`requestId` 幂等、domain executor 与失效代次拒绝，禁止回退直接写盘），并在 `finish` / `actor.close` 前完成撤销与 drain；离线人类及独立 headless CLI 继续经由同一套 `flock` 在 `core/` 执行。
-- `bin/mbot-turn` 与中断恢复已改写为纯 Node 调用 `core/transaction/{turn-engine,guard,render}.js`，消除 `jq-1.6` 空字符匹配限制并删除 `lib/turn.sh` 与 `lib/turn-recovery.sh`；Actor 控制已抽为 `core/transaction/actor.js`，受管回合直接调用，原生 ownership/Worker 事件证明由 Host 注入；`bin/turn-actor.mjs` 暂保留兼容 CLI。域候选/预算与 snapshot、boot/view/remember、guard 已迁入 `core/conversation/{candidates,budget}.js` 和 `core/transaction/domain.js`；Host 代理、受管回合与 CLI 共享，CLI 域操作在工具锁内核验 permit/快照，`bin/turn-domain.mjs` 暂留薄兼容入口。Runtime recovery 的 validate/materialize/audit-existing 已经由 `core/transaction/runtime-recovery.js` 与 Host proof adapter 进程内执行；已提交审计完成前不结算或清理快照，兼容 CLI 暂留。`bin/mbot` 已为 Node 入口，init 已共享带锁的 Node 核心并保留初始化 Git 锁继承；status/pause/resume/archive 进程内复用 `core/headless/control.js`，recover 直达 Node 回合桥，观察脚本复用该 CLI；旧管理/归档 Shell 实现已删除。Dreaming 暂留显式 `bin/mbot-headless.sh` 过渡桥，完整 headless 迁移仍未完成。run/tick 已由 `core/headless/run.js` 复用 Node guard/render，保持 DSH CLI 参数/目录 grants 与审计；`lib/schedule.sh` 已删除，headless Shell 过渡桥仅供 Dreaming。后续吸收其余 helper 并合并 Dreaming 维护。`lib/permit.sh`/`lib/shell-permit.sh` 仍由 headless 入口加载，`bin/turn-writers.mjs` 仍由恢复调用：必须完成全部写者归属、代理撤销/drain、Git 子进程与 Host 崩溃恢复验收，保留旧现场 reader 后才能删除，不能仅依据代理接线移除扫描。
+- `bin/mbot-turn` 与恢复已由 Node 事务核执行，Actor、域数据/guard 和 Runtime recovery helper 已进程内化。`bin/mbot` 的 init/status/pause/resume/archive/recover 与 run/tick/dream 都走 Node；Host 模型操作直调核心，按操作传递身份与 AbortSignal，卸载等待模型/audit drain。私人 Dreaming 输入、预算、验证、报告/checkpoint 和 push 共用核心，旧 headless Shell 模型桥、run/dream/schedule/ops 与 shell-permit 已删除。
+- `lib/permit.sh` 仍由维护桥依赖，`bin/turn-writers.mjs` 仍用于恢复；其余 helper 与私人/域维护管道继续迁移。必须完成全部写者归属、代理撤销/drain、Git 子进程与 Host 崩溃恢复验收，保留旧现场 reader 后才能删除扫描，不能仅依据代理接线移除。
+
 
 ### Phase 3 · 统一 Conversation 与维护（尚未合流）
 

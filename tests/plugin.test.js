@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs'
+import { selectDreamInputs } from '../core/maintenance/dream-inputs.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, access, writeFile, mkdir, symlink, rename, chmod } from 'node:fs/promises'
@@ -830,15 +832,12 @@ test('private Dreaming excludes domain candidate transcripts from new and pendin
   await writeFile(join(f.ws, 'inbox/private.md'), 'PRIVATE_DREAM_CANDIDATE\n')
   git(f.ws, 'add', 'inbox/private.md'); git(f.ws, 'commit', '-m', 'human: private candidate')
   const scratch = await mkdtemp(join(root, 'dream-filter-'))
-  const select = () => execFileSync('bash', ['-c', `set -euo pipefail
-    MBOT_ROOT=$1 MBOT_WS=$2 MBOT_SCRATCH=$3 MBOT_DREAM_MAX_BYTES=64000
-    source "$MBOT_ROOT/lib/guard.sh"
-    source "$MBOT_ROOT/lib/dream.sh"
-    MBOT_BASE=$(mbot_git rev-parse HEAD)
-    : > "$MBOT_SCRATCH/prompt"
-    mbot_dream_inputs
-    cat "$MBOT_SCRATCH/prompt"
-  `, 'dream-filter', plugin.packageRoot, f.ws, scratch], { encoding: 'utf8' })
+  const select = () => {
+    const selected = selectDreamInputs(f.ws, git(f.ws, 'rev-parse', 'HEAD'), 64000)
+    writeFileSync(join(scratch, 'checkpoint.json'), JSON.stringify(selected.checkpoint))
+    writeFileSync(join(scratch, 'prompt'), selected.prompt)
+    return selected.prompt
+  }
   assert.match(select(), /PRIVATE_DREAM_CANDIDATE/u)
   assert.doesNotMatch(await readFile(join(scratch, 'prompt'), 'utf8'), /DOMAIN_DREAM_CANARY/u)
   const pending = { path: result.transcript, blob: git(f.ws, 'rev-parse', `${result.head}:${result.transcript}`), offset: 0,
@@ -1962,6 +1961,28 @@ test('live workspace config is captured per operation and unloading removes tool
   assert.equal(ctx.tools.get('botctl'), undefined)
   assert.equal(ctx.commands.find({}, 'mbot'), undefined)
   await assert.rejects(service.execute('mbot', ['status']), /disposed/u)
+})
+
+test('Host disposal cancels and joins a core headless model before releasing its data operation', async t => {
+  const { ctx, owner, ws } = await app(t)
+  const service = ctx.mbot
+  const keys = ['MBOT_DSH', 'MBOT_FAKE_MODE', 'MBOT_FAKE_ARTIFACTS'], saved = Object.fromEntries(keys.map(key => [key, process.env[key]]))
+  t.after(() => { for (const key of keys) { if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key] } })
+  process.env.MBOT_DSH = join(plugin.packageRoot, 'tests/fake-dsh')
+  process.env.MBOT_FAKE_MODE = 'slow'
+  process.env.MBOT_FAKE_ARTIFACTS = join(root, `core-model-close-${++seq}`)
+  const running = service.execute('mbot', ['run', 'chief', 'cancel owned model'])
+  for (let attempts = 0; ; attempts++) {
+    try { await access(join(process.env.MBOT_FAKE_ARTIFACTS, 'started')); break }
+    catch (error) { if (attempts > 200) throw error; await delay(10) }
+  }
+  assert.equal(service.coreOperations.size, 1)
+  await owner.dispose()
+  const result = await running
+  assert.equal(result.exitCode, 1)
+  assert.equal(service.coreOperations.size, 0)
+  assert.equal(git(ws, 'status', '--porcelain'), '')
+  assert.equal(git(ws, 'log', '-1', '--format=%s').startsWith('run(chief):'), true)
 })
 
 test('disposal joins outstanding subprocesses and cancellation settles before returning', async t => {

@@ -11,6 +11,7 @@ import { readWorkspaceConfigFile, resolveWorkspaceConfig } from '../core/workspa
 import { parseBoardRows, countLines, countChars } from '../core/workspace/lint.js'
 import { safeRepoPath, gitSync } from '../core/repo/index.js'
 import { withRepoLock } from '../core/repo/lock.js'
+import { lstatSync, readFileSync } from 'node:fs'
 import { lstat, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -125,7 +126,17 @@ export async function sleepBot(runtime, botId, options = {}) {
     let dreamSucceeded = true
     let dreamOutput = ''
     if (!skipDream) {
-      const dreamResult = await runtime.ctx.mbot.execute('mbot', ['dream'], { botId: bot.botId, signal })
+      const owned = await readMaintenanceJournal(bot.workspacePath)
+      if (!owned || owned.record.kind !== 'sleep' || owned.record.phase !== 'dreaming'
+        || owned.record.maintenanceId !== maintenanceId || owned.record.botId !== bot.botId || owned.record.cutoffHead !== cutoffHead) throw new Error('Sleep Dreaming maintenance identity changed')
+      const maintenanceCheck = path => {
+        if (path !== owned.file) return false
+        const info = lstatSync(path)
+        return info.isFile() && !info.isSymbolicLink() && info.uid === process.getuid() && info.size <= 1024 * 1024 && (info.mode & 0o777) === 0o600
+          && isDeepStrictEqual(JSON.parse(readFileSync(path, 'utf8')), owned.record)
+          && gitHead(bot.workspacePath) === cutoffHead
+      }
+      const dreamResult = await runtime.ctx.mbot.execute('mbot', ['dream'], { botId: bot.botId, signal, maintenanceCheck })
       dreamOutput = dreamResult.stdout + dreamResult.stderr
       const afterDreamHead = gitHead(bot.workspacePath)
       if (afterDreamHead !== cutoffHead && gitIsAncestor(bot.workspacePath, cutoffHead, afterDreamHead)) {

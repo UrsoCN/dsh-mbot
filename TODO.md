@@ -4,9 +4,9 @@
 
 ## 核心重构：调用链迁移与验收
 
-共享配置、outcome、repo/workspace/board、部分资料读取、证明核验、`bin/mbot-turn` 回合/恢复事务（`core/transaction/{turn-engine,guard,render}.js`）、受管回合 `HostWriteProxy`（含运行内代理端口 `turn-proxy.sock`）以及纯 Node `bin/botctl` 已进入生产调用链；私人/域维护、`bin/mbot` 与大部分 SDK 编排仍在旧路径。模块文件存在或原型测试通过不代表迁移完成。剩余事项：
+共享配置、outcome、repo/workspace/board、部分资料读取、证明核验、`bin/mbot-turn` 回合/恢复事务（`core/transaction/{turn-engine,guard,render}.js`）、受管回合 `HostWriteProxy`（含运行内代理端口 `turn-proxy.sock`）以及纯 Node `bin/botctl` 已进入生产调用链；其他私人/域维护事务桥与部分 SDK 编排仍在旧路径。模块文件存在或原型测试通过不代表迁移完成。剩余事项：
 
-- [ ] `bin/mbot-turn` 与 `bin/botctl` 已完成纯 Node 与 `HostWriteProxy` 切换并删除 `lib/turn.sh` 与 `lib/turn-recovery.sh`；剩余：清理 `lib/permit.sh`、`lib/shell-permit.sh` 与 `bin/turn-writers.mjs`，Actor 控制/兼容 boot、域 snapshot/guard/候选/数据命令与 Runtime recovery 验证/派生封存/已提交审计已切为进程内核心调用（旧 CLI 暂留）；继续吸收其余 `bin/turn-*.mjs` 子进程 helper，`bin/mbot` 已为 Node 入口，init/status/pause/resume/archive/recover 调用核心/Node 事务桥，run/tick 已走 Node guard/render/model 生命周期；继续迁移 `bin/mbot-headless.sh` 的 Dreaming，完全下线 Shell 后才完成纯 Node headless 验收。
+- [ ] 清理仍由维护事务桥依赖的 `lib/permit.sh`，吸收其余 `bin/turn-*.mjs` 与 `bin/mbot-maintenance` helper；完成全部写者归属、撤销/drain 和旧现场恢复验收后删除 `bin/turn-writers.mjs`。双 CLI 与 headless init/run/tick/dream 已为 Node，旧 Shell 模型事务及 shell-permit 已下线。
 - [ ] 将 `ConversationProfile` 接入私人/域的上下文、工具与维护管道，合并 Dreaming/compaction 平行实现；当前仅域视图/契约函数已复用核心。
 - [ ] 按实际宿主行为迁移 Session/Agent/Tool adapter 调用者，删除无用转发；现有 `sessions/agents/tools` 封装尚未接入业务。
 - [ ] 在旧执行路径完全下线后收敛统一 journal，隔离冻结 v1–v6 reader，并完成 drain → 重启恢复验收后撤除 ABI 升级分支；宿主文案断言须等上游完整来源语义。

@@ -4,6 +4,14 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构私人 Dreaming 与 Host 模型调用链迁移（2026-12-03）
+
+- `core/maintenance/dream-inputs.js` 从固定 Git cut 选择私人来源，复用 transcript 原始/归档归属认证，保持 pending 前缀、UTF-8 整行预算、inbox 优先、失败不推进及域回合排除；`core/maintenance/dream.js` 提供提示、预算/删除依据验证、失败知识回滚和报告/checkpoint 发布。
+- headless run/tick/dream 共用 Node 模型生命周期、guard/render 与提交。私人 Dreaming 可选 push 保留准备/复核 upstream、超时、凭据脱敏和本地成功语义；Git 子进程继承仓库锁。删除 `bin/mbot-headless.sh`、`bin/dream-source.mjs`、`lib/{run,dream,ops,shell-permit}.sh`，测试及观察入口不再依赖这些旧实现。
+- Host 直调模型核心，按操作固定环境/数据身份，持有独立 AbortController 和 drain 记录，卸载等模型与审计收尾。sleep 的合法 Dreaming 只在 Runtime 捕获的精确 journal/权限及原 cutoff HEAD 匹配时通过；普通 CLI 不具备该检查函数，sleeping 状态仍拒绝 Dreaming，不放开额外域 reserved。
+- **Node 24.9.0 验证**：完整 `npm test` 通过（354 项 Node：353 通过、1 真实模型跳过、0 失败；Bash 64/64），四类安装全部通过（`/tmp/mbot-plugin-install.2JkTia`）。最终环境快照/cutoff 检查后 Host 配置/卸载和 sleep Dreaming 专项 3/3 通过；Dreaming 11/11 与 ops 14/14 通过；`git diff --check` 通过。
+- 初次 core/plugin 专项曾被 PID 874414 的全进程检查拒绝，事后确认该 PID 已不存在；变更后的完整回归通过，不将独立新夹具视作原失败现场恢复。日志 `/tmp/mbot-dream-core-plugin-test.log`、`/tmp/mbot-node-dream-full249.log`、`/tmp/mbot-node-dream-final-host249.log` 保留。域维护/手动 compact 的旧桥、统一 Conversation/journal 和真实历史仓库验收仍在 TODO。
+
 ### 核心重构 headless run/tick 调用链迁移（2026-12-03）
 
 - 新增 `core/headless/run.js`，CLI run/tick 直接执行 Node 仓库锁、grants/任务选择、固定 boot、官方 DSH headless CLI、超时/进程组收尾、guard/render、原始日志保留、审计提交及故障计数；数据许可不得回退为独立 run。进程组只作生命周期清理，不代表未知写者或文件访问隔离。

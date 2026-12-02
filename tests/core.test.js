@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs'
+import { selectDreamInputs } from '../core/maintenance/dream-inputs.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, writeFile, rm, symlink, mkdir } from 'node:fs/promises'
@@ -776,9 +778,11 @@ test('transcript archiving preserves domain exclusion and private Dreaming consu
   assert.equal(transcriptVisibility(ws, archive.commit, `${archivedBase}/${names.domain}`), 'domain')
   const scratch = join(dir, 'dream-scratch'); await mkdir(scratch)
   await writeFile(join(scratch, 'prompt'), '')
-  const run = () => execFileSync('bash', ['-euc', 'source "$MBOT_ROOT/lib/config.sh"; source "$MBOT_ROOT/lib/guard.sh"; source "$MBOT_ROOT/lib/dream.sh"; mbot_dream_inputs'], {
-    env: { ...env, MBOT_ROOT: root, MBOT_WS: ws, MBOT_BASE: git('rev-parse', 'HEAD'), MBOT_SCRATCH: scratch, MBOT_DREAM_MAX_BYTES: '64000' }, encoding: 'utf8',
-  })
+  const run = () => {
+    const result = selectDreamInputs(ws, git('rev-parse', 'HEAD'), 64000)
+    writeFileSync(join(scratch, 'checkpoint.json'), JSON.stringify(result.checkpoint))
+    writeFileSync(join(scratch, 'prompt'), result.prompt)
+  }
   run()
   const checkpoint = JSON.parse(await readFile(join(scratch, 'checkpoint.json'), 'utf8'))
   assert.deepEqual(checkpoint.processed.map(item => [item.path, item.offset]), [[`${archivedBase}/${names.pending}`, 11], [`${archivedBase}/${unseen}`, 0]])

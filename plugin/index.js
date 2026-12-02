@@ -1,7 +1,7 @@
 import { Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { mkdir, realpath, rm } from 'node:fs/promises'
+import { mkdir, readFile, realpath, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -17,6 +17,7 @@ import { MBotManagement } from './management.js'
 import { initWorkspaceLocked, loadWorkspace, renderBootContext } from '../core/workspace/index.js'
 import { lintWorkspace } from '../core/workspace/lint.js'
 import { executeBotctlInProcess } from '../core/transaction/botctl-exec.js'
+import { runHeadless } from '../core/headless/run.js'
 import { HostWriteProxy } from '../core/transaction/write-proxy.js'
 import { readConversationView, inspectConversationView as inspectViewObject } from './conversation-view.js'
 
@@ -39,6 +40,7 @@ export class MBotService extends Service {
     this.ownerContext = ctx
     this.initializing = Promise.resolve()
     this.active = new Set()
+    this.coreOperations = new Set()
     this.leases = new Set()
     this.writeProxy = new HostWriteProxy({ frameworkRoot: packageRoot })
     this.proxyDir = null
@@ -46,6 +48,8 @@ export class MBotService extends Service {
     this.closed = false
     ctx.effect(() => async () => {
       this.closed = true
+      for (const operation of this.coreOperations) operation.controller.abort(new Error('MBot Host disposed'))
+      await Promise.allSettled([...this.coreOperations].map(operation => operation.done))
       await Promise.allSettled([...this.leases].map(lease => lease.cancel('MBot plugin disposed')))
       await this.writeProxy.close()
       if (this.proxyDir) await rm(this.proxyDir, { recursive: true, force: true }).catch(() => {})
@@ -312,6 +316,42 @@ export class MBotService extends Service {
     options = { ...options }
     options.signal?.throwIfAborted()
     const workspace = this.workspace(options)
+    if (program === 'mbot' && ['run', 'tick', 'dream'].includes(args[0]) && !options.forceSubprocess) {
+      if (options.permit) throw new Error('Managed data permit cannot invoke standalone models')
+      const headlessEnv = { ...process.env }
+      let bot = 'chief', request, task = '', tick = args[0] === 'tick', dream = args[0] === 'dream'
+      const rest = args.slice(1)
+      if (tick || dream) {
+        if (rest.length) throw new Error(`usage: mbot ${args[0]}`)
+        request = dream ? 'Consolidate memory from selected inputs' : (await readFile(join(packageRoot, 'prompts/tick.md'), 'utf8')).replace(/\n+$/u, '')
+        if (dream) bot = 'dream'
+      } else {
+        if (!rest.length) throw new Error('usage: mbot run [bot] "request" [--task id]')
+        if (rest.length === 1 || rest[1] === '--task') request = rest.shift()
+        else { bot = rest.shift(); request = rest.shift() }
+        if (!(rest.length === 0 || rest.length === 2 && rest[0] === '--task')) throw new Error('usage: mbot run [bot] "request" [--task id]')
+        task = rest[1] || ''
+        if (!request.trim()) throw new Error('request must not be empty')
+      }
+      if (this.closed) throw new Error('mbot plugin is disposed')
+      options.signal?.throwIfAborted()
+      const controller = new AbortController(), operation = { controller, done: null }
+      const abort = () => controller.abort(options.signal.reason)
+      options.signal?.addEventListener('abort', abort, { once: true })
+      if (options.signal?.aborted) abort()
+      this.coreOperations.add(operation)
+      try {
+        operation.done = runHeadless({ cliWorkspace: workspace || undefined, frameworkRoot: packageRoot, bot, request, task, tick, dream,
+          env: headlessEnv, signal: controller.signal, maintenanceCheck: options.maintenanceCheck })
+        const result = await operation.done
+        options.signal?.throwIfAborted()
+        const output = Buffer.from(await redact(result.stdout, workspace))
+        return { ...result, stdout: output.subarray(Math.max(0, output.length - 128000)).toString('utf8'), stderr: '', truncated: output.length > 128000 }
+      } catch (error) {
+        if (options.signal?.aborted) throw options.signal.reason ?? error
+        return { exitCode: 1, stdout: '', stderr: await redact(`mbot: ${error.message}\n`, workspace), truncated: false }
+      } finally { options.signal?.removeEventListener('abort', abort); this.coreOperations.delete(operation) }
+    }
     if (program === 'mbot' && args[0] === 'init' && !options.forceSubprocess) {
       if (options.permit || args.length > 2) throw new Error('Invalid initialization request')
       try {

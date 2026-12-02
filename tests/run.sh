@@ -27,7 +27,7 @@ clean() { [[ -z $(git -C "$ws" status --porcelain) ]]; }
 head_id() { git -C "$ws" rev-parse HEAD; }
 
 node --check "$repo/bin/mbot"
-for file in "$repo/bin/mbot-headless.sh" "$repo/install.sh" "$repo/lib/"*.sh; do bash -n "$file"; done
+for file in "$repo/install.sh" "$repo/lib/"*.sh; do bash -n "$file"; done
 node --check "$repo/bin/botctl"
 "$mbot" --help >/dev/null
 "$botctl" --help >/dev/null

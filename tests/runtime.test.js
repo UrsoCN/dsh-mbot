@@ -5571,6 +5571,24 @@ test('overview reports actual Runtime compaction settings and the same config pr
   assert.match(badOverview.configError, /positive integer/u)
 })
 
+test('sleep runs private Node Dreaming under its own exact journal and public dream stays blocked while sleeping', { timeout: 30000 }, async t => {
+  const { ctx, ws, bot, agent } = await app(t, () => response('unused'), { main: true, persistence: true })
+  const keys = ['MBOT_DSH', 'MBOT_FAKE_MODE', 'MBOT_FAKE_ARTIFACTS'], saved = Object.fromEntries(keys.map(key => [key, process.env[key]]))
+  t.after(() => { for (const key of keys) { if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key] } })
+  process.env.MBOT_DSH = fileURLToPath(new URL('./fake-dsh', import.meta.url))
+  process.env.MBOT_FAKE_MODE = 'dream-noop'
+  process.env.MBOT_FAKE_ARTIFACTS = join(root, `sleep-dream-probes-${++sequence}`)
+  await writeFile(join(ws, 'inbox/sleep.md'), 'private candidate\n')
+  git(ws, 'add', 'inbox/sleep.md'); git(ws, 'commit', '-m', 'human: sleep Dreaming fixture')
+  const before = git(ws, 'rev-parse', 'HEAD')
+  const result = await ctx.mbotRuntime.sleep(bot.botId)
+  assert.equal(result.dreamSkipped, false)
+  assert.notEqual(result.dreamCommit, before)
+  assert.equal(result.sessionId, agent.id)
+  assert.equal((await ctx.mbot.execute('mbot', ['dream'], { botId: bot.botId })).exitCode, 1)
+  assert.equal((await ctx.mbotRuntime.wake(bot.botId)).wasSleeping, true)
+})
+
 test('sleep/wake blocks turns while retaining native Inbox, persists across journal, recovers interrupted Dreaming, and reports overview', { timeout: 30000 }, async t => {
   const { ctx, ws, bot, agent, requests } = await app(t, () => response('awake reply'), { main: true, persistence: true })
   const originalSessionId = agent.id
