@@ -4,6 +4,12 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构 Actor 调用链进程内化（2026-12-02）
+
+- 将 Actor 数据许可、固定任务快照、事件追加/fsync、原生完成 seal、撤销与最终 ledger 基线同步迁入 `core/transaction/actor.js`；Host 通过 `plugin/actor-control.js` 注入原生 ownership 与 Worker 事件证明，核心不导入 DSH/Cordis。
+- `bin/mbot-turn` 的 Actor 控制与 finalization、`bin/botctl-core.mjs` 的委派 boot 直接调用核心，消除这些路径上的 Node helper 子进程。`bin/turn-actor.mjs` 保留为薄兼容 CLI，继续支持历史脚本与 benchmark；写者扫描、headless 许可及其他 helper 尚未下线。
+- 验证：类型检查及串行 Node 回归通过（348 项，347 通过、1 项真实模型跳过）；最终错误脱敏调整后 Actor/Worker 专项 39/39 通过。Bash 回归 64/64 及 tarball/source/git/web-tarball 四类安装全部通过（`/tmp/mbot-plugin-install.MY8NLv`）；`git diff --check` 通过。
+
 ### 核心重构调用链迁移第二阶段（A）：HostWriteProxy 接入受管回合与纯 Node bin/botctl（2026-12-02）
 
 - **`HostWriteProxy` 接入生产回合与委派 Actor**：

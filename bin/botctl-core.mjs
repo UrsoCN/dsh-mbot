@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Pure Node CLI dispatcher for botctl data commands and shared core operations.
 // Also serves as a temporary data-only bridge for remaining Bash callers.
-import { spawnSync } from 'node:child_process'
+import { runActorControl } from '../plugin/actor-control.js'
 import { readFileSync, fstatSync, lstatSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -31,20 +31,11 @@ function checkActor(env, actor) {
   }
 }
 
-function runWorkerBoot(workspace) {
+async function runWorkerBoot(workspace, env) {
   const ledgerPath = safeRepoPathSync(workspace, '.mbot/runs/active-turn.json')
   const ledger = JSON.parse(readFileSync(ledgerPath, 'utf8'))
   if (typeof ledger.scratch !== 'string' || !ledger.scratch) throw new Error('invalid delegated actor ledger')
-  const child = spawnSync(process.execPath, [join(packageRoot, 'bin/turn-actor.mjs'), '--context', ledger.scratch, workspace], {
-    encoding: 'utf8',
-    env: process.env,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  if (child.status !== 0) {
-    if (child.stderr) process.stderr.write(child.stderr)
-    process.exit(child.status ?? 1)
-  }
-  const snapshot = JSON.parse(child.stdout)
+  const snapshot = await runActorControl({ scratch: ledger.scratch, workspace, mode: 'context', env })
   const items = [
     [`bots/${snapshot.role}/SOUL.md`, snapshot.soul],
     ['MEMORY.md', snapshot.memory],
@@ -59,7 +50,7 @@ function runWorkerBoot(workspace) {
   process.stdout.write(out)
 }
 
-function runCommand(workspace, config, argv, env) {
+async function runCommand(workspace, config, argv, env) {
   const [command, ...rest] = argv
   const inRun = isDefined(env, 'MBOT_RUN_ID')
   const runId = env.MBOT_RUN_ID || 'human'
@@ -73,7 +64,7 @@ function runCommand(workspace, config, argv, env) {
       validateRole(workspace, bot)
       if (bot === 'human') throw new Error('boot requires a bot role')
       if (isDefined(env, 'MBOT_ACTOR_ID')) {
-        runWorkerBoot(workspace)
+        await runWorkerBoot(workspace, env)
         return
       }
       let baseHead = ''

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Host-only NDJSON transaction bridge. One process owns the Bot lock throughout a turn.
+import { runActorControl } from '../plugin/actor-control.js'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
@@ -77,12 +78,19 @@ const hooks = {
     return readKnowledge(workspace, commit, role)
   },
 
-  handleActorFrame(scratch, workspace, frameLine) {
-    return execHelper('bin/turn-actor.mjs', [scratch, workspace], frameLine)
+  async handleActorFrame(scratch, workspace, frameLine) {
+    let request
+    try {
+      request = JSON.parse(frameLine)
+      return JSON.stringify(await runActorControl({ scratch, workspace, request })) + '\n'
+    } catch (error) {
+      const message = error.code || error instanceof SyntaxError ? 'Actor inputs are unavailable or invalid' : error.message
+      return JSON.stringify({ kind: 'actor-error', requestId: request?.requestId, error: message }) + '\n'
+    }
   },
 
   prepareActorFinalization(scratch, workspace) {
-    execHelper('bin/turn-actor.mjs', ['--prepare-finalization', scratch, workspace])
+    return runActorControl({ scratch, workspace, mode: 'prepare-finalization' })
   },
 
   checkDomainGuard(scratch, workspace, rel, eventsFile) {
