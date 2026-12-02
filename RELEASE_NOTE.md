@@ -4,6 +4,12 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构固定上下文投影迁移（2026-12-03）
+
+- `core/conversation/context.js` 承接私人/域/Worker 的固定提示段与 turn 来源元数据投影；主回合提示提供者、域提示投影/校验、系统上下文退役均复用该实现，核心不导入 DSH/Cordis。
+- 保持提示正文、域文档/知识逐项核验、内存标签转义和私人/域发送者字段语义；Host 继续持有原生消息生成、来源/工具声明/历史 surface 校验及普通请求不可改写边界。这里只完成固定投影迁移，原生上下文编排与维护算法合流仍待完成。
+- **Node 24.9.0 验证**：类型检查、四类安装（`/tmp/mbot-plugin-install.MMHQZF`）和 `git diff --check` 通过；上下文/域/Worker 专项 149 项中 148 通过、1 因 Cannot inspect possible writer pid 1334143 拒绝。事后核验该 PID 已不存在，独立新夹具的竞争子写者恢复专项 1/1 通过；这不证明原失败现场已恢复，生产检查未放宽。日志 `/tmp/mbot-context-core-target249.log` 与 `/tmp/mbot-context-core-recovery249.log` 保留。
+
 ### 核心重构统一工具调用生命周期（2026-12-03）
 
 - `plugin/conversation-tools.js` 合流私人、隔离域与 Worker 的原生注册、固定目标/参数捕获、审批、执行和结果处理；`core/conversation/tools.js` 提供固定 argv 投影与输出格式，`plugin/tool-definitions.js` 保留既有原生 schema 声明。旧 tools/domain-tools 为兼容导出入口，不再维护平行执行算法。
