@@ -144,8 +144,8 @@
 | `lib/turn-outcome.jq` | **首批已迁移并删除** | `core/transaction/outcome.js` + `plugin/dsh-adapter/turn-outcome.js` |
 | `lib/dream.sh` | **重写后删除** | `core/maintenance/dream.js` |
 | `lib/run.sh`, `lib/schedule.sh` | **重写后删除** | `core/headless/`（仅保留独立 headless 调 `dsh --profile headless`） |
-| `lib/permit.sh`, `lib/shell-permit.sh` | **废弃删除** | 由内存 lease + Host IPC 写代理替代 |
-| `bin/botctl`, `bin/mbot` | **改写为纯 Node** | 薄 CLI 入口，直接 `import` `core/` 或走 IPC |
+| `lib/permit.sh`, `lib/shell-permit.sh` | **可清理删除（`HostWriteProxy` 已接管受管回合写入，待清理旧引用的下一阶段移除）** | 由内存 lease + Host `HostWriteProxy` 代理替代 |
+| `bin/botctl`, `bin/mbot` | **`bin/botctl` 已改写为纯 Node**；`bin/mbot` 待迁 | 薄 CLI 入口，`bin/botctl` 直接 `import` `core/` 或走 `HostWriteProxy` socket |
 | `bin/mbot-turn`, `bin/mbot-maintenance`, `bin/turn-*.mjs`, `bin/context-checkpoint.mjs`, `bin/conversation-view.mjs`, `bin/domain-maintenance.mjs`, `bin/dream-source.mjs` | **全部吸收后删除** | 原本全是 Bash 反向调 Node 的胶水脚本，迁入 `core/` 后不再需要独立子进程入口 |
 | `bin/botctl-migrate.mjs`, `plugin/readonly-migration.js` | **归档或移至独立工具** | 仅服务历史只读旧 Host 迁移，不留在主干运行时 |
 | `plugin/context*.js` + `plugin/domain-context.js` + `plugin/domain-view.js` + `plugin/domain-budget.js` | **合并精简** | `core/conversation/` + `plugin/runtime/prompt.js` |
@@ -172,11 +172,11 @@
 
 **本阶段不要求删除仍被事务依赖的全部 Bash**；原有事务与双锁继续生效，下一步进入 Phase 2 的仓库互斥原型与 Node 事务核。
 
-### Phase 2 · 事务核与 Host 写代理（部分接入）
+### Phase 2 · 事务核与 Host 写代理（已接入主路径，待清理旧辅助文件）
 
-- 已复用仓库互斥、脱敏/哈希、Git batch、持久状态与回执证明；常规 Host `botctl`、视图检查、checkpoint 恢复和审计证明核验已在进程内执行。仓库锁由 Node 持有描述符，实际 Git 子进程继承；CLI 的 Bash → Node → Git 边界也须保留描述符。
-- `HostWriteProxy` 已有代次、幂等、撤销与 socket 原型测试，但 `MBotService` 仅创建/关闭代理，实际回合尚未签发 lease 或转交请求。
-- `bin/mbot-turn` 与中断恢复已改写为纯 Node 调用 `core/transaction/{turn-engine,guard,render}.js`，消除 `jq-1.6` 空字符匹配限制并删除 `lib/turn.sh` 与 `lib/turn-recovery.sh`；`lib/guard.sh`、`lib/render.sh` 暂留服务独立 `lib/run.sh`/`lib/dream.sh`，待 `HostWriteProxy` 接管运行内 CLI 写入后再一并清理 `lib/permit.sh`、`lib/shell-permit.sh` 与 `bin/turn-writers.mjs`。
+- 已复用仓库互斥、脱敏/哈希、Git batch、持久状态与回执证明；常规 Host `botctl`、视图检查、checkpoint 恢复和审计证明核验已在进程内执行。仓库锁由 Node 持有描述符，实际 Git 子进程继承；CLI 的 Node → Git 边界也须保留描述符。
+- `HostWriteProxy` 已接入实际受管回合与委派 Actor 生命周期：`openTurn` 按需启动私有 `turn-proxy.sock` 并签发 turn/actor lease，`MBotService.execute` 与纯 Node `bin/botctl`（经 `DSH_MBOT_PROXY_SOCK` / `DSH_MBOT_HOST_GEN` / `DSH_MBOT_REQUEST_ID`）通过代理串行执行受管数据操作（含 `signal` 中断传播、`requestId` 幂等、domain executor 与失效代次拒绝，禁止回退直接写盘），并在 `finish` / `actor.close` 前完成撤销与 drain；离线人类及独立 headless CLI 继续经由同一套 `flock` 在 `core/` 执行。
+- `bin/mbot-turn` 与中断恢复已改写为纯 Node 调用 `core/transaction/{turn-engine,guard,render}.js`，消除 `jq-1.6` 空字符匹配限制并删除 `lib/turn.sh` 与 `lib/turn-recovery.sh`；下一步清理不再被受管主路径使用的 `lib/permit.sh`、`lib/shell-permit.sh`、`bin/turn-writers.mjs` 及其余 `bin/turn-*.mjs` helper。
 
 ### Phase 3 · 统一 Conversation 与维护（尚未合流）
 

@@ -1,10 +1,11 @@
 import { Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { realpath } from 'node:fs/promises'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { mkdir, realpath, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { redact } from './redact.js'
+import { redact, redactValue } from './redact.js'
 import { BotRegistry, BotRegistrySchema, emptyRegistry, findBot, registration, revise, uniqueName, registryTransition } from './instances.js'
 import { openTurn } from './turn.js'
 import { nativeBindingAvailable, provisionBinding, resolveBinding, sessionResult } from './binding.js'
@@ -40,15 +41,35 @@ export class MBotService extends Service {
     this.active = new Set()
     this.leases = new Set()
     this.writeProxy = new HostWriteProxy({ frameworkRoot: packageRoot })
+    this.proxyDir = null
+    this.proxyStartup = null
     this.closed = false
     ctx.effect(() => async () => {
       this.closed = true
       await Promise.allSettled([...this.leases].map(lease => lease.cancel('MBot plugin disposed')))
       await this.writeProxy.close()
+      if (this.proxyDir) await rm(this.proxyDir, { recursive: true, force: true }).catch(() => {})
       await this.initializing
       for (const child of this.active) child.terminate()
       await Promise.allSettled([...this.active].map(child => child.waitForExit()))
     })
+  }
+
+  async ensureWriteProxy() {
+    if (this.closed) throw new Error('mbot plugin is disposed')
+    if (this.writeProxy.socketPath) return this.writeProxy.socketPath
+    this.proxyStartup ??= (async () => {
+      const dir = `/tmp/mbot-proxy-${process.pid}-${randomBytes(6).toString('hex')}`
+      await mkdir(dir, { recursive: true, mode: 0o700 })
+      this.proxyDir = dir
+      return this.writeProxy.listen(dir)
+    })()
+    try {
+      return await this.proxyStartup
+    } catch (error) {
+      this.proxyStartup = null
+      throw error
+    }
   }
 
   /** Capture live configuration once so an edit cannot redirect an in-flight operation. */
@@ -295,6 +316,37 @@ export class MBotService extends Service {
       if (options.permit) {
         if (typeof options.permit.runId !== 'string' || !/^[0-9A-Za-z-]+$/u.test(options.permit.runId)
           || !/^[a-f0-9]{64}$/u.test(options.permit.token)) throw new Error('Invalid managed data permit')
+        if (this.writeProxy && !this.writeProxy.closed && this.writeProxy.hasLease(options.permit.token)) {
+          const secrets = [...new Set([options.permit.token, ...(options.redactSecrets ?? [])])]
+          try {
+            const res = await this.writeProxy.execute({
+              hostGeneration: this.writeProxy.hostGeneration,
+              token: options.permit.token,
+              runId: options.permit.runId,
+              requestId: randomUUID(),
+              command: args[0] ?? '',
+              args: args.slice(1),
+              ...(options.input !== undefined ? { input: options.input } : {}),
+            }, { signal: options.signal })
+            options.signal?.throwIfAborted()
+            return {
+              exitCode: 0,
+              stdout: await redactValue(res.stdout ?? '', workspace, secrets),
+              stderr: '',
+              truncated: false,
+            }
+          } catch (error) {
+            if (options.signal?.aborted) throw options.signal.reason ?? error
+            const msg = error?.message ?? String(error)
+            const formatted = /^(?:BOARD\.md:|mbot: )/u.test(msg) ? `${msg}\n` : `mbot: ${msg}\n`
+            return {
+              exitCode: 1,
+              stdout: '',
+              stderr: await redactValue(formatted, workspace, secrets),
+              truncated: false,
+            }
+          }
+        }
       }
       const inProc = await executeBotctlInProcess({
         workspace,

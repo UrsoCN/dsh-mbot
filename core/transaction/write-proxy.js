@@ -6,11 +6,11 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { createConnection, createServer } from 'node:net'
 import { chmod, lstat, mkdir, unlink } from 'node:fs/promises'
-import { join } from 'node:path'
-import { addBoardTask, appendRememberCandidate, appendTaskResult, setBoardTask, showBoard, showTask } from '../board/index.js'
-import { loadWorkspace, renderBootContext } from '../workspace/index.js'
-import { lintWorkspace } from '../workspace/lint.js'
+import { dirname, join } from 'node:path'
+import { withRepoLock } from '../repo/lock.js'
+import { loadWorkspace } from '../workspace/index.js'
 import { redact, redactValue } from '../workspace/redact.js'
+import { checkActorCommandScope, isReadOnlyCommand, runCoreBotctlCommand, verifyPermit } from './botctl-exec.js'
 
 export const proxyProtocolVersion = 1
 const MAX_FRAME_BYTES = 1024 * 1024
@@ -51,9 +51,26 @@ export class HostWriteProxy {
   get socketPath() { return this.#socketPath }
 
   /** Register a revocable write lease for an active managed turn or delegated actor. */
-  issueLease({ workspace, runId, role, baseHead, taskId = null, mode = 'private', allowedCommands = null }) {
+  issueLease({
+    workspace,
+    runId,
+    role,
+    baseHead,
+    token = randomBytes(32).toString('hex'),
+    expiresAt = null,
+    taskId = null,
+    actorId = null,
+    actorSnapshot = null,
+    mode = 'private',
+    allowedCommands = null,
+    requireActiveTurn = false,
+    domainExecutor = null,
+    secrets = [],
+  }) {
     if (this.#closed) throw new Error('Host write proxy is closed')
-    const token = randomBytes(32).toString('hex')
+    if (typeof token !== 'string' || !/^[a-f0-9]{64}$/u.test(token)) {
+      throw new Error('Invalid write proxy lease token')
+    }
     const lease = {
       token,
       hostGeneration: this.hostGeneration,
@@ -61,9 +78,15 @@ export class HostWriteProxy {
       runId,
       role,
       baseHead: baseHead ?? null,
+      expiresAt,
       taskId,
+      actorId,
+      actorSnapshot,
       mode,
       allowedCommands: allowedCommands ? new Set(allowedCommands) : null,
+      requireActiveTurn: Boolean(requireActiveTurn),
+      domainExecutor,
+      secrets: [...new Set([token, ...secrets])],
       revoked: false,
       inFlight: new Set(),
       receipts: new Map(), // requestId -> { fingerprint, promise }
@@ -78,6 +101,13 @@ export class HostWriteProxy {
       revoke: () => this.revokeLease(token),
       isRevoked: () => lease.revoked,
     })
+  }
+
+  hasLease(token) {
+    const lease = this.#leases.get(token)
+    if (!lease || lease.revoked) return false
+    if (typeof lease.expiresAt === 'number' && lease.expiresAt <= Date.now()) return false
+    return true
   }
 
   /**
@@ -98,7 +128,7 @@ export class HostWriteProxy {
    * Execute a single data command through the Host proxy.
    * Enforces hostGeneration, active lease, idempotency by requestId, and per-workspace serialization.
    */
-  async execute(request, { executor } = {}) {
+  async execute(request, { executor, signal } = {}) {
     if (this.#closed) {
       const err = new Error('Host write proxy is closed')
       err.code = 'PROXY_CLOSED'
@@ -116,6 +146,11 @@ export class HostWriteProxy {
       err.code = 'LEASE_REVOKED'
       throw err
     }
+    if (typeof lease.expiresAt === 'number' && lease.expiresAt <= Date.now()) {
+      const err = new Error('Managed write lease is stale or expired')
+      err.code = 'LEASE_EXPIRED'
+      throw err
+    }
     if (typeof requestId !== 'string' || !requestId || requestId.length > 128 || /[\0\r\n]/u.test(requestId)) {
       const err = new Error('Invalid proxy requestId')
       err.code = 'INVALID_REQUEST'
@@ -131,6 +166,7 @@ export class HostWriteProxy {
       err.code = 'SCOPE_DENIED'
       throw err
     }
+    signal?.throwIfAborted()
 
     const fingerprint = hashRequest(command, args, input)
     const prior = lease.receipts.get(requestId)
@@ -146,8 +182,13 @@ export class HostWriteProxy {
     // Reserve acceptance synchronously before yielding so revokeLease() drains this operation.
     const previous = this.#queues.get(lease.workspace) ?? Promise.resolve()
     const run = previous.catch(() => {}).then(async () => {
-      if (executor) return executor({ lease, command, args, input })
-      return this.#runCoreCommand(lease, command, args, input)
+      signal?.throwIfAborted()
+      if (executor) return executor({ lease, command, args, input, signal })
+      if (lease.mode === 'domain') {
+        if (lease.domainExecutor) return lease.domainExecutor({ lease, command, args, input, signal })
+        throw new Error('Operation is outside the domain data scope')
+      }
+      return this.#runCoreCommand(lease, command, args, input, { signal })
     })
 
     lease.inFlight.add(run)
@@ -157,86 +198,47 @@ export class HostWriteProxy {
     const record = { fingerprint, promise: run }
     lease.receipts.set(requestId, record)
 
-    const cleanup = () => {
+    const cleanup = aborted => {
+      if (aborted && lease.receipts.get(requestId) === record) lease.receipts.delete(requestId)
       lease.inFlight.delete(run)
       this.#inFlight.delete(run)
       if (this.#queues.get(lease.workspace) === run) this.#queues.delete(lease.workspace)
     }
-    void run.then(cleanup, cleanup)
+    void run.then(() => cleanup(false), () => cleanup(Boolean(signal?.aborted)))
     return run
   }
 
-  #runCoreCommand(lease, command, args, input) {
-    const loaded = loadWorkspace({ cliWorkspace: lease.workspace, frameworkRoot: this.frameworkRoot, env: process.env })
-    const ws = loaded.workspace
-    const config = loaded.config
-
-    if (command === 'lint') {
-      if (args.length !== 0) throw new Error('usage: botctl lint')
-      const res = lintWorkspace(ws, config)
-      if (!res.ok) throw new Error(res.errors.join('\n'))
-      return { stdout: 'lint: OK\n' }
+  async #runCoreCommand(lease, command, args, input, { signal } = {}) {
+    if (!['boot', 'lint', 'board', 'task', 'remember'].includes(command)) {
+      throw new Error(`unknown command: ${command}`)
     }
-    if (command === 'boot') {
-      const [role, flag, taskId] = args
-      if (!role || (args.length !== 1 && !(args.length === 3 && flag === '--task'))) throw new Error('usage: botctl boot <bot> [--task id]')
-      return { stdout: renderBootContext(ws, role, { taskId, baseHead: lease.baseHead ?? undefined }) }
-    }
-    if (command === 'board') {
-      const [op, ...rest] = args
-      if (op === 'show') {
-        const status = rest.length === 2 && rest[0] === '--status' ? rest[1] : undefined
-        if (rest.length !== 0 && status === undefined) throw new Error('usage: botctl board show [--status state]')
-        return { stdout: showBoard(ws, { status }) }
+    const mutation = !isReadOnlyCommand(command, args)
+    return withRepoLock(lease.workspace, { kind: 'tool', nonBlocking: false, signal }, async () => {
+      signal?.throwIfAborted()
+      const loaded = loadWorkspace({ cliWorkspace: lease.workspace, frameworkRoot: this.frameworkRoot, env: process.env })
+      const ws = loaded.workspace
+      const config = loaded.config
+      let auth
+      if (lease.requireActiveTurn) {
+        auth = await verifyPermit(ws, { runId: lease.runId, token: lease.token }, mutation, process.env)
+      } else {
+        const actor = lease.actorId ? { actorId: lease.actorId, taskId: lease.taskId, role: lease.role } : null
+        auth = { inRun: true, runId: lease.runId, role: lease.role, actor, baseHead: lease.baseHead ?? '', ledger: null, hasPermit: true }
       }
-      if (op === 'add') {
-        if (!(rest.length === 1 || (rest.length === 3 && rest[1] === '--owner'))) throw new Error('usage: botctl board add "summary" [--owner bot]')
-        const id = addBoardTask(ws, { title: rest[0], owner: rest[2] ?? 'chief', boardMaxLines: config.MBOT_BOARD_MAX_LINES, inRun: true })
-        return { stdout: `${id}\n` }
-      }
-      if (op === 'set') {
-        if (rest.length < 2) throw new Error('usage: botctl board set <id> <state> [--owner bot] [--reason text]')
-        const [id, state, ...flags] = rest
-        let owner = '', reason = ''
-        for (let i = 0; i < flags.length; i += 2) {
-          if (i + 1 >= flags.length) throw new Error('option requires a value')
-          if (flags[i] === '--owner') owner = flags[i + 1]
-          else if (flags[i] === '--reason') reason = flags[i + 1]
-          else throw new Error(`unknown option: ${flags[i]}`)
-        }
-        const res = setBoardTask(ws, { id, state, owner, reason, actor: lease.role, runId: lease.runId, inRun: true })
-        return { stdout: res.changed ? `${res.id} ${res.state}\n` : `${res.id} unchanged\n` }
-      }
-      throw new Error('usage: botctl board show|add|set ...')
-    }
-    if (command === 'task') {
-      const [op, id, ...rest] = args
-      if (op === 'show' && id && rest.length === 0) return { stdout: showTask(ws, id) }
-      if (op === 'result' && id) {
-        const actor = rest.length === 2 && rest[0] === '--as' ? rest[1] : lease.role
-        if (rest.length !== 0 && !(rest.length === 2 && rest[0] === '--as')) throw new Error('usage: botctl task result <id> [--as bot]')
-        if (actor !== lease.role) throw new Error('author must match the managed role')
-        appendTaskResult(ws, { id, actor, runId: lease.runId, body: input ?? '', inRun: true })
-        return { stdout: `Recorded result for ${id}\n` }
-      }
-      throw new Error('usage: botctl task show|result <id>')
-    }
-    if (command === 'remember') {
-      const [fact, ...flags] = args
-      if (!fact) throw new Error('usage: botctl remember "fact" [--as bot] [--task id]')
-      let actor = lease.role, taskId = lease.taskId ?? ''
-      for (let i = 0; i < flags.length; i += 2) {
-        if (i + 1 >= flags.length) throw new Error('option requires a value')
-        if (flags[i] === '--as') actor = flags[i + 1]
-        else if (flags[i] === '--task') taskId = flags[i + 1]
-        else throw new Error(`unknown option: ${flags[i]}`)
-      }
-      if (actor !== lease.role) throw new Error('author must match the managed role')
-      if (lease.taskId && taskId !== lease.taskId) throw new Error('candidate task must match the delegated task')
-      const rel = appendRememberCandidate(ws, { fact, actor, taskId, runId: lease.runId, inRun: true })
-      return { stdout: `Remembered in ${rel}\n` }
-    }
-    throw new Error(`unknown command: ${command}`)
+      checkActorCommandScope(ws, auth.actor, command, args)
+      const stdout = runCoreBotctlCommand({
+        workspace: ws,
+        config,
+        command,
+        args,
+        input,
+        auth,
+        baseHead: lease.baseHead ?? auth.baseHead ?? '',
+        env: process.env,
+        actorSnapshot: lease.actorSnapshot,
+      })
+      return { stdout }
+    })
   }
 
   /** Start private Unix socket listener for in-turn CLI forwarding (separate from owner IPC). */
@@ -282,22 +284,25 @@ export class HostWriteProxy {
   async #handleFrame(socket, raw) {
     let requestId = null
     let workspace = ''
+    let secrets = []
     try {
       const frame = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw))
       requestId = typeof frame?.requestId === 'string' ? frame.requestId : null
       if (frame?.schemaVersion !== proxyProtocolVersion) throw new Error('Unsupported write proxy protocol version')
       const lease = this.#leases.get(frame.token)
       workspace = lease?.workspace ?? ''
+      secrets = lease?.secrets ?? (typeof frame?.token === 'string' ? [frame.token] : [])
       const value = await this.execute(frame)
-      const safe = await redactValue({ schemaVersion: proxyProtocolVersion, ok: true, requestId, hostGeneration: this.hostGeneration, value }, workspace)
+      const safe = await redactValue({ schemaVersion: proxyProtocolVersion, ok: true, requestId, hostGeneration: this.hostGeneration, value }, workspace, secrets)
       if (!socket.destroyed) socket.end(JSON.stringify(safe) + '\n')
     } catch (error) {
+      const msg = await redactValue(error.message ?? String(error), workspace, secrets)
       const safe = {
         schemaVersion: proxyProtocolVersion,
         ok: false,
         requestId,
         hostGeneration: this.hostGeneration,
-        error: { code: error.code ?? 'PROXY_ERROR', message: await redact(error.message ?? String(error), workspace) },
+        error: { code: error.code ?? 'PROXY_ERROR', message: msg },
       }
       if (!socket.destroyed) socket.end(JSON.stringify(safe) + '\n')
     }
@@ -322,6 +327,7 @@ export class HostWriteProxy {
 
 /** Client helper for CLI processes forwarding a managed data command to HostWriteProxy. */
 export async function sendProxyRequest(socketPath, payload, { timeoutMs = 15000 } = {}) {
+  await verifyPrivateSocket(dirname(socketPath), 'directory')
   await verifyPrivateSocket(socketPath, 'socket')
   const frame = Buffer.from(JSON.stringify({ schemaVersion: proxyProtocolVersion, ...payload }) + '\n')
   if (frame.length > MAX_FRAME_BYTES) throw new Error('Write proxy request exceeds frame limit')

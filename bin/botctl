@@ -1,59 +1,166 @@
-#!/usr/bin/env bash
-set -Eeuo pipefail
-shopt -s nullglob globstar
-MBOT_ROOT=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd -P)
-source "$MBOT_ROOT/lib/config.sh"
-source "$MBOT_ROOT/lib/shell-permit.sh"
-mbot_import_shell_permit
-source "$MBOT_ROOT/lib/ws.sh"
-source "$MBOT_ROOT/lib/lint.sh"
-source "$MBOT_ROOT/lib/permit.sh"
-if [[ ${1:-} == -C ]]; then
-  [[ $# -ge 2 && -n $2 ]] || { mbot_error '-C requires a directory'; exit 2; }
-  MBOT_CLI_WS=$2; shift 2
-fi
-case ${1:-} in
-  talk|receipt|runtime|stop|compact|sleep|wake|overview|bots|remove|removed|recover)
-    if [[ -v MBOT_CLI_WS ]]; then
-      printf '%s\n' 'mbot: Host commands use --bot and --profile, not -C' >&2
-      exit 2
-    fi
-    exec node "$MBOT_ROOT/bin/botctl-host.mjs" "$@" ;;
-esac
-for arg in "$@"; do
-  if [[ $arg == --help || $arg == -h ]]; then set -- --help; break; fi
-done
-case ${1:---help} in
-  migrate-readonly)
-    shift
-    [[ -n ${MBOT_CLI_WS:-} ]] || { mbot_error 'migrate-readonly requires an explicit -C data directory'; exit 2; }
-    exec node "$MBOT_ROOT/bin/botctl-migrate.mjs" --workspace "$MBOT_CLI_WS" "$@" ;;
-  -h|--help)
-    printf '%s\n' 'Usage: botctl [-C dir] boot <bot> [--task id]' \
-      '       botctl [-C dir] board show|add|set ...' \
-      '       botctl [-C dir] task show|result ...' \
-      '       botctl [-C dir] remember "fact" [--as bot] [--task id]' \
-      '       botctl [-C dir] lint' \
-      '       botctl talk|receipt|runtime|stop|compact|sleep|wake|overview|bots|remove|removed|recover --profile NAME ...' \
-      '       botctl -C dir migrate-readonly [--session-root dir] [--check]' \
-      '       botctl talk --help'
-    exit 0 ;;
-esac
-mbot_load_workspace
-if [[ ! -v MBOT_RUN_ID && ( ${1:-} == remember || ( ${1:-} == board && ${2:-} != show ) || ( ${1:-} == task && ${2:-} == result ) ) ]]; then
-  exec 8> "$(mbot_path .mbot/lock)"
-  flock -n 8 || { mbot_error 'a run is active; retry this human mutation after it finishes'; exit 1; }
-fi
-lock=$(mbot_path .mbot/botctl.lock)
-exec 9> "$lock"
-flock 9
-mutation=1
-if [[ ${1:-} == boot || ${1:-} == lint || ( ${1:-} == board && ${2:-} == show ) || ( ${1:-} == task && ${2:-} == show ) ]]; then mutation=0; fi
-mbot_check_permit "$mutation"
-mbot_check_command "$@"
-if [[ -v MBOT_DOMAIN_SCRATCH ]]; then
-  exec node "$MBOT_ROOT/bin/turn-domain.mjs" --command "$MBOT_DOMAIN_SCRATCH" "$MBOT_WS" "$@"
-fi
-if [[ -v MBOT_BOT ]]; then export MBOT_BOT; fi
-if [[ -v MBOT_ACTOR_ID ]]; then export MBOT_ACTOR_ID MBOT_ACTOR_TASK; fi
-exec node "$MBOT_ROOT/bin/botctl-core.mjs" --exec "$MBOT_WS" "$@"
+#!/usr/bin/env node
+import { spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { resolveCanonicalPath, safeRepoPathSync } from '../core/repo/index.js'
+import { executeBotctlInProcess } from '../core/transaction/botctl-exec.js'
+import { sendProxyRequest } from '../core/transaction/write-proxy.js'
+import { loadWorkspace } from '../core/workspace/index.js'
+import { hostActions } from '../plugin/ipc-protocol.js'
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)))
+const usage = [
+  'Usage: botctl [-C dir] boot <bot> [--task id]',
+  '       botctl [-C dir] board show|add|set ...',
+  '       botctl [-C dir] task show|result ...',
+  '       botctl [-C dir] remember "fact" [--as bot] [--task id]',
+  '       botctl [-C dir] lint',
+  '       botctl talk|receipt|runtime|stop|compact|sleep|wake|overview|bots|remove|removed|recover --profile NAME ...',
+  '       botctl -C dir migrate-readonly [--session-root dir] [--check]',
+  '       botctl talk --help',
+  '',
+].join('\n')
+
+const isDefined = (env, key) => Object.hasOwn(env, key) && env[key] !== undefined
+
+function fail(message, code = 1) {
+  const formatted = /^(?:BOARD\.md:|mbot: )/u.test(message) ? `${message}\n` : `mbot: ${message}\n`
+  process.stderr.write(formatted)
+  process.exit(code)
+}
+
+function importShellPermit(env) {
+  const keys = ['RUN_ID', 'PERMIT_TOKEN', 'WS']
+  const anyDsh = keys.some(k => isDefined(env, `DSH_MBOT_${k}`))
+  if (!anyDsh) return
+  if (!keys.every(k => isDefined(env, `DSH_MBOT_${k}`))) {
+    fail('incomplete managed shell identity')
+  }
+  for (const k of keys) {
+    const src = env[`DSH_MBOT_${k}`]
+    const dst = `MBOT_${k}`
+    if (isDefined(env, dst) && env[dst] !== src) {
+      fail('conflicting managed shell identity')
+    }
+    env[dst] = src
+  }
+}
+
+function readTaskInput(args) {
+  if (!(args[0] === 'task' && args[1] === 'result')) return undefined
+  if (process.stdin.isTTY) return undefined
+  return readFileSync(0, 'utf8')
+}
+
+async function main() {
+  const args = process.argv.slice(2)
+  let cliWs
+  if (args[0] === '-C') {
+    if (args.length < 2 || !args[1]) fail('-C requires a directory', 2)
+    cliWs = args[1]
+    args.splice(0, 2)
+  }
+
+  if (args.length > 0 && hostActions.includes(args[0])) {
+    if (cliWs !== undefined) {
+      process.stderr.write('mbot: Host commands use --bot and --profile, not -C\n')
+      process.exit(2)
+    }
+    await import('./botctl-host.mjs')
+    return
+  }
+
+  if (args.includes('--help') || args.includes('-h')) {
+    process.stdout.write(usage)
+    return
+  }
+
+  if (args[0] === 'migrate-readonly') {
+    if (!cliWs) fail('migrate-readonly requires an explicit -C data directory', 2)
+    const res = spawnSync(process.execPath, [join(root, 'bin/botctl-migrate.mjs'), '--workspace', cliWs, ...args.slice(1)], {
+      stdio: 'inherit',
+      env: process.env,
+    })
+    process.exit(res.status ?? 1)
+  }
+
+  if (args.length === 0) {
+    process.stdout.write(usage)
+    return
+  }
+
+  const env = { ...process.env }
+  importShellPermit(env)
+
+  const command = args[0]
+  if (!['boot', 'lint', 'board', 'task', 'remember', 'view'].includes(command)) {
+    fail(`unknown command: ${command} (use --help)`, 2)
+  }
+
+  if (isDefined(env, 'DSH_MBOT_PROXY_SOCK')) {
+    if (!isDefined(env, 'DSH_MBOT_HOST_GEN') || !isDefined(env, 'MBOT_RUN_ID')
+      || !isDefined(env, 'MBOT_PERMIT_TOKEN') || !isDefined(env, 'MBOT_WS')) {
+      fail('incomplete managed proxy identity')
+    }
+    if (cliWs !== undefined && realpathSync(resolveCanonicalPath(cliWs)) !== realpathSync(resolveCanonicalPath(env.MBOT_WS))) {
+      fail('workspace does not match managed proxy identity')
+    }
+    const input = readTaskInput(args)
+    const response = await sendProxyRequest(env.DSH_MBOT_PROXY_SOCK, {
+      hostGeneration: env.DSH_MBOT_HOST_GEN,
+      token: env.MBOT_PERMIT_TOKEN,
+      runId: env.MBOT_RUN_ID,
+      requestId: env.DSH_MBOT_REQUEST_ID || randomUUID(),
+      command,
+      args: args.slice(1),
+      ...(input !== undefined ? { input } : {}),
+    })
+    if (!response.ok) {
+      fail(response.error?.message || 'Host write proxy rejected request', 1)
+    }
+    if (response.value?.stdout) process.stdout.write(response.value.stdout)
+    return
+  }
+
+  const { workspace } = loadWorkspace({ cliWorkspace: cliWs, frameworkRoot: root, env })
+  const input = readTaskInput(args)
+  const permit = isDefined(env, 'MBOT_PERMIT_TOKEN')
+    ? { runId: env.MBOT_RUN_ID || '', token: env.MBOT_PERMIT_TOKEN }
+    : null
+
+  const result = await executeBotctlInProcess({
+    workspace,
+    args,
+    input,
+    permit,
+    frameworkRoot: root,
+    env,
+  })
+
+  if (!result) {
+    if (permit) {
+      const ledgerPath = safeRepoPathSync(workspace, '.mbot/runs/active-turn.json')
+      const info = lstatSync(ledgerPath)
+      if (!info.isFile() || info.isSymbolicLink() || info.uid !== process.getuid()) {
+        fail('Unsafe managed turn file')
+      }
+      const ledger = JSON.parse(readFileSync(ledgerPath, 'utf8'))
+      const res = spawnSync(process.execPath, [join(root, 'bin/turn-domain.mjs'), '--command', ledger.scratch, workspace, ...args], {
+        stdio: 'inherit',
+        env,
+      })
+      process.exit(res.status ?? 1)
+    }
+    fail(`unknown command: ${command} (use --help)`, 2)
+  }
+
+  if (result.stdout) process.stdout.write(result.stdout)
+  if (result.stderr) process.stderr.write(result.stderr)
+  process.exitCode = result.exitCode
+}
+
+await main().catch(error => {
+  fail(error?.message ?? String(error), 1)
+})

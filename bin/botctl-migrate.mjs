@@ -15,7 +15,7 @@ let recoveryWorkspace, recoveryToken
 async function main() {
   const args = process.argv.slice(2)
   if (args.includes('--help') || args.includes('-h')) { process.stdout.write(usage); return }
-  if (['MBOT_RUN_ID', 'DSH_MBOT_RUN_ID', 'MBOT_PERMIT_TOKEN', 'DSH_MBOT_PERMIT_TOKEN'].some(key => process.env[key] !== undefined)) throw new Error('Readonly migration is unavailable inside managed runs')
+  if (['MBOT_RUN_ID', 'DSH_MBOT_RUN_ID', 'MBOT_PERMIT_TOKEN', 'DSH_MBOT_PERMIT_TOKEN', 'DSH_MBOT_PROXY_SOCK', 'DSH_MBOT_HOST_GEN'].some(key => process.env[key] !== undefined)) throw new Error('Readonly migration is unavailable inside managed runs')
   const options = {}, flags = new Set(['--workspace', '--session-root', '--dsh', '--check'])
   while (args.length) {
     const flag = args.shift()

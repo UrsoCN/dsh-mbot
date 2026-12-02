@@ -84,6 +84,8 @@ export class MBotRuntime extends Service {
         DSH_MBOT_RUN_ID: { description: 'Managed Bot turn identity.' },
         DSH_MBOT_PERMIT_TOKEN: { description: 'Private data transaction permission; never include in output.' },
         DSH_MBOT_BOTCTL: { description: 'Bundled botctl executable for managed shell calls.' },
+        DSH_MBOT_PROXY_SOCK: { description: 'Host write-proxy Unix socket for managed shell calls.' },
+        DSH_MBOT_HOST_GEN: { description: 'Host generation identity bound to the active write proxy.' },
       }, resolve: exec => this.states.get(exec.agent)?.current?.lease?.shellEnvironment() ?? {} })
     })
     ctx.effect(() => () => this.close())

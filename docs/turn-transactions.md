@@ -19,7 +19,7 @@ ctx.mbot.beginTurn({botId, sessionId, turn, request, requestIds?, signal?, final
 
 随包 `bin/mbot-turn` 是 Host 专用 Node NDJSON 协议进程（由 `core/transaction/turn-engine.js` 驱动），持有数据仓库原有 `flock` 锁直至验收结束。它等待锁而不丢弃 DSH 可能已经 claim 的请求；取得锁后检查 PAUSED、干净工作树、角色/lint、Git 基准和控制路径，固定上下文快照。
 
-运行内调用携带 runId/token，按子进程传递 MBOT_RUN_ID、MBOT_PERMIT_TOKEN 和目录，不修改 Host 的全局 process.env。botctl 在自己的事务锁内检查活动状态、身份、token 与期限；缺失、过期或另一代 permit 不能写入。旧 headless run 在没有活动 turn 时仍使用原接口。活动/遗留 journal 存在时，legacy 模型调用及人类写入也不能绕过；人类只读查询仍可检查现场。
+运行内调用携带 runId/token，按子进程传递 MBOT_RUN_ID、MBOT_PERMIT_TOKEN 和目录，不修改 Host 的全局 process.env；受管回合另通过 Host `HostWriteProxy` 签发内存 lease 并暴露私有 Unix 端点（DSH_MBOT_PROXY_SOCK 与 DSH_MBOT_HOST_GEN）。纯 Node `bin/botctl` 在检测到受管代理环境时通过 Unix socket 将请求发送给 Host 代理（携带 DSH_MBOT_REQUEST_ID 支持幂等重试并严格禁止回退直接写盘），Host 内执行同样经 `MBotService.execute` 走 `HostWriteProxy` 与仓库 `botctl` 锁、活动状态/身份/token/作用域及取消信号检查；完成或关闭 Actor 前先撤销 lease 并 drain 在途请求，重启后失效的 hostGeneration 直接拒绝。离线人类调用与无活动 turn 的旧 headless run 继续使用同一套 `flock` 与 `core/` 执行。活动/遗留 journal 存在时，legacy 模型调用及人类写入也不能绕过；人类只读查询仍可检查现场。
 
 完成后复用现有 guard：恢复非法记忆/协议/历史写入、HEAD 移动和控制路径异常，校验任务/看板，生成脱敏 transcript/meta，统一提交合法产出与审计。metadata 增加 Bot、Session、turn 和请求身份；失败沿用计数/暂停规则。提交前进入 committing 阶段并在私有快照中保存 commit-intent.json（准确 tree、父提交、ref、提交说明和审计路径），停止新的许可写入；成功后移除活动 journal。原始 Session 日志位于已有忽略目录 .mbot/runs，凭据和许可不入 Git。
 

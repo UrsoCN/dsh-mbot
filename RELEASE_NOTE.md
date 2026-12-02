@@ -4,6 +4,17 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构调用链迁移第二阶段（A）：HostWriteProxy 接入受管回合与纯 Node bin/botctl（2026-12-02）
+
+- **`HostWriteProxy` 接入生产回合与委派 Actor**：
+  - `MBotService`（`plugin/index.js`）在受管回合按需启动私有 Unix socket 端点（`/tmp/mbot-proxy-<pid>-<hex>/turn-proxy.sock`，目录 `0700` / 套接字 `0600`）并在卸载时清理；`openTurn` 与 `TurnLease.delegate`（`plugin/turn.js`）分别为回合和委派 Worker 签发绑定 `hostGeneration`、`runId`、token 与域范围的 `HostWriteProxy` lease（域回合使用进程内 `domainExecutor`），在 `complete` 与 `actor.close` 前完成撤销与 drain。
+  - 统一通过 `MBotService.execute` 路由至 `HostWriteProxy.execute`（`core/transaction/write-proxy.js`），完整透传 `AbortSignal` 至队列等待、执行器与 `withRepoLock`，并在取消中断时清理未完成请求的幂等记录。
+- **纯 Node `bin/botctl` 上线与代理/离线统一入口**：
+  - 将 `bin/botctl` 重写为纯 Node 入口（`#!/usr/bin/env node`），托管 owner 命令（`botctl-host.mjs`）与 `migrate-readonly`（`botctl-migrate.mjs`）同时封禁 `DSH_MBOT_PROXY_SOCK` / `DSH_MBOT_HOST_GEN`；运行内 CLI 检测到代理环境变量时通过私有 Unix socket + `DSH_MBOT_REQUEST_ID` 向所属 Host 代理转发请求且禁止回退直接写盘，离线人类与独立 `MBOT_RUN_ID` headless CLI 共享 `core/transaction/botctl-exec.js` 与内核 `flock` 锁协议。
+  - 更新 `tests/run.sh` 使用 `node --check` 检查 `bin/botctl`，并在 `tests/plugin.test.js` 新增两项端到端回归，覆盖 `requestId` 幂等重试、payload 冲突拒绝、stdin `task result`、`remember`、离线 CLI 锁互斥、两 Host 争用、Worker 作用域隔离、完成前撤销 drain 以及旧/重启 Host 代次拒绝。
+- **验证（Node `v24.22.3`）**：
+  - `npm run check:types`、`npm test`、`npm run test:install` 与 `git diff --check` 全部串行通过：Node 回归 347/348 通过（1 项真实模型用例跳过，0 失败）；`bash tests/run.sh` 全部 64 项检查通过（16 integration + 15 runtime + 11 dream + 8 schedule + 14 ops）；`test:install` 的 `tarball` / `source` / `git` / `web-tarball` 四类安装与卸载全部通过（产物 `/tmp/mbot-plugin-install.CwDfWU`）。
+
 ### 核心重构调用链迁移第一阶段：Node 事务核接管 bin/mbot-turn（2026-12-02）
 
 - **纯 Node 回合事务引擎上线**：

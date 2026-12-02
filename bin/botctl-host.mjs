@@ -28,7 +28,7 @@ async function main() {
   const action = args.shift()
   if (args.length === 1 && ['--help', '-h'].includes(args[0])) { process.stdout.write(usage); return }
   if (!hostActions.includes(action)) throw new Error('Unknown Host command')
-  if (['MBOT_RUN_ID', 'DSH_MBOT_RUN_ID', 'MBOT_PERMIT_TOKEN', 'DSH_MBOT_PERMIT_TOKEN'].some(name => process.env[name] !== undefined)) throw new Error('Host owner commands are unavailable inside managed runs; use current-turn data tools')
+  if (['MBOT_RUN_ID', 'DSH_MBOT_RUN_ID', 'MBOT_PERMIT_TOKEN', 'DSH_MBOT_PERMIT_TOKEN', 'DSH_MBOT_PROXY_SOCK', 'DSH_MBOT_HOST_GEN'].some(name => process.env[name] !== undefined)) throw new Error('Host owner commands are unavailable inside managed runs; use current-turn data tools')
   const values = {}
   while (args.length) {
     const name = args.shift()

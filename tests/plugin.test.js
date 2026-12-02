@@ -2178,3 +2178,136 @@ test('init revision fence retains initialized data when another client changes t
   assert.equal(ctx.mbot.workspace(), ws)
   assert.equal(git(directory, 'log', '-1', '--format=%s'), 'human: init')
 })
+
+function runBotctlAsync(botctl, args, env, input) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(botctl, args, { env, stdio: ['pipe', 'pipe', 'pipe'] })
+    let stdout = '', stderr = ''
+    child.stdout.on('data', chunk => { stdout += chunk })
+    child.stderr.on('data', chunk => { stderr += chunk })
+    child.once('error', reject)
+    child.once('exit', status => resolve({ status, stdout, stderr }))
+    if (input !== undefined) child.stdin.end(input)
+    else child.stdin.end()
+  })
+}
+
+test('HostWriteProxy forwards in-turn bin/botctl CLI with idempotent retries, offline locking, and two-Host contention', async t => {
+  const first = await app(t)
+  await configEditor(first.ctx, first.owner, first.ws)
+  const bot = await first.ctx.mbot.importBot(first.ws)
+  const second = await app(t)
+  await configEditor(second.ctx, second.owner, first.ws)
+  const secondBot = await second.ctx.mbot.importBot(first.ws)
+  const base = git(first.ws, 'rev-parse', 'HEAD')
+  const lease = await first.ctx.mbot.beginTurn({ botId: bot.botId, sessionId: 'proxy-cli-session', turn: 1, request: 'proxy cli writes' })
+  const shellEnv = lease.shellEnvironment()
+  assert.ok(shellEnv.DSH_MBOT_PROXY_SOCK)
+  assert.ok(shellEnv.DSH_MBOT_HOST_GEN)
+  const botctl = shellEnv.DSH_MBOT_BOTCTL
+
+  const cleanEnv = { ...process.env }
+  for (const key of ['MBOT_WS', 'MBOT_RUN_ID', 'MBOT_PERMIT_TOKEN', 'DSH_MBOT_WS', 'DSH_MBOT_RUN_ID', 'DSH_MBOT_PERMIT_TOKEN', 'DSH_MBOT_PROXY_SOCK', 'DSH_MBOT_HOST_GEN']) {
+    delete cleanEnv[key]
+  }
+  const runCli = (args, extraEnv = {}, input) => runBotctlAsync(botctl, args, { ...cleanEnv, ...extraEnv }, input)
+
+  // 1. Idempotent retry via DSH_MBOT_REQUEST_ID returns exact same task ID without duplicate row.
+  const firstAdd = await runCli(['board', 'add', 'proxy cli task', '--owner', 'coder'], { ...shellEnv, DSH_MBOT_REQUEST_ID: 'cli-retry-1' })
+  assert.equal(firstAdd.status, 0, firstAdd.stderr)
+  assert.equal(firstAdd.stdout, '001\n')
+  const retryAdd = await runCli(['board', 'add', 'proxy cli task', '--owner', 'coder'], { ...shellEnv, DSH_MBOT_REQUEST_ID: 'cli-retry-1' })
+  assert.equal(retryAdd.status, 0, retryAdd.stderr)
+  assert.equal(retryAdd.stdout, '001\n')
+  const conflictAdd = await runCli(['board', 'add', 'conflicting title', '--owner', 'coder'], { ...shellEnv, DSH_MBOT_REQUEST_ID: 'cli-retry-1' })
+  assert.equal(conflictAdd.status, 1)
+  assert.match(conflictAdd.stderr, /Idempotency key reused/u)
+
+  // 2. Stdin task result & remember forward cleanly through proxy.
+  const taskRes = await runCli(['task', 'result', '001'], shellEnv, 'proxy cli result\n')
+  assert.equal(taskRes.status, 0, taskRes.stderr)
+  const remRes = await runCli(['remember', 'proxy cli fact'], shellEnv)
+  assert.equal(remRes.status, 0, remRes.stderr)
+  assert.match(remRes.stdout, /^Remembered in inbox\//u)
+
+  // 3. Offline human CLI mutation is blocked while read works; second Host waits until first finishes.
+  const offlineWrite = await runCli(['-C', first.ws, 'board', 'add', 'offline blocked'])
+  assert.equal(offlineWrite.status, 1)
+  assert.match(offlineWrite.stderr, /a run is active/u)
+  const offlineRead = await runCli(['-C', first.ws, 'board', 'show'])
+  assert.equal(offlineRead.status, 0, offlineRead.stderr)
+  assert.match(offlineRead.stdout, /proxy cli task/u)
+
+  const abort = new AbortController()
+  const waiting = second.ctx.mbot.beginTurn({ botId: secondBot.botId, sessionId: 'second-host-wait', turn: 1, request: 'wait', signal: abort.signal })
+  await delay(80)
+  abort.abort(new Error('cancel waiting host'))
+  await assert.rejects(waiting)
+
+  // 4. Turn commits all proxy CLI writes in a single audited commit.
+  const finished = await lease.finish({ reason: { kind: 'completed' }, text: 'proxy cli done' })
+  assert.equal(finished.success, true)
+  assert.equal(git(first.ws, 'rev-list', '--count', `${base}..HEAD`), '1')
+  assert.match(await readFile(join(first.ws, 'tasks/001.md'), 'utf8'), /proxy cli result/u)
+  assert.match(git(first.ws, 'show', 'HEAD:BOARD.md'), /001 \| todo \| coder \| proxy cli task/u)
+})
+
+test('HostWriteProxy enforces delegated Worker scope, drains on finish revoke, and rejects stale/restarted Hosts', async t => {
+  const { ws, tasks, lease, base, finish } = await actorTurn(t)
+  const shellEnv = lease.shellEnvironment()
+  const botctl = shellEnv.DSH_MBOT_BOTCTL
+
+  // 1. Delegated Worker CLI shares proxy socket with scoped token.
+  const actor = await lease.delegate({ sessionId: 'actor-proxy-cli', role: 'coder', taskId: tasks[0] })
+  const actorEnv = actor.shellEnvironment()
+  assert.equal(actorEnv.DSH_MBOT_PROXY_SOCK, shellEnv.DSH_MBOT_PROXY_SOCK)
+  assert.equal(actorEnv.DSH_MBOT_HOST_GEN, shellEnv.DSH_MBOT_HOST_GEN)
+  const actorRemember = await runBotctlAsync(botctl, ['remember', 'actor proxy fact'], { ...process.env, ...actorEnv })
+  assert.equal(actorRemember.status, 0, actorRemember.stderr)
+  const actorForbidden = await runBotctlAsync(botctl, ['board', 'add', 'out of scope'], { ...process.env, ...actorEnv })
+  assert.equal(actorForbidden.status, 1)
+  assert.match(actorForbidden.stderr, /outside the delegated role\/task scope/u)
+  await actor.close()
+
+  // 2. Hold .mbot/botctl.lock to test revoke-immediate-reject + in-flight drain on finish().
+  const blocker = spawn('flock', [join(ws, '.mbot/botctl.lock'), 'sh', '-c', 'printf ready; cat'], { stdio: 'pipe' })
+  t.after(() => blocker.kill('SIGKILL'))
+  await new Promise(resolve => blocker.stdout.once('data', resolve))
+
+  const inFlight = runBotctlAsync(botctl, ['board', 'add', 'drained proxy task', '--owner', 'coder'], { ...process.env, ...shellEnv })
+  await delay(100)
+
+  // Start finish() while inFlight is accepted and blocked on botctl.lock -> lease revokes immediately, finish waits for drain.
+  let settled = false
+  const finishing = finish().then(res => { settled = true; return res })
+  await delay(50)
+  assert.equal(settled, false)
+
+  // New request using the revoked lease is rejected immediately without waiting on botctl.lock.
+  const lateDuringDrain = await runBotctlAsync(botctl, ['board', 'add', 'rejected during drain'], { ...process.env, ...shellEnv, DSH_MBOT_REQUEST_ID: 'late-during-drain' })
+  assert.equal(lateDuringDrain.status, 1)
+  assert.match(lateDuringDrain.stderr, /revoked|unknown/u)
+
+  // Release botctl.lock -> inFlight completes, drains, and lands in the single commit.
+  blocker.stdin.end()
+  const inFlightRes = await inFlight
+  assert.equal(inFlightRes.status, 0, inFlightRes.stderr)
+  assert.match(inFlightRes.stdout, /^004\n$/u)
+  const finishRes = await finishing
+  assert.equal(finishRes.success, true)
+  assert.equal(git(ws, 'rev-list', '--count', `${base}..HEAD`), '1')
+  assert.match(await readFile(join(ws, 'BOARD.md'), 'utf8'), /004 \| todo \| coder \| drained proxy task/u)
+
+  // 3. After turn close and after Host restart (new HostWriteProxy generation), stale env cannot write or bypass.
+  const afterClose = await runBotctlAsync(botctl, ['board', 'add', 'after close'], { ...process.env, ...shellEnv })
+  assert.equal(afterClose.status, 1)
+
+  const restarted = await app(t)
+  await configEditor(restarted.ctx, restarted.owner, ws)
+  await restarted.ctx.mbot.importBot(ws)
+  const newSock = await restarted.ctx.mbot.ensureWriteProxy()
+  const staleGenCall = await runBotctlAsync(botctl, ['board', 'add', 'stale host gen'], { ...process.env, ...shellEnv, DSH_MBOT_PROXY_SOCK: newSock })
+  assert.equal(staleGenCall.status, 1)
+  assert.match(staleGenCall.stderr, /generation mismatch/u)
+  assert.equal(git(ws, 'status', '--porcelain'), '')
+})
