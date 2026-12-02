@@ -4,6 +4,12 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构退役旧 guard/域/维护兼容路径（2026-12-03）
+
+- 删除无实际业务调用者的 `lib/guard.sh`、`bin/turn-domain.mjs` 与 `bin/domain-maintenance.mjs`；事务 guard 与域操作已有核心调用链，维护 NDJSON 已在 `bin/mbot-maintenance` 的同一 Node 进程执行，不再保留旧 fd 8/9 入口。
+- 人工 observe 仅加载其使用的库；`lib/render.sh` 删除无调用者的旧模型 render 算法，只保留 ops 仍使用的 capture/scrub 脱敏。域测试保留 Host 与进程内核心的固定 cut 等价验证；包检查拒绝再次包含退役文件。`turn-writers` 扫描保留，未改变 writer/恢复契约。
+- **Node 24.9.0 验证**：完整 Node 回归 366 项中 364 通过、1 真实模型跳过、1 因 Cannot inspect possible writer pid 1849106 拒绝；事后 PID 已不存在，独立新夹具退役 Bot 恢复专项 1/1 通过，不证明原现场已恢复，生产检查未放宽。Bash 64/64、四类安装（`/tmp/mbot-plugin-install.tblN7z`）、退役文件缺席及 `git diff --check` 通过。日志 `/tmp/mbot-guard-retirement-full249.log`、`/tmp/mbot-guard-retirement-recovery249.log`、`/tmp/mbot-guard-retirement-bash249.log` 保留；正式 transcript/GC 入口及持久归档恢复继续在 TODO。
+
 ### 核心重构实际历史仓库冻结与私人迁移验收（2026-12-03）
 
 - `tests/generate-historical-repos.mjs` 从 `v0.1.0`、`v0.2.0-rc.1` 对应 commit 与固定开发提交 `6af582f` 导出完整框架，通过实际版本 CLI 初始化、创建/结果/完成/归档任务、boot、headless 对话和 Dreaming，冻结三个自包含 Git bundle。模型为已标注的本地脚本，不访问 API；业务 transcript/meta/报告/checkpoint 均由版本 Host 生成。

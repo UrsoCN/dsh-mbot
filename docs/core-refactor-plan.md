@@ -140,7 +140,7 @@
 | `lib/config.sh`, `lib/ws.sh`, `lib/lint.sh`, `lib/ops.sh` | **核心已迁；config/ws/lint 为薄桥，ops 已删除** | `core/repo/index.js`, `core/workspace/{config,index,lint}.js` |
 | `lib/board.sh` | **已迁移并删除** | `core/board/index.js` + `bin/botctl-core.mjs` |
 | `lib/turn.sh`, `lib/turn-recovery.sh` | **已迁移并删除** | `core/transaction/turn-engine.js`（由 Node `bin/mbot-turn` 直调） |
-| `lib/guard.sh`, `lib/render.sh` | **模型事务已切至 `core/`；guard/render 暂供人类 ops 与维护桥** | `core/transaction/{guard,render}.js` |
+| 旧 guard/render 模型实现 | **已删除；render 仅保留人类 ops 脱敏函数** | `core/transaction/{guard,render}.js` |
 | `lib/turn-outcome.jq` | **首批已迁移并删除** | `core/transaction/outcome.js` + `plugin/dsh-adapter/turn-outcome.js` |
 | `lib/dream.sh` | **已迁移并删除** | `core/maintenance/dream.js` |
 | `lib/run.sh`, `lib/schedule.sh` | **已迁移并删除** | `core/headless/`（仅保留独立 headless 调 `dsh --profile headless`） |

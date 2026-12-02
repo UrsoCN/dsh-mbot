@@ -47,7 +47,7 @@
 
 ## 持久维护事务
 
-`plugin/domain-dream.js` 负责 Host 生命周期，`bin/mbot-maintenance` 持有 `.mbot/lock` 与 `.mbot/botctl.lock`，`domain-maintenance.mjs` 执行受限 NDJSON 协议。模型不取得数据写工具；全部文件写入与 Git 变更在 helper 内执行。Git 写子进程继承两把锁，helper 被杀也不能让仍活动的子写者与恢复重叠。
+`plugin/domain-dream.js` 负责 Host 生命周期，`bin/mbot-maintenance` 持有 `.mbot/lock` 与 `.mbot/botctl.lock`，`core/maintenance/protocol.js` 在同一 Node 进程中执行受限 NDJSON 协议。模型不取得数据写工具；全部文件写入与 Git 变更在 helper 内执行。Git 写子进程继承两把锁，helper 被杀也不能让仍活动的子写者与恢复重叠。
 
 1. BotCoordinator 屏障排空已知 Agent/工具/转交操作，原生 `agent.runMaintenance` 保留执行所有权。固定域登记与目录，flush 完整 Session，拒绝未结算 turn/其他维护、PAUSED、脏工作树或索引；保存 HEAD/ref、Git/锁 inode 和包括 ignored 文件的完整工作树基线。
 2. 从 Git/原生日志递归认证旧消费 checkpoint，随后捕获来源。无新候选返回 `empty`，不调用模型或写入消费进度。工作树外私有目录保存完整输入及阶段快照；先 fsync，再发布 `maintenance/current.json`，最后发布工作树内 `.mbot/runs/maintenance.json` 标记。
