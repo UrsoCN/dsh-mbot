@@ -1,3 +1,4 @@
+import { AuxiliaryResponse } from '../plugin/dsh-adapter/llm.js'
 import { resolveNativeAgent, provisionNativeMain, readColdSessionHeader, statNativeSession } from '../plugin/dsh-adapter/sessions.js'
 import { registerConversationBotctl } from '../plugin/conversation-tools.js'
 import { writeFileSync } from 'node:fs'
@@ -79,6 +80,53 @@ async function call(ctx, args, extra = {}) {
   return batch.results[0].result
 }
 function text(result) { return result.content.filter(block => block.type === 'text').map(block => block.text).join('\n') }
+
+test('auxiliary stream preserves native deltas and requires an explicit text-only stop', async () => {
+  const signal = new AbortController().signal
+  const request = Object.freeze({ purpose: 'mbot-compaction', signal })
+  const usage = { inputTokens: 3, outputTokens: 2 }
+  const response = new AuxiliaryResponse('budget')
+  await response.consume({ llm: { async *stream(actual) {
+    assert.equal(actual, request)
+    yield { type: 'text-delta', index: 0, text: '中' }
+    yield { type: 'text-delta', index: 0, text: '文' }
+    yield { type: 'reasoning-delta', index: 1, text: 'reason' }
+    yield { type: 'usage', usage }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  } } }, request)
+  assert.deepEqual(response.blocks(), [{ type: 'text', text: '中文' }, { type: 'reasoning', text: 'reason' }])
+  assert.deepEqual(response.usage, usage)
+  assert.equal(response.isCompleteText(), true)
+  for (const terminal of [undefined, { type: 'finish', reason: { kind: 'error', failure: { message: 'backend failed' } } }]) {
+    const failed = new AuxiliaryResponse('budget')
+    await failed.consume({ llm: { async *stream() {
+      yield { type: 'text-delta', index: 0, text: 'partial' }
+      if (terminal) yield terminal
+    } } }, request)
+    assert.equal(failed.isCompleteText(), false)
+    assert.deepEqual(failed.blocks(), [{ type: 'text', text: 'partial' }])
+  }
+})
+
+test('auxiliary stream budgets all native chunk bytes and retains partial audit on cancellation', async () => {
+  const first = { type: 'text-delta', index: 0, text: '中文' }
+  const response = new AuxiliaryResponse('exact stream budget', Buffer.byteLength(JSON.stringify(first)))
+  await assert.rejects(response.consume({ llm: { async *stream() {
+    yield first
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  } } }, { signal: new AbortController().signal }), /exact stream budget/u)
+  assert.deepEqual(response.blocks(), [{ type: 'text', text: '中文' }])
+  assert.equal(response.sawFinish, false)
+  const controller = new AbortController(), failure = new Error('cancel owned stream')
+  const cancelled = new AuxiliaryResponse('budget')
+  await assert.rejects(cancelled.consume({ llm: { async *stream() {
+    yield first
+    controller.abort(failure)
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  } } }, { signal: controller.signal }), error => error === failure)
+  assert.deepEqual(cancelled.blocks(), [{ type: 'text', text: '中文' }])
+  assert.equal(cancelled.isCompleteText(), false)
+})
 
 test('native adapter resolves existing entities and creates only on exact main not-found', async () => {
   const agent = { id: 'reserved-main' }

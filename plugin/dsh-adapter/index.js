@@ -4,3 +4,4 @@ export { computeExecutionFault, computeManagedOutcome, createManagedMeta } from 
 export { statNativeSession, readColdSessionHeader, resolveNativeAgent, provisionNativeMain } from './sessions.js'
 export { readAgentInboxCounts, parkAgentMessages, restoreAgentClaims } from './agents.js'
 export { defineTool, projectToolSchema, approveEscalation, requestFullAccessApproval } from './tools.js'
+export { AuxiliaryResponse } from './llm.js'

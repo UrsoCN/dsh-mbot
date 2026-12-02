@@ -4,6 +4,12 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构辅助维护模型流合流（2026-12-03）
+
+- `dsh-adapter/llm.js` 的 `AuxiliaryResponse` 合流受管私人/域 compaction 与独立域 Dreaming 的原生流收集：只消费原请求对象，以官方 BlockAssembler 组装所有 chunk，按原生 chunk JSON 的 UTF-8 字节累计预算，显式 finish + stop + text/reasoning 才能完成。
+- 调用者继续持有 Agent scope、WeakSet 请求身份、维护屏障、原生/Git 审计及取消/drain；失败仍保留已收集块/usage，compaction 输出失败 hash 与 Dreaming 原始输出校验保持。普通 Agent 请求不经该收集器，不改写消息；这不代表维护来源/计划/提交算法已统一。
+- **Node 24.9.0 验证**：类型检查、维护流专项 78 项（77 通过、1 真实模型跳过、0 失败）、新增流边界 2/2、四类安装（`/tmp/mbot-plugin-install.mlCXHM`）及 `git diff --check` 通过。日志 `/tmp/mbot-aux-stream-target249.log`、`/tmp/mbot-aux-stream-boundary249.log`。本阶段未重跑刚通过的全仓回归；安装覆盖真实原生 compaction/Dreaming 调用链。
+
 ### 核心重构原生实体与 Inbox adapter 接线（2026-12-03）
 
 - 所有生产 `resolveAgent` 调用集中到 `dsh-adapter/sessions.js`；仅主绑定 provisioning 在明确 `session/not-found` 后调用原生 create，再解析同一预留 ID，未知错误不触发创建。主绑定锁、revision、目录/角色归属、部分失败登记和 flush 仍由 Host 保持。

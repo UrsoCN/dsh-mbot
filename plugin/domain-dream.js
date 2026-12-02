@@ -1,9 +1,9 @@
+import { AuxiliaryResponse } from './dsh-adapter/llm.js'
 import { resolveNativeAgent } from './dsh-adapter/sessions.js'
 import { maintenanceConnection as connection, domainMaintenanceOwner as owner } from './domain-maintenance.js'
 import { isDeepStrictEqual } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session'
-import { BlockAssembler } from '@deepseek-ai/dsh-llm'
 import { processStart, currentBootId } from './recovery.js'
 import { readMaintenanceJournal } from './maintenance-journal.js'
 import { validateDomainDreamPlan } from './domain-dream-plan.js'
@@ -59,19 +59,13 @@ export async function runDomainDream(runtime, agent, options = {}) {
         cell.domainDreamRequests ??= new WeakSet()
         cell.domainDreamRequests.add(request)
         cell.activeDomainDream = prepared.maintenanceId
-        const assembler = new BlockAssembler()
-        let sawFinish = false, bytes = 0
+        const assembler = new AuxiliaryResponse('Domain Dreaming stream exceeds its byte budget')
         try {
-          for await (const chunk of agent.ctx.llm.stream(request)) {
-            activeSignal.throwIfAborted()
-            bytes += Buffer.byteLength(JSON.stringify(chunk))
-            if (bytes > 2 * 1024 * 1024) throw new Error('Domain Dreaming stream exceeds its byte budget')
-            assembler.push(chunk); if (chunk.type === 'finish') sawFinish = true
-          }
+          await assembler.consume(agent.ctx, request)
         } finally { cell.activeDomainDream = undefined; cell.domainDreamRequests.delete(request) }
         activeSignal.throwIfAborted()
         const blocks = assembler.blocks()
-        if (!sawFinish || assembler.finish.kind !== 'stop' || blocks.some(block => !['text', 'reasoning'].includes(block.type))) {
+        if (!assembler.isCompleteText(blocks)) {
           throw new Error(`Domain Dreaming did not complete a text-only response (${assembler.finish.kind}${assembler.finish.failure?.message ? ': ' + assembler.finish.failure.message : ''})`)
         }
         const raw = blocks.filter(block => block.type === 'text').map(block => block.text).join('')

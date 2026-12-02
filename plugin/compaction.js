@@ -1,7 +1,8 @@
+import { AuxiliaryResponse } from './dsh-adapter/llm.js'
 import { resolveNativeAgent } from './dsh-adapter/sessions.js'
 import { validateProfileSnapshot } from '../core/conversation/profile.js'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session'
-import { BlockAssembler, isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
+import { isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import { withRepoLock } from '../core/repo/lock.js'
 import { compactInputType, compactOutputType, summaryPurpose, summarySources, summaryRequest,
   validateSummaryItems, renderSummary, sealCompactionAudit, verifyCompactionSources, summaryPolicyFor } from './compaction-data.js'
@@ -123,7 +124,7 @@ export async function* managedCompaction(state, cell, options, next) {
 }
 
 async function* runManagedCompactionBody(state, cell, options, scope) {
-  let input, output, assembler, sawFinish = false
+  let input, output, assembler
   const log = await state.runtime.ctx.sessionQuery.readSession(state.agent.id)
   const start = log.events.findLast(event => event.type === 'compaction/start' && event.data.turn === scope.turn)
   if (!start || log.events.some(event => event.type === 'compaction/end' && event.data.compactionId === start.data.compactionId)) throw new Error('Native compaction is not active in this turn')
@@ -155,24 +156,18 @@ async function* runManagedCompactionBody(state, cell, options, scope) {
     if (Buffer.byteLength(request.messages[1].content[0].text) > state.runtime.compactMaxBytes) throw new Error('Compaction sources exceed the configured byte budget')
     input = { ...accepted, requestHash: contextHash(request) }
     appendPluginRecord(state.agent.session, compactInputType, input)
-    assembler = new BlockAssembler()
+    assembler = new AuxiliaryResponse('Compaction response exceeds its stream budget')
     cell.compactionRequests ??= new WeakSet()
     const inner = Object.freeze({ ...request, messages: freezeContext(request.messages), signal: options.signal })
     cell.compactionRequests.add(inner)
     try {
-      let bytes = 0
-      for await (const chunk of state.agent.ctx.llm.stream(inner)) {
-        options.signal.throwIfAborted()
-        bytes += Buffer.byteLength(JSON.stringify(chunk))
-        if (bytes > 2 * 1024 * 1024) throw new Error('Compaction response exceeds its stream budget')
-        assembler.push(chunk); if (chunk.type === 'finish') sawFinish = true
-      }
+      await assembler.consume(state.agent.ctx, inner)
     } finally { cell.compactionRequests.delete(inner) }
     options.signal.throwIfAborted()
     const blocks = assembler.blocks()
     output = { schemaVersion: input.schemaVersion, mode: 'failed', compactionId: input.compactionId, rawOutputHash: contextHash(blocks),
       ...(assembler.usage ? { usage: assembler.usage } : {}) }
-    if (!sawFinish || assembler.finish.kind !== 'stop' || blocks.some(block => !['text', 'reasoning'].includes(block.type))) throw new Error('Compaction model did not complete a text-only summary')
+    if (!assembler.isCompleteText(blocks)) throw new Error('Compaction model did not complete a text-only summary')
     const raw = JSON.parse(blocks.filter(block => block.type === 'text').map(block => block.text).join(''))
     if (!raw || Object.keys(raw).some(key => key !== 'items')) throw new Error('Invalid structured compaction response')
     const validated = validateSummaryItems(raw.items, data.sources)

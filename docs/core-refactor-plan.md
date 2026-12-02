@@ -188,7 +188,7 @@
 
 ### Phase 4 · 收紧宿主支持范围（待迁移调用者）
 
-- `plugin/dsh-adapter/compat` 的包解析与 `turn-outcome` 已使用；`tools` 已用于统一原生定义/审批，`sessions/agents` 已用于主实体 resolve/create、恢复/维护既有实体解析、只读 stat/冷 header、原 Inbox 回存与计数。删除未使用的 read/flush/fold 转发、isIdle 和辅助模型流原型；维护模型流与原生写句柄生命周期仍待收口。
+- `plugin/dsh-adapter/compat` 的包解析与 `turn-outcome` 已使用；`tools` 已用于统一原生定义/审批，`sessions/agents` 已用于主实体 resolve/create、恢复/维护既有实体解析、只读 stat/冷 header、原 Inbox 回存与计数。删除未使用的 read/flush/fold 转发、isIdle 和辅助模型流原型；维护辅助模型流已共用 `dsh-adapter/llm.js` 的官方 BlockAssembler 收集器；原生写句柄生命周期仍待收口。
 - 跨 ABI HMR 与旧只读迁移文档已归档，代码仍保留。后续按优雅 drain → Host 重启 → 原 Session/Inbox 恢复验收后删旧分支；宿主文案断言与全局贡献者隔离仍受上游能力约束。
 
 ### Phase 5 · 新架构上的 P1/P2
