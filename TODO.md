@@ -4,10 +4,10 @@
 
 ## 核心重构：调用链迁移与验收
 
-共享配置、outcome、repo/workspace/board、部分资料读取与证明核验已进入生产调用链；事务桥、私人/域维护与大部分 SDK 编排仍在旧路径。模块文件存在或原型测试通过不代表迁移完成。剩余事项：
+共享配置、outcome、repo/workspace/board、部分资料读取、证明核验以及 `bin/mbot-turn` 回合/恢复事务（`core/transaction/{turn-engine,guard,render}.js`）已进入生产调用链；WriteProxy、私人/域维护与大部分 SDK 编排仍在旧路径。模块文件存在或原型测试通过不代表迁移完成。剩余事项：
 
 - [ ] 在实际回合中接通 `HostWriteProxy` 的 lease 签发、请求执行、Unix 端点、撤销与 drain；将运行内 Bash CLI 受管写入迁至代理，验收两 Host、离线 CLI、重试与崩溃交接。
-- [ ] 将 `bin/mbot-turn` 的快照、guard、render、提交与恢复调用切换到 Node 事务核，验证新旧审计等价后删除旧 `lib/turn*.sh`、`lib/permit.sh` 与 `bin/turn-writers.mjs`；当前 Node guard/render 仍只有独立测试。
+- [ ] `bin/mbot-turn` 的快照、guard、render、提交与恢复已切换至 `core/transaction/turn-engine.js` 并删除 `lib/turn.sh` 与 `lib/turn-recovery.sh`；剩余：在 `HostWriteProxy` 接齐运行内 CLI 写入后删除 `lib/permit.sh`、`lib/shell-permit.sh` 与 `bin/turn-writers.mjs`，并吸收其余 `bin/turn-*.mjs` 子进程 helper。
 - [ ] 将 `ConversationProfile` 接入私人/域的上下文、工具与维护管道，合并 Dreaming/compaction 平行实现；当前仅域视图/契约函数已复用核心。
 - [ ] 按实际宿主行为迁移 Session/Agent/Tool adapter 调用者，删除无用转发；现有 `sessions/agents/tools` 封装尚未接入业务。
 - [ ] 在旧执行路径完全下线后收敛统一 journal，隔离冻结 v1–v6 reader，并完成 drain → 重启恢复验收后撤除 ABI 升级分支；宿主文案断言须等上游完整来源语义。

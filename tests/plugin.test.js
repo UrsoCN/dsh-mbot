@@ -1741,15 +1741,14 @@ for (const { outcome, crashAt } of recoveryOutcomeCases) {
     const path = process.env.PATH
     const fixture = join(root, `crash-bin-${++seq}`)
     await mkdir(fixture)
-    // A fixture-only wrapper kills the Bash owner at the actual durability boundary.
-    const executable = crashAt === 'commit' ? 'git' : 'rm'
-    const matches = crashAt === 'commit'
-      ? 'for arg in "$@"; do [[ $arg != commit ]] || crash=1; done'
-      : 'for arg in "$@"; do [[ $arg != */active-turn.json ]] || crash=1; done'
-    await writeFile(join(fixture, executable), `#!/usr/bin/env bash\ncrash=0\n${matches}\n`
-      + (crashAt === 'commit' ? '/usr/bin/git "$@" || exit $?\n' : '')
-      + 'if ((crash)); then kill -KILL "$PPID"; exit 0; fi\n'
-      + (crashAt === 'receipt' ? 'exec /usr/bin/rm "$@"\n' : ''), { mode: 0o700 })
+    // A fixture-only wrapper kills the bridge owner at the actual durability boundary.
+    if (crashAt === 'commit') {
+      await writeFile(join(fixture, 'git'), '#!/usr/bin/env bash\ncrash=0\nfor arg in "$@"; do [[ $arg != commit ]] || crash=1; done\n/usr/bin/git "$@" || exit $?\nif ((crash)); then kill -KILL "$PPID"; exit 0; fi\n', { mode: 0o700 })
+    } else {
+      const preload = join(fixture, 'crash-receipt.mjs')
+      await writeFile(preload, `import fs from 'node:fs'\nimport { syncBuiltinESMExports } from 'node:module'\nconst orig = fs.rmSync\nfs.rmSync = (target, ...rest) => {\n  if (String(target).endsWith('/active-turn.json') && fs.existsSync(target)) process.kill(process.pid, 'SIGKILL')\n  return orig(target, ...rest)\n}\nsyncBuiltinESMExports()\n`)
+      await writeFile(join(fixture, 'node'), `#!/bin/sh\ncase "$1" in */bin/mbot-turn) exec '${process.execPath.replaceAll("'", "'\\''")}' --import '${preload.replaceAll("'", "'\\''")}' "$@" ;; esac\nexec '${process.execPath.replaceAll("'", "'\\''")}' "$@"\n`, { mode: 0o700 })
+    }
     const base = git(ws, 'rev-parse', 'HEAD')
     let lease
     try {

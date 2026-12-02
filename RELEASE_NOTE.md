@@ -4,6 +4,16 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构调用链迁移第一阶段：Node 事务核接管 bin/mbot-turn（2026-12-02）
+
+- **纯 Node 回合事务引擎上线**：
+  - 新增 `core/transaction/turn-engine.js`（零 DSH/Cordis 依赖），将 `bin/mbot-turn` 改写为纯 Node 入口并接管回合开启、快照校验、guard、render、审计封存、Git 提交、失败计数结算与中断恢复，正式将 `core/transaction/guard.js` 和 `core/transaction/render.js` 接入生产调用链，删除旧 `lib/turn.sh` 与 `lib/turn-recovery.sh`。
+  - 消除原 Bash 桥中 `jq-1.6` 的 `contains("\u0000")` 误判导致的准入失败；修复 `core/transaction/guard.js` 对悬空忽略符号链接的快照/恢复与比对缺陷；修正 `core/transaction/render.js` `summary` 的 Unicode 码点截断与 `secrets.json` 委派 token 动态重读；确保 `writeLedgerPhase` / `writeLedgerPhaseSync` 始终从磁盘读取最新 `scratch/ledger.json`（保留委派 Worker `actors`）并在早期退出时销毁 `stdin` 读取器。
+  - 将 `tests/plugin.test.js` 与 `tests/runtime.test.js` 中的 receipt/settlement SIGKILL 测试夹具由 `PATH` `rm` shim 迁移至 `fs.rmSync` preload 拦截，并同步 `tests/gui-migration.mjs`、`tests/gui-migration-fixture.mjs` 与 `tests/install-plugin.sh`，在 `tests/core.test.js` 新增事务引擎与悬空符号链接守卫单元测试。
+- **验证（Node `v24.22.3`）**：
+  - `npm run check:types` 通过；`npm test` 全部通过（Node 回归 345/346 通过，1 项真实模型用例跳过，0 失败；`bash tests/run.sh` 全部 64 项检查通过：16 integration + 15 runtime + 11 dream + 8 schedule + 14 ops）。
+  - 文档同步后复验 `git diff --check`、`npm run check:types`、`tests/core.test.js`、`tests/release-package.test.js` 及 `npm run test:install`（`tarball` / `source` / `git` / `web-tarball` 四模式）全部通过。
+
 ### 发布前 review 修复（2026-11-29）
 
 - 修复仓库锁生命周期：Node 持有被 `flock` 加锁的文件描述符，Git 继承同一锁；释放只关闭描述符，不主动解锁存活子进程。CLI 的 Bash → Node → Git 路径同步保留锁，GC 禁止自动后台脱离。

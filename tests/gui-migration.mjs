@@ -37,8 +37,8 @@ try {
   const oldSource = join(root, 'old-source'); await mkdir(oldSource)
   const archive = execFileSync('git', ['archive', 'bcec931'], { cwd: repo, maxBuffer: 16*1024*1024 })
   execFileSync('tar', ['-xf', '-', '-C', oldSource], { input: archive })
-  // Reproduce an old loaded Host with current on-disk Bash helpers.
-  for (const directory of ['bin', 'lib']) await cp(join(repo, directory), join(oldSource, directory), { recursive: true, force: true })
+  // Reproduce an old loaded Host with current on-disk helpers.
+  for (const directory of ['bin', 'lib', 'core']) await cp(join(repo, directory), join(oldSource, directory), { recursive: true, force: true })
   for (const file of ['recovery-proof.js', 'readonly-migration.js', 'native-reply.js', 'recovery-audit.js', 'reply-proof.js', 'native-storage.js', 'turn-state.js', 'recovery.js']) await cp(join(repo, 'plugin', file), join(oldSource, 'plugin', file))
   const oldPack = JSON.parse(await good('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', root], oldSource))[0]
   const oldTarball = join(root, 'legacy.tgz'); await cp(join(root, oldPack.filename), oldTarball)

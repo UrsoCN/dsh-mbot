@@ -3052,16 +3052,17 @@ async function failedRuntime(t, options = {}) {
   const spawn = fixture.ctx.subprocess.spawn.bind(fixture.ctx.subprocess)
   const shim = join(root, `runtime-recovery-shim-${++sequence}`)
   await mkdir(shim)
-  const executable = options.crash === 'settlement' ? 'rm' : 'git'
-  const matches = options.crash === 'settlement'
-    ? 'for arg do case "$arg" in */active-turn.json) crash=1 ;; esac; done'
-    : 'for arg do [ "$arg" != commit ] || crash=1; done'
-  const script = options.crash
-    ? '#!/bin/sh\ncrash=0\n'+matches+'\n'+(executable === 'git' ? '/usr/bin/git "$@" || exit $?\n' : '')
-      +'if [ "$crash" = 1 ]; then kill -KILL "$PPID"; exit 143; fi\n'+(executable === 'rm' ? 'exec /usr/bin/rm "$@"\n' : '')
-    : '#!/bin/sh\nfor arg do\n  if [ "$arg" = commit ]; then exit 1; fi\ndone\nexec /usr/bin/git "$@"\n'
-  await writeFile(join(shim, executable), script)
-  await chmod(join(shim, executable), 0o700)
+  if (options.crash === 'settlement') {
+    const preload = join(shim, 'crash-settlement.mjs')
+    await writeFile(preload, `import fs from 'node:fs'\nimport { syncBuiltinESMExports } from 'node:module'\nconst orig = fs.rmSync\nfs.rmSync = (target, ...rest) => {\n  if (String(target).endsWith('/active-turn.json') && fs.existsSync(target)) process.kill(process.pid, 'SIGKILL')\n  return orig(target, ...rest)\n}\nsyncBuiltinESMExports()\n`)
+    await writeFile(join(shim, 'node'), `#!/bin/sh\ncase "$1" in */bin/mbot-turn) exec '${process.execPath.replaceAll("'", "'\\''")}' --import '${preload.replaceAll("'", "'\\''")}' "$@" ;; esac\nexec '${process.execPath.replaceAll("'", "'\\''")}' "$@"\n`, { mode: 0o700 })
+  } else {
+    const script = options.crash
+      ? '#!/bin/sh\ncrash=0\nfor arg do [ "$arg" != commit ] || crash=1; done\n/usr/bin/git "$@" || exit $?\nif [ "$crash" = 1 ]; then kill -KILL "$PPID"; exit 143; fi\n'
+      : '#!/bin/sh\nfor arg do\n  if [ "$arg" = commit ]; then exit 1; fi\ndone\nexec /usr/bin/git "$@"\n'
+    await writeFile(join(shim, 'git'), script)
+    await chmod(join(shim, 'git'), 0o700)
+  }
   fixture.ctx.subprocess.spawn = spec => spec.argv[0].endsWith('/bin/mbot-turn')
     ? spawn({ ...spec, env: { ...spec.env, PATH: `${shim}:${spec.env.PATH}` } }) : spawn(spec)
   const mailbox = options.domain ? fixture.mailbox() : mainMailbox(fixture.ctx, fixture.agent)

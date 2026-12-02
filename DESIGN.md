@@ -55,7 +55,7 @@ registry 通过官方 ConfigEditor 按 profile 原子保存 `schemaVersion/revis
 
 支持范围取舍：停止给旧 journal 与跨 ABI HMR 追加新能力，后续更新采用 drain + Host 重启；旧格式读取与活跃执行分开维护，不因清空 active journal 就丢弃历史 checkpoint/摘要/回复的解释能力。迁移前已有保护继续生效，完成替代验收后删除对应旧实现。可靠互斥优先于“零 flock”，结构化来源校验须有上游语义支持。
 
-当前完成的是共享基础与部分调用链迁移：配置、outcome、repo/workspace/board、Host 常规 `botctl`、域视图、checkpoint 恢复和回执证明已复用 Node 核心。`HostWriteProxy` 仅挂载生命周期，尚未签发/执行实际回合 lease；`ConversationProfile`、Node guard/render 与 Session/Agent/Tool adapter 尚未接入主调用链。私人/域上下文、Dreaming 与 compaction 仍是平行实现，现有 `bin/mbot-turn` 和 `lib/` 仍负责事务。`.mbot/config` 已有管理服务入口；transcript 月归档/GC 是待集成核心接口。后续验收应覆盖实际入口、崩溃恢复和真实旧仓库，不能用模块数量或合成夹具代替迁移完成度。
+当前完成的是共享基础与事务核心调用链迁移：配置、outcome、repo/workspace/board、Host 常规 `botctl`、域视图、checkpoint 恢复、回执证明以及 `bin/mbot-turn` 的快照/guard/render/提交/恢复事务（`core/transaction/{turn-engine,guard,render}.js`）已进入生产调用链，并已删除 `lib/turn.sh` 与 `lib/turn-recovery.sh`。`HostWriteProxy` 仅挂载生命周期，尚未签发/执行实际回合 lease；`lib/permit.sh` 与 `bin/turn-writers.mjs` 在运行内 CLI 写入迁入代理前继续保留，`ConversationProfile` 与 Session/Agent/Tool adapter 尚未接入主调用链，私人/域上下文、Dreaming 与 compaction 仍是平行实现。`.mbot/config` 已有管理服务入口；transcript 月归档/GC 是待集成核心接口。后续验收应覆盖实际入口、崩溃恢复和真实旧仓库，不能用模块数量或合成夹具代替迁移完成度。
 
 ## 工程边界
 
@@ -70,7 +70,7 @@ registry 通过官方 ConfigEditor 按 profile 原子保存 `schemaVersion/revis
 | `plugin/context*.js`、`compaction*.js`、`sleep.js`、`maintenance-journal.js` | checkpoint、摘要、睡眠与持久维护阶段 |
 | `core/workspace/config.js`、`core/transaction/outcome.js` | 共享静态配置、业务 outcome 与故障计数语义 |
 | `plugin/dsh-adapter/turn-outcome.js` | 原生 DSH 执行事件转换与审计 meta 组装 |
-| `plugin/turn*.js`、`bin/mbot-turn`、`bin/turn-*.mjs`、`lib/turn*.sh`、`permit.sh` | 事务桥、数据许可、快照、Writer 核验和恢复 |
+| `plugin/turn*.js`、`core/transaction/{turn-engine,guard,render}.js`、`bin/mbot-turn`、`bin/turn-*.mjs`、`lib/permit.sh` | 事务桥、Node 事务核、数据许可、快照、Writer 核验和恢复 |
 | `plugin/workers.js`、`actor-lease.js`、`worker-proof.js` | fresh Worker 生命周期、任务许可与子事件证明 |
 | `plugin/ipc*.js`、`bin/botctl-host.mjs` | profile 私有 Unix IPC；只转交给既有 Runtime/Inbox |
 | `plugin/tools.js`、`commands.js`、`client.js`、`*.d.ts` | 模型工具、人类控制、浏览器展示和公开声明 |

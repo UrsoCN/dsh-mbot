@@ -146,7 +146,7 @@ export function renderAudit({
     session_id: lastFinal?.sessionId ?? null,
     reason: lastFinal?.reason ?? null,
     success,
-    summary: cleanRequest.split('\n')[0].slice(0, 72),
+    summary: [...cleanRequest.split('\n')[0]].slice(0, 72).join(''),
     violations,
     grants,
     usage: {

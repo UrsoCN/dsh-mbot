@@ -19,6 +19,12 @@ import { HostWriteProxy, sendProxyRequest } from '../core/transaction/write-prox
 import { snapshotIgnoredFiles, runGuard, recordViolation } from '../core/transaction/guard.js'
 import { captureSecrets, scrubValue, renderAudit } from '../core/transaction/render.js'
 import { executeBotctlInProcess } from '../core/transaction/botctl-exec.js'
+import {
+  eventsToRawJsonl,
+  loadTurnSettings,
+  saveTurnSettings,
+  validateSnapshotIntegrity,
+} from '../core/transaction/turn-engine.js'
 import { archiveTranscripts, runRepoGc, updateWorkspaceConfig } from '../core/maintenance/index.js'
 import { resolveStateRoot, workspaceKey } from '../core/transaction/state.js'
 import { transcriptVisibility } from '../core/maintenance/transcript-source.js'
@@ -713,4 +719,80 @@ test('transcript archiving preserves domain exclusion and private Dreaming consu
   await writeFile(join(ws, forged), 'forged archive\n')
   git('add', 'transcripts'); git('commit', '-qm', 'fixture: fabricated archive')
   assert.throws(() => transcriptVisibility(ws, git('rev-parse', 'HEAD'), forged), /archive changed/u)
+})
+
+test('Node turn-engine snapshot validation, settings, raw event translation, and dangling symlink guard', async t => {
+  const { ws, env } = await reviewFixture(t, 'turn-engine-unit')
+  const scratch = await mkdtemp('/tmp/mbot-engine-scratch.')
+  t.after(() => rm(scratch, { recursive: true, force: true }))
+  const { lstat, readlink } = await import('node:fs/promises')
+
+  // 1. saveTurnSettings / loadTurnSettings
+  const validConfig = {
+    MBOT_MEMORY_MAX_LINES: 120,
+    MBOT_MEMORY_MAX_CHARS: 8000,
+    MBOT_SOUL_MAX_CHARS: 4000,
+    MBOT_WIKI_MAX_LINES: 200,
+    MBOT_BOARD_MAX_LINES: 80,
+    MBOT_TIMEOUT: 300,
+  }
+  saveTurnSettings(scratch, validConfig)
+  assert.deepEqual(loadTurnSettings(scratch), validConfig)
+
+  await writeFile(join(scratch, 'settings'), 'MBOT_TIMEOUT=0\n')
+  assert.throws(() => loadTurnSettings(scratch), /invalid saved turn limit/u)
+  await writeFile(join(scratch, 'settings'), 'MBOT_TIMEOUT=300\nMBOT_TIMEOUT=300\n')
+  assert.throws(() => loadTurnSettings(scratch), /duplicate saved turn limit/u)
+  await writeFile(join(scratch, 'settings'), 'MBOT_TIMEOUT=300\n')
+  assert.throws(() => loadTurnSettings(scratch), /missing saved turn limit/u)
+
+  // 2. eventsToRawJsonl handles JSON args, non-JSON args, multi-text tool_result, usage, and final
+  const raw = eventsToRawJsonl(
+    [
+      { type: 'tool/call', data: { name: 'botctl', arguments: '{"action":"board_show"}' } },
+      { type: 'tool/call', data: { name: 'bash', arguments: '{malformed' } },
+      { type: 'tool/result', data: { message: { content: [{ type: 'text', text: 'line1' }, { type: 'image' }, { type: 'text', text: 'line2' }] } } },
+      { type: 'assistant/message', data: { usage: { inputTokens: 5, outputTokens: 2, totalTokens: 7 } } },
+      { type: 'plugin:mbot/compact-output', data: { usage: { inputTokens: 3, outputTokens: 1, totalTokens: 4 } } },
+    ],
+    { sessionId: 'sess-xyz' },
+    { text: 'all done', reason: { kind: 'completed' } },
+  ).trim().split('\n').map(line => JSON.parse(line))
+  assert.equal(raw.length, 6)
+  assert.deepEqual(raw[0], { type: 'tool_call', tool: 'botctl', input: { action: 'board_show' } })
+  assert.deepEqual(raw[1], { type: 'tool_call', tool: 'bash', input: '{malformed' })
+  assert.deepEqual(raw[2], { type: 'tool_result', result: 'line1\nline2' })
+  assert.deepEqual(raw[3], { type: 'status', phase: 'step_end', usage: { inputTokens: 5, outputTokens: 2, totalTokens: 7 } })
+  assert.deepEqual(raw[4], { type: 'status', phase: 'step_end', usage: { inputTokens: 3, outputTokens: 1, totalTokens: 4 } })
+  assert.deepEqual(raw[5], { type: 'final', text: 'all done', reason: { kind: 'completed' }, sessionId: 'sess-xyz' })
+
+  // 3. Dangling ignored symlink survives snapshotIgnoredFiles + validateSnapshotIntegrity + runGuard restore
+  await writeFile(join(ws, '.mbot/lock'), '')
+  await writeFile(join(ws, '.mbot/botctl.lock'), '')
+  await writeFile(join(ws, '.gitignore'), '.env*\ndangling-ignored.link\n')
+  execFileSync('git', ['-C', ws, 'add', '.gitignore'], { env })
+  execFileSync('git', ['-C', ws, 'commit', '-qm', 'ignore dangling link'], { env })
+  await symlink('/nonexistent/target/outside', join(ws, 'dangling-ignored.link'))
+
+  const baseHead = execFileSync('git', ['-C', ws, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+  const baseRef = execFileSync('git', ['-C', ws, 'symbolic-ref', '-q', 'HEAD'], { encoding: 'utf8' }).trim()
+  const lockInode = snapshotIgnoredFiles(ws, scratch)
+  for (const name of ['ledger.json', 'header.json', 'token.json', 'settings', 'session-events.jsonl', 'violations.jsonl', 'stderr', 'grants.json', 'secrets.json']) {
+    await writeFile(join(scratch, name), name.endsWith('.json') ? '{}' : '')
+  }
+  validateSnapshotIntegrity(scratch)
+
+  // Tamper with the dangling ignored symlink and verify runGuard restores it as a symlink
+  await rm(join(ws, 'dangling-ignored.link'))
+  await writeFile(join(ws, 'dangling-ignored.link'), 'replaced with regular file\n')
+  runGuard({ workspace: ws, scratch, baseHead, baseRef, lockInode, boardMaxLines: 80, mode: 'run' })
+  assert.equal((await lstat(join(ws, 'dangling-ignored.link'))).isSymbolicLink(), true)
+  assert.equal(await readlink(join(ws, 'dangling-ignored.link')), '/nonexistent/target/outside')
+
+  // Unexpected symlink in scratch fails validateSnapshotIntegrity; missing required file fails too
+  await symlink('/tmp/bad', join(scratch, 'bad-link'))
+  assert.throws(() => validateSnapshotIntegrity(scratch), /Unsafe private snapshot link/u)
+  await rm(join(scratch, 'bad-link'))
+  await rm(join(scratch, 'token.json'))
+  assert.throws(() => validateSnapshotIntegrity(scratch), /Incomplete or unsafe turn snapshot/u)
 })

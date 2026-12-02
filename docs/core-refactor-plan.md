@@ -139,7 +139,8 @@
 |---|---|---|
 | `lib/config.sh`, `lib/ws.sh`, `lib/lint.sh`, `lib/ops.sh` | **核心已迁至 `core/`，旧事务退出前保留薄桥；`lib/ops.sh` 待迁** | `core/repo/index.js`, `core/workspace/{config,index,lint}.js` |
 | `lib/board.sh` | **已迁移并删除** | `core/board/index.js` + `bin/botctl-core.mjs` |
-| `lib/guard.sh`, `lib/turn.sh`, `lib/turn-recovery.sh`, `lib/render.sh` | **重写后删除** | `core/transaction/` |
+| `lib/turn.sh`, `lib/turn-recovery.sh` | **已迁移并删除** | `core/transaction/turn-engine.js`（由 Node `bin/mbot-turn` 直调） |
+| `lib/guard.sh`, `lib/render.sh` | **受管回合已切至 `core/`；旧 `lib/run.sh`/`lib/dream.sh` 下线后删除** | `core/transaction/{guard,render}.js` |
 | `lib/turn-outcome.jq` | **首批已迁移并删除** | `core/transaction/outcome.js` + `plugin/dsh-adapter/turn-outcome.js` |
 | `lib/dream.sh` | **重写后删除** | `core/maintenance/dream.js` |
 | `lib/run.sh`, `lib/schedule.sh` | **重写后删除** | `core/headless/`（仅保留独立 headless 调 `dsh --profile headless`） |
@@ -175,7 +176,7 @@
 
 - 已复用仓库互斥、脱敏/哈希、Git batch、持久状态与回执证明；常规 Host `botctl`、视图检查、checkpoint 恢复和审计证明核验已在进程内执行。仓库锁由 Node 持有描述符，实际 Git 子进程继承；CLI 的 Bash → Node → Git 边界也须保留描述符。
 - `HostWriteProxy` 已有代次、幂等、撤销与 socket 原型测试，但 `MBotService` 仅创建/关闭代理，实际回合尚未签发 lease 或转交请求。
-- Node guard/render 已有独立实现与测试，主回合仍走 `bin/mbot-turn` 和 `lib/`。需要完成快照、验收、提交、取消、恢复与 CLI 调用链替换后，再删除旧桥和 `/proc` 扫描。
+- `bin/mbot-turn` 与中断恢复已改写为纯 Node 调用 `core/transaction/{turn-engine,guard,render}.js`，消除 `jq-1.6` 空字符匹配限制并删除 `lib/turn.sh` 与 `lib/turn-recovery.sh`；`lib/guard.sh`、`lib/render.sh` 暂留服务独立 `lib/run.sh`/`lib/dream.sh`，待 `HostWriteProxy` 接管运行内 CLI 写入后再一并清理 `lib/permit.sh`、`lib/shell-permit.sh` 与 `bin/turn-writers.mjs`。
 
 ### Phase 3 · 统一 Conversation 与维护（尚未合流）
 

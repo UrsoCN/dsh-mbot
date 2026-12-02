@@ -17,7 +17,7 @@ ctx.mbot.beginTurn({botId, sessionId, turn, request, requestIds?, signal?, final
 
 ## 锁、许可与审计
 
-随包 bin/mbot-turn 是 Host 专用 NDJSON 协议进程，持有数据仓库原有 flock 锁直至验收结束。它等待锁而不丢弃 DSH 可能已经 claim 的请求；取得锁后检查 PAUSED、干净工作树、角色/lint、Git 基准和控制路径，固定上下文快照。
+随包 `bin/mbot-turn` 是 Host 专用 Node NDJSON 协议进程（由 `core/transaction/turn-engine.js` 驱动），持有数据仓库原有 `flock` 锁直至验收结束。它等待锁而不丢弃 DSH 可能已经 claim 的请求；取得锁后检查 PAUSED、干净工作树、角色/lint、Git 基准和控制路径，固定上下文快照。
 
 运行内调用携带 runId/token，按子进程传递 MBOT_RUN_ID、MBOT_PERMIT_TOKEN 和目录，不修改 Host 的全局 process.env。botctl 在自己的事务锁内检查活动状态、身份、token 与期限；缺失、过期或另一代 permit 不能写入。旧 headless run 在没有活动 turn 时仍使用原接口。活动/遗留 journal 存在时，legacy 模型调用及人类写入也不能绕过；人类只读查询仍可检查现场。
 

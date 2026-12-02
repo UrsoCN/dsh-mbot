@@ -1,7 +1,7 @@
 // Pure Node replacement for lib/guard.sh:
 // Symlink-safe parent repair, ignored-file snapshotting, allowed-path verification,
 // HEAD movement detection, board rollback, and lock-inode integrity checks.
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync, appendFileSync } from 'node:fs'
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync, appendFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { gitSync, safeRepoPathSync } from '../repo/index.js'
 import { checkBoard, checkBudget } from '../workspace/lint.js'
@@ -69,6 +69,17 @@ export function recordViolation(scratch, path, reason) {
   appendFileSync(join(scratch, 'violations.jsonl'), JSON.stringify({ path, reason }) + '\n', 'utf8')
 }
 
+function copyEntryPreservingSymlink(src, dest) {
+  const info = lstatSync(src)
+  if (info.isSymbolicLink()) {
+    rmSync(dest, { recursive: true, force: true })
+    symlinkSync(readlinkSync(src), dest)
+    return
+  }
+  rmSync(dest, { recursive: true, force: true })
+  cpSync(src, dest, { verbatimSymlinks: true, preserveTimestamps: true, force: true })
+}
+
 export function restorePath(workspace, scratch, baseHead, rel, { gitDir } = {}) {
   guardParent(workspace, rel)
   const target = join(workspace, rel)
@@ -85,10 +96,9 @@ export function restorePath(workspace, scratch, baseHead, rel, { gitDir } = {}) 
   let savedInfo = null
   try { savedInfo = lstatSync(saved) } catch (error) { if (error.code !== 'ENOENT') throw error }
   if (savedInfo) {
-    rmSync(target, { force: true })
-    cpSync(saved, target, { verbatimSymlinks: true, preserveTimestamps: true, force: true })
+    copyEntryPreservingSymlink(saved, target)
   } else {
-    rmSync(target, { force: true })
+    rmSync(target, { recursive: true, force: true })
   }
 }
 
@@ -102,7 +112,7 @@ export function snapshotIgnoredFiles(workspace, scratch, { gitDir } = {}) {
     if (IGNORED_EXCLUDES.has(rel)) continue
     const dest = join(ignoredDir, rel)
     mkdirSync(dirname(dest), { recursive: true })
-    cpSync(join(workspace, rel), dest, { verbatimSymlinks: true, preserveTimestamps: true, force: true })
+    copyEntryPreservingSymlink(join(workspace, rel), dest)
   }
   return lockInodeStamp(workspace)
 }
@@ -229,7 +239,7 @@ export function runGuard({
         && readlinkSync(savedPath) === readlinkSync(livePath)) {
         continue
       }
-      if (!liveInfo || liveInfo.isSymbolicLink() || !liveInfo.isFile() || !filesEqual(livePath, savedPath)) {
+      if (savedInfo.isSymbolicLink() || !liveInfo || liveInfo.isSymbolicLink() || !liveInfo.isFile() || !filesEqual(livePath, savedPath)) {
         recordViolation(scratch, rel, 'ignored_file_changed')
         restorePath(workspace, scratch, baseHead, rel, { gitDir })
       }

@@ -35,8 +35,24 @@ async function setup(ctx) {
       return { kind: 'success', text: 'Protected test child ended' }
     } })
   ctx.effect(() => async () => { if (protectedChild) { protectedChild.terminate(); await protectedChild.waitForExit() } })
-  ctx.subprocess.spawn = spec => spec.argv[0].endsWith('/bin/mbot-turn') && existsSync(join(root, 'legacy-mode'))
-    ? spawn({ ...spec, env: { ...spec.env, PATH: `${shim}:${spec.env.PATH}` } }) : spawn(spec)
+  ctx.subprocess.spawn = spec => {
+    const child = spawn(spec)
+    if (spec.argv[0].endsWith('/bin/mbot-turn') && existsSync(join(root, 'legacy-mode'))) {
+      const write = child.stdin.write.bind(child.stdin)
+      child.stdin.write = (chunk, encodingOrCb, cb) => {
+        let frame
+        try { frame = JSON.parse(chunk) } catch {}
+        if (frame?.kind === 'finish') {
+          child.terminate()
+          const callback = typeof encodingOrCb === 'function' ? encodingOrCb : cb
+          if (typeof callback === 'function') queueMicrotask(callback)
+          return true
+        }
+        return write(chunk, encodingOrCb, cb)
+      }
+    }
+    return child
+  }
   const fetch = globalThis.fetch
   globalThis.fetch = (...args) => {
     const input = args[0], url = typeof input === 'string' || input instanceof URL ? String(input) : input.url
