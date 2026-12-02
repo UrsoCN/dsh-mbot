@@ -1,3 +1,4 @@
+import { resolveNativeAgent, readColdSessionHeader } from './dsh-adapter/sessions.js'
 // Resolve native participants and verify the fixed Bot-wide sleep source cut.
 import { isDeepStrictEqual } from 'node:util'
 import { SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
@@ -39,22 +40,18 @@ export async function resolveSleepCohort(runtime, bot, saved) {
     if (!agent) {
       const persistence = runtime.ctx.get('sessionPersistence')
       if (!persistence) throw new Error('Sleep needs native persistence to inspect cold conversation ownership')
-      let handle
-      try { handle = await persistence.open(member.sessionId, 'read') }
+      let header
+      try { header = await readColdSessionHeader(runtime.ctx, member.sessionId) }
       catch (error) {
         if (!(error instanceof SessionPersistenceNotFoundError) || error.sessionId !== member.sessionId
           || member.kind !== 'domain' || prior && !prior.absent) throw error
         entries.push({ ...member, absent: true }); continue
       }
-      try {
-        if (handle.header.id !== member.sessionId || handle.header.cwd !== bot.workspacePath || handle.header.origin === 'subagent') throw new Error('Sleep native conversation identity changed')
-      } finally { await handle.close() }
+      if (header.id !== member.sessionId || header.cwd !== bot.workspacePath || header.origin === 'subagent') throw new Error('Sleep native conversation identity changed')
       if (prior?.absent) throw new Error('A reserved Session materialized after the sleep cutoff')
       const controller = runtime.ctx.get('sessionController')
       if (!controller) throw new Error('Sleep needs native Session Controller to resolve an existing conversation')
-      const resolved = await controller.resolveAgent(member.sessionId)
-      if ('error' in resolved) throw resolved.error
-      agent = resolved.agent
+      agent = await resolveNativeAgent(runtime.ctx, member.sessionId)
     }
     if (prior?.absent) throw new Error('A reserved Session materialized after the sleep cutoff')
     await runtime.attach(agent, { botId: bot.botId })

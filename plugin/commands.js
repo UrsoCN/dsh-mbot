@@ -1,3 +1,4 @@
+import { resolveNativeAgent } from './dsh-adapter/sessions.js'
 import { redact } from './redact.js'
 import { nativeBindingAvailable, sessionResult } from './binding.js'
 import { conversationForSession } from './conversations.js'
@@ -50,9 +51,7 @@ export function apply(ctx) {
               if (!bot?.mainSessionId) throw new Error('Bot has no main Session. Use /mbot open or /mbot repair.')
               const controller = ctx.get('sessionController')
               if (!controller) throw new Error('DSH Session Controller is unavailable')
-              const resolved = await controller.resolveAgent(bot.mainSessionId)
-              if ('error' in resolved) throw resolved.error
-              agent = resolved.agent
+              agent = await resolveNativeAgent(ctx, bot.mainSessionId)
             }
             if (command.argv[0] === 'compact') {
               const compacted = await runtime.compact(agent, { signal: options.signal, sourceCommandId: invocation.commandId })

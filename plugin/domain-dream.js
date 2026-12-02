@@ -1,3 +1,4 @@
+import { resolveNativeAgent } from './dsh-adapter/sessions.js'
 import { maintenanceConnection as connection, domainMaintenanceOwner as owner } from './domain-maintenance.js'
 import { isDeepStrictEqual } from 'node:util'
 import { randomUUID } from 'node:crypto'
@@ -115,9 +116,7 @@ export async function recoverDomainDream(runtime, bot, options = {}) {
   if (!agent) {
     const controller = runtime.ctx.get('sessionController')
     if (!controller) throw new Error('Cold Dreaming recovery requires the native Session Controller')
-    const resolved = await controller.resolveAgent(journal.record.sessionId)
-    if ('error' in resolved) throw resolved.error
-    agent = resolved.agent
+    agent = await resolveNativeAgent(runtime.ctx, journal.record.sessionId)
   }
   const owned = owner(runtime, agent)
   const barrier = await runtime.coordinator.acquireBarrier(bot.botId, 'domain-dream', options)

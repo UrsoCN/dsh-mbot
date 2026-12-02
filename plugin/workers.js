@@ -1,3 +1,4 @@
+import { restoreAgentClaims } from './dsh-adapter/agents.js'
 import { randomUUID, createHash } from 'node:crypto'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session'
 import { registerBotctl } from './tools.js'
@@ -105,9 +106,7 @@ export class WorkerSession {
     if (['worker_spawn', 'worker_wait', 'worker_message', 'worker_stop'].includes(args.action)) return 'Workers cannot delegate or control other Agents'
   }
   parkInput(record) {
-    const queued = new Set([...this.agent.inbox.nextTurn, ...this.agent.inbox.nextStep].map(message => message.id))
-    const fresh = record.messages.filter(message => !record.dispatched.has(message.id) && !queued.has(message.id))
-    if (fresh.length) this.agent.inbox.splice('next-turn', 0, 0, fresh)
+    restoreAgentClaims(this.agent, record.messages, record.dispatched)
   }
   async close() {
     if (this.shutdown) return this.shutdown

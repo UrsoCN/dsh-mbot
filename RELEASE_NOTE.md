@@ -4,6 +4,13 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构原生实体与 Inbox adapter 接线（2026-12-03）
+
+- 所有生产 `resolveAgent` 调用集中到 `dsh-adapter/sessions.js`；仅主绑定 provisioning 在明确 `session/not-found` 后调用原生 create，再解析同一预留 ID，未知错误不触发创建。主绑定锁、revision、目录/角色归属、部分失败登记和 flush 仍由 Host 保持。
+- 管理诊断复用只读 stat；sleep cohort 的冷 header 检查使用原生 read handle，关闭后才返回独立 header，缺失判断仍使用原生错误类型与同一 Session ID。不会 resolve/create 缺失预留域；恢复、域维护、sleep/wake 和管理命令只 resolve。
+- Agent adapter 合流 Conversation/Worker/注销期间的原 Inbox 回存，按 native queued/dispatched 集过滤，保持原对象、顺序与两类 Inbox；用户取消/Runtime 关闭策略仍由调用者决定。闸门初始化失败回存与 Runtime/sleep 计数接入同一 adapter；删除未使用的 read/flush/fold 转发、isIdle 与辅助流原型，未改 journal、reserved 或写者静止证明。
+- 新增精确不存在才能创建、已存在不重复创建、未知错误保留身份、stat 不打开实体、冷 read 必须关闭且关闭错误传播的验收；**Node 24.9.0 验证**：完整 `npm test` 通过（359 项 Node：358 通过、1 真实模型跳过、0 失败；Bash 64/64），新增 adapter 边界专项 2/2、首批生命周期专项 94/94 和 `git diff --check` 通过。tarball 安装通过（`/tmp/mbot-plugin-install.jH7lnn`），首次 source 探针因无法检查 PID 1421825 而拒绝；事后该 PID 已不存在，独立新夹具 source/git/web-tarball 全部通过（`/tmp/mbot-plugin-install.b8X4DE`），不证明原现场已恢复，生产检查未放宽。日志 `/tmp/mbot-adapter-full249.log` 与 `/tmp/mbot-adapter-install-rest249.log` 保留。
+
 ### 核心重构固定上下文投影迁移（2026-12-03）
 
 - `core/conversation/context.js` 承接私人/域/Worker 的固定提示段与 turn 来源元数据投影；主回合提示提供者、域提示投影/校验、系统上下文退役均复用该实现，核心不导入 DSH/Cordis。

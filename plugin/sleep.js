@@ -1,3 +1,5 @@
+import { readAgentInboxCounts } from './dsh-adapter/agents.js'
+import { resolveNativeAgent } from './dsh-adapter/sessions.js'
 // Staged Sleep/Wake lifecycle for a managed Bot (R4).
 // Stages:
 //   1. Acquire BotCoordinator maintenance barrier ('sleep') + Bot data lock
@@ -100,7 +102,7 @@ export async function sleepBot(runtime, botId, options = {}) {
       for (const entry of cutoff.entries) if (!entry.absent) {
         const agent = cohort.entries.find(member => member.sessionId === entry.sessionId).agent
         sessionCutoffs[entry.sessionId] = { throughSeq: entry.cut.throughSeq,
-          queuedNextTurn: agent.inbox.nextTurn.length, queuedNextStep: agent.inbox.nextStep.length }
+          queuedNextTurn: readAgentInboxCounts(agent).nextTurn, queuedNextStep: readAgentInboxCounts(agent).nextStep }
       }
       signal.throwIfAborted()
       await writeMaintenanceJournal(bot.workspacePath, {
@@ -273,7 +275,7 @@ export async function wakeBot(runtime, botId, options = {}) {
       runtime.coordinator.clearSleeping(bot.botId)
       const main = cohort.entries.find(entry => entry.kind === 'private')
       const queues = cohort.entries.filter(entry => entry.agent).map(entry => ({ sessionId: entry.sessionId,
-        nextTurn: entry.agent.inbox.nextTurn.length, nextStep: entry.agent.inbox.nextStep.length }))
+        ...readAgentInboxCounts(entry.agent) }))
       return { kind: 'woken', wasSleeping, botId: bot.botId,
         sessionId: main?.sessionId ?? bot.mainSessionId ?? null, head, knowledgeVersion: knowledge.version,
         queued: { nextTurn: queues.reduce((sum, entry) => sum + entry.nextTurn, 0), nextStep: queues.reduce((sum, entry) => sum + entry.nextStep, 0) } }
@@ -303,9 +305,7 @@ export async function recoverSleepMaintenance(runtime, bot, options = {}) {
         && gitIsAncestor(bot.workspacePath, record.dreamCommit, currentHead))
       let agent = record.sessionId ? runtime.ctx.agents.get(record.sessionId) : undefined
       if (!agent && record.sessionId && runtime.ctx.get('sessionController')) {
-        const resolved = await runtime.ctx.get('sessionController').resolveAgent(record.sessionId)
-        if ('error' in resolved) throw resolved.error
-        agent = resolved.agent
+        agent = await resolveNativeAgent(runtime.ctx, record.sessionId)
       }
       const state = agent ? runtime.states.get(agent) : undefined
       for (const current of cohort ? cohort.entries.map(entry => entry.state).filter(Boolean) : state ? [state] : []) {

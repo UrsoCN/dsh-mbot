@@ -1,3 +1,4 @@
+import { resolveNativeAgent } from './dsh-adapter/sessions.js'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session'
@@ -94,9 +95,7 @@ export async function recoverDomainCompact(runtime, bot, options = {}) {
   if (!agent) {
     const controller = runtime.ctx.get('sessionController')
     if (!controller) throw new Error('Cold domain compact recovery requires native Session Controller')
-    const resolved = await controller.resolveAgent(journal.record.sessionId)
-    if ('error' in resolved) throw resolved.error
-    agent = resolved.agent
+    agent = await resolveNativeAgent(runtime.ctx, journal.record.sessionId)
   }
   const owned = domainMaintenanceOwner(runtime, agent)
   const barrier = await runtime.coordinator.acquireBarrier(bot.botId, 'domain-compact', options)

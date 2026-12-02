@@ -1,3 +1,4 @@
+import { restoreAgentClaims } from './dsh-adapter/agents.js'
 import { createConversationProfile } from '../core/conversation/profile.js'
 // Per-conversation session turn state machine.
 // Reserves explicit conversationKey/visibility/sessionId identity boundaries
@@ -174,9 +175,7 @@ export class ConversationSession {
     // Teardown preserves unexecuted claims. A user stop cancels its captured
     // input, while model-visible input is never requeued.
     if (signal.aborted && !this.closing && !this.runtime.closed) return
-    const pending = new Set([...this.agent.inbox.nextTurn, ...this.agent.inbox.nextStep].map(message => message.id))
-    const fresh = record.messages.filter(message => !record.dispatched.has(message.id) && !pending.has(message.id))
-    if (fresh.length) this.agent.inbox.splice('next-turn', 0, 0, fresh)
+    restoreAgentClaims(this.agent, record.messages, record.dispatched)
   }
 
   async expire(record) {

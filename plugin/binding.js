@@ -1,3 +1,4 @@
+import { resolveNativeAgent, provisionNativeMain } from './dsh-adapter/sessions.js'
 import { randomUUID } from 'node:crypto'
 import { createInterface } from 'node:readline'
 import { join } from 'node:path'
@@ -21,13 +22,12 @@ export async function resolveBinding(host, identity, options = {}) {
   const workspace = registry.get(bot.workspaceId)
   if (!workspace || workspace.path !== bot.workspacePath || !workspace.sessionIds.includes(bot.mainSessionId)) throw new Error(`Main Session workspace needs /mbot repair ${bot.botId}`)
   if (registry.archivedSessionIds.includes(bot.mainSessionId)) throw new Error('Main Session is archived; restore it in DSH before opening')
-  const resolved = await host.ctx.get('sessionController').resolveAgent(bot.mainSessionId)
-  if ('error' in resolved) throw resolved.error
-  if (resolved.agent.id !== bot.mainSessionId || resolved.agent.session.header.cwd !== bot.workspacePath
-    || resolved.agent.session.header.origin === 'subagent') throw new Error('Main Session identity, directory or ownership does not match the Bot')
+  const agent = await resolveNativeAgent(host.ctx, bot.mainSessionId)
+  if (agent.id !== bot.mainSessionId || agent.session.header.cwd !== bot.workspacePath
+    || agent.session.header.origin === 'subagent') throw new Error('Main Session identity, directory or ownership does not match the Bot')
   options.signal?.throwIfAborted()
   if (host.closed || !isDeepStrictEqual(host.bot({ botId: bot.botId }), bot)) throw new Error('Bot binding changed or Host closed; reload before opening')
-  await host.ctx.get('mbotRuntime').attach(resolved.agent, { botId: bot.botId })
+  await host.ctx.get('mbotRuntime').attach(agent, { botId: bot.botId })
   return structuredClone(bot)
 }
 
@@ -103,18 +103,8 @@ export async function provisionBinding(host, identity, options = {}) {
       if (bot.workspaceId !== workspace.id) await update({ workspaceId: workspace.id })
       check()
       // Resolve first: create's blank-only reuse can otherwise mint duplicates.
-      let resolved = await host.ctx.get('sessionController').resolveAgent(sessionId)
-      let newlyCreated = false
-      if ('error' in resolved) {
-        if (resolved.error.code !== 'session/not-found') throw resolved.error
-        const result = await host.ctx.get('sessionController').create({ workspaceId: workspace.id, sessionId })
-        if (result.sessionId !== sessionId) throw new Error(`DSH created unexpected Session ${result.sessionId}; reserved ${sessionId} retained for repair`)
-        newlyCreated = true
-        resolved = await host.ctx.get('sessionController').resolveAgent(sessionId)
-        if ('error' in resolved) throw resolved.error
-      }
+      const { agent, newlyCreated } = await provisionNativeMain(host.ctx, { workspaceId: workspace.id, sessionId })
       check()
-      const { agent } = resolved
       if (agent.id !== sessionId || agent.session.header.cwd !== bot.workspacePath || agent.session.header.origin === 'subagent') {
         throw new Error('Main Session identity, directory or ownership does not match the Bot')
       }

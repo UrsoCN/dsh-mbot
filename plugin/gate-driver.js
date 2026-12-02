@@ -1,3 +1,4 @@
+import { parkAgentMessages } from './dsh-adapter/agents.js'
 // Agent-owned gate driver & ABI migration layer.
 // Gates outlive Runtime module reloads via the shared Agent-keyed cell registry.
 import { botSections, reconcileContext, turnContext } from './context.js'
@@ -101,7 +102,7 @@ export function installGates(agent, cell) {
     catch (error) {
       const messages = cell.state?.current?.messages ?? cell.parked ?? []
       if (input.signal && !input.signal.aborted && messages.length) {
-        agent.inbox.splice('next-turn', 0, 0, messages)
+        parkAgentMessages(agent, messages)
         if (cell.state?.current) cell.state.current.messages = []
         cell.parked = []
       }

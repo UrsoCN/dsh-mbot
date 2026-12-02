@@ -1,3 +1,4 @@
+import { readAgentInboxCounts, restoreAgentClaims } from './dsh-adapter/agents.js'
 import z from '@deepseek-ai/schemastery'
 import { registerBotctl } from './tools.js'
 import { WorkerManager, WorkerSession } from './workers.js'
@@ -390,9 +391,7 @@ export class MBotRuntime extends Service {
     const onlyHeldAdmission = state?.retiring && !state.current?.lease && !state.current?.admission
     if (state && !onlyHeldAdmission && (agent.status !== 'idle' || state.current && !state.current.settled)) throw new Error('Bot is busy; wait for its managed turn/audit before removal')
     if (onlyHeldAdmission) {
-      const pending = new Set([...agent.inbox.nextTurn, ...agent.inbox.nextStep].map(message => message.id))
-      const messages = state.current?.messages.filter(message => !pending.has(message.id)) ?? []
-      if (messages.length) agent.inbox.splice('next-turn', 0, 0, messages)
+      restoreAgentClaims(agent, state.current?.messages ?? [])
     }
     if (state) {
       state.closing = true
@@ -463,7 +462,7 @@ export class MBotRuntime extends Service {
     if (!state) {
       const retired = cells.get(agent)?.retired
       if (retired) return { botId: retired.bot.botId, sessionId: agent.id, state: 'retired',
-        queued: { nextTurn: agent.inbox.nextTurn.length, nextStep: agent.inbox.nextStep.length }, error: 'Bot was removed; old Session will not execute business turns' }
+        queued: readAgentInboxCounts(agent), error: 'Bot was removed; old Session will not execute business turns' }
       throw new Error('Session is not managed by the active MBot Runtime')
     }
     const record = state.current
@@ -479,7 +478,7 @@ export class MBotRuntime extends Service {
     return structuredClone({ botId: state.botId, sessionId: agent.id,
       state: this.closed || !this.ready || state.closing || state.initializing ? 'unavailable' : this.recoveries.has(state.botId) ? 'recovering' : state.retiring ? 'removing' : maintenance === 'sleeping' ? 'sleeping' : maintenance ? 'maintaining' : error ? 'failed'
         : state.conversation.state === 'reserved' ? 'reserved' : record && !record.ended ? record.lease ? 'active' : 'admitting' : record && !record.settled ? 'auditing' : 'idle',
-      queued: { nextTurn: agent.inbox.nextTurn.length, nextStep: agent.inbox.nextStep.length },
+      queued: readAgentInboxCounts(agent),
       ...(lastReceipt ? { lastReceipt } : {}), ...(error ? { error } : {}) })
   }
 

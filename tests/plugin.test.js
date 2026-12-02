@@ -1,3 +1,4 @@
+import { resolveNativeAgent, provisionNativeMain, readColdSessionHeader, statNativeSession } from '../plugin/dsh-adapter/sessions.js'
 import { registerConversationBotctl } from '../plugin/conversation-tools.js'
 import { writeFileSync } from 'node:fs'
 import { selectDreamInputs } from '../core/maintenance/dream-inputs.js'
@@ -78,6 +79,47 @@ async function call(ctx, args, extra = {}) {
   return batch.results[0].result
 }
 function text(result) { return result.content.filter(block => block.type === 'text').map(block => block.text).join('\n') }
+
+test('native adapter resolves existing entities and creates only on exact main not-found', async () => {
+  const agent = { id: 'reserved-main' }
+  const missing = Object.assign(new Error('missing'), { code: 'session/not-found' })
+  const unreadable = Object.assign(new Error('unreadable'), { code: 'session/unreadable' })
+  let result = { error: missing }, creates = 0
+  const controller = {
+    async resolveAgent() { return result },
+    async create(input) { creates++; result = { agent }; return input },
+  }
+  const ctx = { get: name => name === 'sessionController' ? controller : undefined }
+  await assert.rejects(resolveNativeAgent(ctx, agent.id), error => error === missing)
+  assert.equal(creates, 0)
+  assert.deepEqual(await provisionNativeMain(ctx, { workspaceId: 'workspace', sessionId: agent.id }), { agent, newlyCreated: true })
+  assert.deepEqual(await provisionNativeMain(ctx, { workspaceId: 'workspace', sessionId: agent.id }), { agent, newlyCreated: false })
+  assert.equal(creates, 1)
+  result = { error: unreadable }
+  await assert.rejects(provisionNativeMain(ctx, { workspaceId: 'workspace', sessionId: agent.id }), error => error === unreadable)
+  assert.equal(creates, 1)
+})
+
+test('native cold adapter closes its read handle and stat never opens or resolves an entity', async () => {
+  const header = { id: 'cold', cwd: '/isolated' }, calls = []
+  const persistence = {
+    async open(id, access) { calls.push(['open', id, access]); return { header, async close() { calls.push(['close']) } } },
+    async stat(id, options) { calls.push(['stat', id, options]); return undefined },
+  }
+  const ctx = { get: name => name === 'sessionPersistence' ? persistence : undefined }
+  const observed = await readColdSessionHeader(ctx, 'cold')
+  assert.deepEqual(observed, header)
+  assert.notEqual(observed, header)
+  assert.deepEqual(calls, [['open', 'cold', 'read'], ['close']])
+  calls.length = 0
+  const options = { signal: new AbortController().signal }
+  assert.deepEqual(await statNativeSession(ctx, 'cold', options), { available: true, snapshot: undefined })
+  assert.deepEqual(calls, [['stat', 'cold', options]])
+  assert.deepEqual(await statNativeSession({ get: () => undefined }, 'cold'), { available: false, snapshot: undefined })
+  const failure = new Error('close failed')
+  persistence.open = async () => ({ header, async close() { throw failure } })
+  await assert.rejects(readColdSessionHeader(ctx, 'cold'), error => error === failure)
+})
 
 test('native tool pipeline builds a task, enforces blocked reason and leaves memory unchanged', async t => {
   const { ctx, ws } = await app(t)

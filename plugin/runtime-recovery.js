@@ -1,3 +1,4 @@
+import { resolveNativeAgent } from './dsh-adapter/sessions.js'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { journalDigest, readJournal, recoveryInput, validateOwnership } from './recovery-proof.js'
@@ -91,9 +92,7 @@ export async function recoverRuntime(runtime, bot, journal, options) {
       validateDomainJournal(journal)
       if (!isDeepStrictEqual(journal.conversation, conversationViewScope(conversation))) throw new Error('Recovery journal changed its persistent domain ownership')
     } else if (journal.conversation || [4, 5, 6].includes(journal.schemaVersion)) throw new Error('Domain recovery requires persistent conversation ownership')
-    const resolved = await awaited(options.signal, controller.resolveAgent(journal.sessionId))
-    if ('error' in resolved) throw resolved.error
-    const agent = resolved.agent
+    const agent = await awaited(options.signal, resolveNativeAgent(runtime.ctx, journal.sessionId))
     if (agent.id !== journal.sessionId || agent.session.header.cwd !== bot.workspacePath || agent.status !== 'idle') throw new Error('Native recovery Session ownership is not idle or does not match the Bot')
     const retired = runtime.ctx.mbot.registry().retiredBots.find(entry => entry.bot.botId === bot.botId)
     if (retired) await awaited(options.signal, runtime.attachRetired(agent, retired))

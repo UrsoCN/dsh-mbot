@@ -1,3 +1,4 @@
+import { resolveNativeAgent } from './dsh-adapter/sessions.js'
 // Bot-level coordinator: maintenance barriers, conversation mapping, and removal coordination.
 // Single Bot maintenance operations (manual compact, sleep/wake, removal, recovery)
 // serialize through this layer without creating a second model queue.
@@ -135,10 +136,9 @@ export class BotCoordinator {
           if (live) {
             const controller = runtime.ctx.get('sessionController')
             if (!controller) throw new Error('Bound Bot removal requires the native Session Controller')
-            const result = await controller.resolveAgent(id)
-            if ('error' in result) throw result.error
-            if (result.agent !== live || !states.some(state => state.agent === live)) throw new Error('Live main Session has no verified Runtime ownership for removal')
-            header = result.agent.session.header
+            const agent = await resolveNativeAgent(runtime.ctx, id)
+            if (agent !== live || !states.some(state => state.agent === live)) throw new Error('Live main Session has no verified Runtime ownership for removal')
+            header = agent.session.header
           } else {
             const persistence = runtime.ctx.get('sessionPersistence')
             if (!persistence) throw new Error('Cold Bot removal requires native Session persistence')

@@ -1,3 +1,4 @@
+import { resolveNativeAgent } from './dsh-adapter/sessions.js'
 import { validateProfileSnapshot } from '../core/conversation/profile.js'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session'
 import { BlockAssembler, isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
@@ -312,9 +313,7 @@ export async function recoverMaintenanceCompaction(runtime, bot, options = {}) {
   if (!agent) {
     const controller = runtime.ctx.get('sessionController')
     if (!controller) throw new Error('Compaction maintenance recovery requires native Session Controller')
-    const resolved = await controller.resolveAgent(record.sessionId)
-    if ('error' in resolved) throw resolved.error
-    agent = resolved.agent
+    agent = await resolveNativeAgent(runtime.ctx, record.sessionId)
   }
   const state = runtime.states.get(agent)
   if (!state) throw new Error('Compaction maintenance recovery requires a managed Session')

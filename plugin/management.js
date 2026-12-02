@@ -1,3 +1,4 @@
+import { statNativeSession } from './dsh-adapter/sessions.js'
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { access, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -69,7 +70,7 @@ export async function inspectBot(host, bot, signal) {
   const persistence = host.ctx.get('sessionPersistence')
   if (sessionId && persistence) {
     try {
-      const snapshot = await persistence.stat(sessionId, { signal })
+      const { snapshot } = await statNativeSession(host.ctx, sessionId, { signal })
       if (!snapshot) issue('session-missing', 'Native Session is missing; inspect its history and repair explicitly')
       else if (snapshot.header.id !== sessionId || snapshot.header.cwd !== bot.workspacePath || snapshot.header.origin === 'subagent') issue('session-mismatch', 'Native Session identity, directory or ownership does not match')
       else if (snapshot.formatStatus === 'migration-required') issue('session-migration', 'Native Session format requires migration in DSH')
