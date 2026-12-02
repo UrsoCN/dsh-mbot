@@ -1,0 +1,398 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-02T20:17:42.672Z",
+  "model": "local scripted headless fixture; no external model",
+  "repositories": [
+    {
+      "label": "0.1.0",
+      "sourceCommit": "27cb31ce66ae25735abbb6d06fa2bcaa5fe6c89b",
+      "bundle": "0.1.0.bundle",
+      "bundleHash": "7abefc808ff388a7bd6a6115f7d407ad699b7f3b98b2d494de073669d3b59e92",
+      "head": "1ee020735c47ffa256d8b7c932eef0f0d4c2c656",
+      "commits": [
+        "5966bb18341522691c6fb03e79913a0031e4d68d",
+        "00b15de007e543948d938dff4c4462f9e894d1b9",
+        "d9b1809851b12098b7b7ed58eab9a5a111b6007e",
+        "731d233fa231064c8799ba40e136457f7b790791",
+        "932f3ab560db07e20fdcd5f3eeb376966f4b9f5c",
+        "f924d5ce53a684dcd358525e28982b7a95509d97",
+        "a30063c98aa3d10ae58102057c8928f33114743e",
+        "1ee020735c47ffa256d8b7c932eef0f0d4c2c656"
+      ],
+      "commands": [
+        {
+          "program": "mbot",
+          "args": [
+            "init",
+            "/tmp/mbot-historical-generation.zJu5sx/0.1.0/data"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "92911186a83353751df66a1d88f4b6558bfb975fa938dcdfff3986d46e0e8b60",
+          "head": "5966bb18341522691c6fb03e79913a0031e4d68d"
+        },
+        {
+          "program": "botctl",
+          "args": [
+            "board",
+            "add",
+            "Historical archived task",
+            "--owner",
+            "researcher"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "68b80d6619619255a4d004d54476de51f9157acd0a9d97cd294a0a3862cad3dd",
+          "head": "d9b1809851b12098b7b7ed58eab9a5a111b6007e"
+        },
+        {
+          "program": "botctl",
+          "args": [
+            "task",
+            "result",
+            "001",
+            "--as",
+            "researcher"
+          ],
+          "exitCode": 0,
+          "stdinHash": "c6928fadc629dd369981b94ff80b9b80e487d073e2734526b3af77b310fb099a",
+          "stdoutHash": "8ad315149068d39e6c182eea0aba91811b7f12dd94274e6690ec5146761a793e",
+          "head": "731d233fa231064c8799ba40e136457f7b790791"
+        },
+        {
+          "program": "botctl",
+          "args": [
+            "board",
+            "set",
+            "001",
+            "done"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "24712377a5d2889153ec18ceb71d25920970c66a5a142a627fcc924326ab9876",
+          "head": "932f3ab560db07e20fdcd5f3eeb376966f4b9f5c"
+        },
+        {
+          "program": "mbot",
+          "args": [
+            "archive"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "f594f9f2c312e3f1f2c4f11c1bbf3daf94faf5fb9480efae975421dcce5912cc",
+          "head": "f924d5ce53a684dcd358525e28982b7a95509d97"
+        },
+        {
+          "program": "botctl",
+          "args": [
+            "boot",
+            "researcher"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "e34291e4a2bdee95885f933b6c7ba84dda9b2fe265c782019b17de656c8f19d8",
+          "head": "f924d5ce53a684dcd358525e28982b7a95509d97"
+        },
+        {
+          "program": "mbot",
+          "args": [
+            "run",
+            "chief",
+            "Historical fixture conversation"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "aedbd81fc30529decc8b103103b59a9256b53574030ae99fa3bcff279bbb6c9b",
+          "head": "a30063c98aa3d10ae58102057c8928f33114743e"
+        },
+        {
+          "program": "mbot",
+          "args": [
+            "dream"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "fc710bbd9fd0b3353d53c8d514d6a6e0a86c2b519212faad41cac6f14288e67b",
+          "head": "1ee020735c47ffa256d8b7c932eef0f0d4c2c656"
+        },
+        {
+          "program": "botctl",
+          "args": [
+            "lint"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "f1b58153483ffce4e96428a12628dc2e0a2da96f26a3f755fa1da97dc587fe7c",
+          "head": "1ee020735c47ffa256d8b7c932eef0f0d4c2c656"
+        }
+      ],
+      "preserved": {
+        "AGENTS.md": "e22cb1bbd0d7bab777bcc4b891d49c8c40bad7daadf0671a19b8bc009a2ad36e",
+        "bots/researcher/SOUL.md": "2e5a4a0f02f7cbb340ff43fd097f17f71f5cf35c47395c54dfd0a4542c4fc334",
+        "bots/researcher/MEMORY.md": "99f7fb7539ad1c7fa3a2595c0846f978d780b8613352a15f0acd78a3aff4d8a5"
+      }
+    },
+    {
+      "label": "0.2.0-rc.1",
+      "sourceCommit": "e3c5ca747267f5e898785e7105ed15f3862b8758",
+      "bundle": "0.2.0-rc.1.bundle",
+      "bundleHash": "4b7bcfae3d5f7a5bac64432aeea3006ed0ab6499eb3be32702679b6cf27e2b87",
+      "head": "126dbf933c00d51455c2bef7646f5484ba0f3de3",
+      "commits": [
+        "823ddd146df9fdd52522a7d25605558361dd635c",
+        "4fcd00187b23134431a5ffaab70489e786595ff7",
+        "5ec2988c008b030b1a2db4b63ccb1966d765fd22",
+        "881edca491a3cf847b45d0b38aee078b04f122dc",
+        "17c47b70f0637e07b2468d31b43fa76a451c4440",
+        "17328cafd3225e0d31d90c23ffc931c15777c16e",
+        "bfd33a9382e6c6e3b286e0c2e7a45f7826e2e824",
+        "126dbf933c00d51455c2bef7646f5484ba0f3de3"
+      ],
+      "commands": [
+        {
+          "program": "mbot",
+          "args": [
+            "init",
+            "/tmp/mbot-historical-generation.zJu5sx/0.2.0-rc.1/data"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "920883b66573eb3740aed916cefd87498d4572c257cbda1783dd3ee688c3ad3a",
+          "head": "823ddd146df9fdd52522a7d25605558361dd635c"
+        },
+        {
+          "program": "botctl",
+          "args": [
+            "board",
+            "add",
+            "Historical archived task",
+            "--owner",
+            "researcher"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "68b80d6619619255a4d004d54476de51f9157acd0a9d97cd294a0a3862cad3dd",
+          "head": "5ec2988c008b030b1a2db4b63ccb1966d765fd22"
+        },
+        {
+          "program": "botctl",
+          "args": [
+            "task",
+            "result",
+            "001",
+            "--as",
+            "researcher"
+          ],
+          "exitCode": 0,
+          "stdinHash": "c6928fadc629dd369981b94ff80b9b80e487d073e2734526b3af77b310fb099a",
+          "stdoutHash": "8ad315149068d39e6c182eea0aba91811b7f12dd94274e6690ec5146761a793e",
+          "head": "881edca491a3cf847b45d0b38aee078b04f122dc"
+        },
+        {
+          "program": "botctl",
+          "args": [
+            "board",
+            "set",
+            "001",
+            "done"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "24712377a5d2889153ec18ceb71d25920970c66a5a142a627fcc924326ab9876",
+          "head": "17c47b70f0637e07b2468d31b43fa76a451c4440"
+        },
+        {
+          "program": "mbot",
+          "args": [
+            "archive"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "f594f9f2c312e3f1f2c4f11c1bbf3daf94faf5fb9480efae975421dcce5912cc",
+          "head": "17328cafd3225e0d31d90c23ffc931c15777c16e"
+        },
+        {
+          "program": "botctl",
+          "args": [
+            "boot",
+            "researcher"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "e34291e4a2bdee95885f933b6c7ba84dda9b2fe265c782019b17de656c8f19d8",
+          "head": "17328cafd3225e0d31d90c23ffc931c15777c16e"
+        },
+        {
+          "program": "mbot",
+          "args": [
+            "run",
+            "chief",
+            "Historical fixture conversation"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "ddde64205d2b90708e0781335e7e62b8d8be2087d1c9222c6abbbf5af21ea022",
+          "head": "bfd33a9382e6c6e3b286e0c2e7a45f7826e2e824"
+        },
+        {
+          "program": "mbot",
+          "args": [
+            "dream"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "a763bbaf8f7de1a452e84f90ed0be026710baa9c89a5b6c611230346befc0c99",
+          "head": "126dbf933c00d51455c2bef7646f5484ba0f3de3"
+        },
+        {
+          "program": "botctl",
+          "args": [
+            "lint"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "f1b58153483ffce4e96428a12628dc2e0a2da96f26a3f755fa1da97dc587fe7c",
+          "head": "126dbf933c00d51455c2bef7646f5484ba0f3de3"
+        }
+      ],
+      "preserved": {
+        "AGENTS.md": "e22cb1bbd0d7bab777bcc4b891d49c8c40bad7daadf0671a19b8bc009a2ad36e",
+        "bots/researcher/SOUL.md": "2e5a4a0f02f7cbb340ff43fd097f17f71f5cf35c47395c54dfd0a4542c4fc334",
+        "bots/researcher/MEMORY.md": "99f7fb7539ad1c7fa3a2595c0846f978d780b8613352a15f0acd78a3aff4d8a5"
+      }
+    },
+    {
+      "label": "dev",
+      "sourceCommit": "6af582ffd16be8f1cbafe89d0ad4f4bef3850cbb",
+      "bundle": "dev.bundle",
+      "bundleHash": "b9b7b582595e3f772b66a3d7d222fb6c9525a93e28229c5fb17e783cfbecded8",
+      "head": "6afd2fd536384470123d7fbe1908648403b0d841",
+      "commits": [
+        "7f7f3aa503b722b6e4398b2adaeac2843f24741b",
+        "d306552b1a721a31354121f8dc50efff5fa62da5",
+        "4b63d153c45ff18b741866e66e8fd29261460609",
+        "b399d72a40979ac3833b1f4e3526d3826f306d17",
+        "62717eae380ddab572eeec20d73526086a6d7085",
+        "cdaa71754cace77d78fd80dc5d1a5262258b9b77",
+        "83a61252c2f391f12f484108bf3bfcb2c91a7c19",
+        "24eb2a49e3ceaeee2021c2ddf2c0be56bab0990c",
+        "6afd2fd536384470123d7fbe1908648403b0d841"
+      ],
+      "commands": [
+        {
+          "program": "mbot",
+          "args": [
+            "init",
+            "/tmp/mbot-historical-generation.zJu5sx/dev/data"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "e44e0326cffeb7194cb91d7baed1cbd5b79b3b4e6c2bcdb3dbccbe964e2cd51b",
+          "head": "7f7f3aa503b722b6e4398b2adaeac2843f24741b"
+        },
+        {
+          "program": "botctl",
+          "args": [
+            "board",
+            "add",
+            "Historical archived task",
+            "--owner",
+            "researcher"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "68b80d6619619255a4d004d54476de51f9157acd0a9d97cd294a0a3862cad3dd",
+          "head": "4b63d153c45ff18b741866e66e8fd29261460609"
+        },
+        {
+          "program": "botctl",
+          "args": [
+            "task",
+            "result",
+            "001",
+            "--as",
+            "researcher"
+          ],
+          "exitCode": 0,
+          "stdinHash": "c6928fadc629dd369981b94ff80b9b80e487d073e2734526b3af77b310fb099a",
+          "stdoutHash": "8ad315149068d39e6c182eea0aba91811b7f12dd94274e6690ec5146761a793e",
+          "head": "b399d72a40979ac3833b1f4e3526d3826f306d17"
+        },
+        {
+          "program": "botctl",
+          "args": [
+            "board",
+            "set",
+            "001",
+            "done"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "24712377a5d2889153ec18ceb71d25920970c66a5a142a627fcc924326ab9876",
+          "head": "62717eae380ddab572eeec20d73526086a6d7085"
+        },
+        {
+          "program": "mbot",
+          "args": [
+            "archive"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "f594f9f2c312e3f1f2c4f11c1bbf3daf94faf5fb9480efae975421dcce5912cc",
+          "head": "cdaa71754cace77d78fd80dc5d1a5262258b9b77"
+        },
+        {
+          "program": "botctl",
+          "args": [
+            "boot",
+            "researcher"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "e34291e4a2bdee95885f933b6c7ba84dda9b2fe265c782019b17de656c8f19d8",
+          "head": "cdaa71754cace77d78fd80dc5d1a5262258b9b77"
+        },
+        {
+          "program": "mbot",
+          "args": [
+            "run",
+            "chief",
+            "Historical fixture conversation"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "80d0e9e46583dfc1661031d71b0b5a8a93b3a758082db78049ef3a5b532c1f65",
+          "head": "83a61252c2f391f12f484108bf3bfcb2c91a7c19"
+        },
+        {
+          "program": "mbot",
+          "args": [
+            "dream"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "f8dd4b0f13b77a3515a7ff526d942012923a8c632c1092ff434449ce7f6c1e97",
+          "head": "24eb2a49e3ceaeee2021c2ddf2c0be56bab0990c"
+        },
+        {
+          "program": "botctl",
+          "args": [
+            "lint"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "f1b58153483ffce4e96428a12628dc2e0a2da96f26a3f755fa1da97dc587fe7c",
+          "head": "24eb2a49e3ceaeee2021c2ddf2c0be56bab0990c"
+        },
+        {
+          "program": "botctl",
+          "args": [
+            "lint"
+          ],
+          "exitCode": 0,
+          "stdoutHash": "f1b58153483ffce4e96428a12628dc2e0a2da96f26a3f755fa1da97dc587fe7c",
+          "head": "6afd2fd536384470123d7fbe1908648403b0d841"
+        }
+      ],
+      "preserved": {
+        "AGENTS.md": "e22cb1bbd0d7bab777bcc4b891d49c8c40bad7daadf0671a19b8bc009a2ad36e",
+        "bots/researcher/SOUL.md": "2e5a4a0f02f7cbb340ff43fd097f17f71f5cf35c47395c54dfd0a4542c4fc334",
+        "bots/researcher/MEMORY.md": "99f7fb7539ad1c7fa3a2595c0846f978d780b8613352a15f0acd78a3aff4d8a5",
+        "memory/conversations/conversation-10000000-0000-4000-8000-000000000002/AGENTS.md": "7a0c4cb6b354f16fedc46b50aaeaa3945afc3ca1a6e4a9861fec36f266b304b0",
+        "memory/conversations/conversation-10000000-0000-4000-8000-000000000002/SOUL.md": "30076e5c2dfdf814824022b4ffe38f8f37a13afa35a7c0e92f25a6fa79184fe9",
+        "memory/conversations/conversation-10000000-0000-4000-8000-000000000002/MEMORY.md": "31d01e9a65c66edf4a15626d6c604c9870c6aacb4a0a3778d04cb38d4b6c9987",
+        "memory/shared/facts.md": "1472ac48365013c7c41152d65229d3122a4a879666748f9626dd322e4d86f93d",
+        "memory/conversations/conversation-10000000-0000-4000-8000-000000000002/VIEW.json": "c962bacdb973d36b2fd982c2fb0f215ad72a67b1032e8d8dde71070b08974d07"
+      },
+      "domain": {
+        "scope": {
+          "botId": "bot-10000000-0000-4000-8000-000000000001",
+          "conversationId": "conversation-10000000-0000-4000-8000-000000000002",
+          "conversationKey": "domain:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "sessionId": "session-10000000-0000-4000-8000-000000000003",
+          "visibility": "group",
+          "accessHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        },
+        "role": "chief",
+        "publication": "6afd2fd536384470123d7fbe1908648403b0d841"
+      }
+    }
+  ],
+  "modelHash": "5551ff3eaf3e5604c7a880e6144f3f6a7f63a5c23d9f20367c96fce5e64bedfd"
+}

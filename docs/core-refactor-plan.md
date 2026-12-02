@@ -162,7 +162,7 @@
 
 ### Phase 0 · 固定范围与兼容基线
 
-冻结 v1–v6 契约和跨 ABI HMR 的新增能力。保存现有格式的输入/输出样本与已发布数据布局，后续补齐旧仓库全链路夹具。明确单仓库写者归属、升级前未结算 journal 的处理，以及独立旧历史 reader 的边界。
+冻结 v1–v6 契约和跨 ABI HMR 的新增能力。保存现有格式的输入/输出样本与已发布数据布局，实际版本 CLI 已生成并冻结 0.1/rc.1/dev Git bundle，含归档任务、真实 transcript/meta/Dreaming/checkpoint 与开发版 VIEW；当前私人数据路径已覆盖读取 → 对话提交 → Dreaming → 中断恢复，原生/域维护联合验收继续随对应迁移推进。明确单仓库写者归属、升级前未结算 journal 的处理，以及独立旧历史 reader 的边界。
 
 ### Phase 1 · 共享 Node 核心与宿主适配边界（进行中）
 
@@ -185,7 +185,7 @@
 - 固定快照完整性校验已由 Node turn-engine 执行，回合回复与 context/candidate/compaction 封存直接在 `bin/mbot-turn` 的受锁事务内调用核心/Host 证明函数；删除无生产调用者的 snapshot/reply/state/actor/receipt/runtime-recovery CLI helper，测试与 benchmark 直接调用生产核心/Host 证明接口。其余兼容 helper 与写者归属验收仍继续推进。
 - 域视图与契约函数已迁入 `core/conversation/profile.js`；`ConversationProfile` 已绑定 Session/上下文 schema、工具模式与维护身份，知识读/缓存已由 `core/conversation/knowledge.js` 共享；`plugin/conversation-tools.js` 统一私人/域/Worker 工具注册、审批和执行生命周期，固定 argv 与结果处理由核心提供，原生声明及各 scope 能力保持独立。固定私人/域/Worker 提示段与 turn 元数据投影已共用 `core/conversation/context.js`；原生上下文编排与 Dreaming/compaction 维护算法仍待合流，不能把描述符接线视为整个管道完成。
 - `core/maintenance/index.js` 提供 transcript 归档、GC 与配置编辑；仅配置编辑接入管理服务，UI 仍待交付。维护写入必须拒绝未结算 turn/维护 journal；归档须保留原始域归属及 Dreaming 消费偏移，不修改旧审计。
-- 正式归档入口及中断恢复、历史 checkpoint/reply/域维护兼容仍待验收。合成 Golden 布局不能替代历史版本真实仓库的全链路迁移证明。
+- 正式归档入口及中断恢复、历史 checkpoint/reply/域维护兼容仍待验收。历史版本实际 CLI 生成的冻结 Git bundle 已用于当前私人数据迁移链（含域 VIEW 范围/跨 Bot 读取拒绝）；合成 Golden 布局仍仅作补充，不能用这些私人数据证据代替原生 checkpoint/reply/域维护归档联合验收。
 
 ### Phase 4 · 收紧宿主支持范围（待迁移调用者）
 

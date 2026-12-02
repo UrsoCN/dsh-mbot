@@ -4,6 +4,13 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构实际历史仓库冻结与私人迁移验收（2026-12-03）
+
+- `tests/generate-historical-repos.mjs` 从 `v0.1.0`、`v0.2.0-rc.1` 对应 commit 与固定开发提交 `6af582f` 导出完整框架，通过实际版本 CLI 初始化、创建/结果/完成/归档任务、boot、headless 对话和 Dreaming，冻结三个自包含 Git bundle。模型为已标注的本地脚本，不访问 API；业务 transcript/meta/报告/checkpoint 均由版本 Host 生成。
+- manifest 绑定 source commit、生成时间、提交 DAG/HEAD、bundle/model/文档 hash 与成功 CLI 参数/stdin/stdout hash；旧两个版本各 8 个提交，开发版第 9 个为人类发布显式域资料/VIEW，并由该版本 readDomainView 验证。自定义协议/研究角色与域资料均纳入保留检查。生成器拒绝覆盖冻结或部分输出，失败保留隔离目录；初次 task stdin/报告目录与非法 Session ID 的生成错误已在冻结前修正。
+- 当前公开 CLI 在各 bundle 克隆上完成读取 → headless 对话提交 → Dreaming，可信 Host 的 data-subprocesses 回合中断后经公开 recover 单次结算，保持 PAUSED、干净工作树、自定义文档和原 bundle；域 VIEW 固定范围与跨 Bot 读取拒绝同时验证。此基础不证明原生额外域准入、Worker/compaction 旧现场或正式归档联合验收，相关任务保留。
+- **Node 24.9.0 验证**：基础历史 fixture 完整 `npm test` 通过（366 项 Node：365 通过、1 真实模型跳过、0 失败；Bash 64/64），最终含 VIEW 的升级专项 4/4 通过。日志 `/tmp/mbot-historical-full249.log`、`/tmp/mbot-historical-domain-upgrade249.log`；最终 VIEW 扩展后未重复全部回归，新增路径已独立验收。包 dry-run 确认测试 bundle/model/generator 均不入包，链接、冻结覆盖拒绝/bundle hash 不变与 `git diff --check` 通过。
+
 ### 核心重构独立只读 SDK adapter 收口（2026-12-03）
 
 - `dsh-adapter/storage.js` 接管原 native-storage 的已安装 SDK 解析、只读 Session handle 与独立 Cordis context，并合流 native-context 的精确缺包回退解析；CLI migrate-readonly 和原生上下文 cut 核验直接调用该 adapter。旧 native-storage 文件删除，包验收检查不得入包。

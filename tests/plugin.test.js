@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { proveTurnReceipt, pendingReceipt } from '../plugin/receipt-proof.js'
 import { AuxiliaryResponse } from '../plugin/dsh-adapter/llm.js'
 import { resolveNativeAgent, provisionNativeMain, readColdSessionHeader, statNativeSession } from '../plugin/dsh-adapter/sessions.js'
@@ -25,7 +26,7 @@ import { redact } from '../plugin/redact.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { BotRegistry } from '../plugin/instances.js'
 import { conversationKey, conversationSource, conversationAccess, reserveConversationRecord, validateConversation } from '../plugin/conversations.js'
-import { conversationViewPath, conversationViewPolicy, readConversationView, conversationViewDocument, conversationViewLimits, conversationViewScope } from '../plugin/conversation-view.js'
+import { conversationViewPath, conversationViewPolicy, readConversationView, conversationViewDocument, conversationViewLimits, conversationViewScope, readDomainView } from '../plugin/conversation-view.js'
 import { openTurn } from '../plugin/turn.js'
 import { readDomainTransaction, executeDomainData } from '../core/transaction/domain.js'
 import { contextHash, contextSnapshotType, contextReferences, verifyContextCut, validateContextSnapshot } from '../plugin/context-state.js'
@@ -2285,6 +2286,68 @@ test('management diagnostics observe missing, archived and mismatched native ent
   assert.ok((await inspectBot(host, bot)).issues.some(item => item.code === 'data-missing'))
   const controller = new AbortController(); controller.abort(new Error('cancel diagnostic'))
   await assert.rejects(inspectBot(host, bot, controller.signal), /cancel diagnostic/)
+})
+
+test('frozen version-generated repositories survive current read conversation Dreaming and interrupted recovery', async t => {
+  const fixtures = join(plugin.packageRoot, 'tests/fixtures/historical-repos')
+  const manifest = JSON.parse(await readFile(join(fixtures, 'manifest.json'), 'utf8'))
+  const hash = bytes => createHash('sha256').update(bytes).digest('hex')
+  const model = join(plugin.packageRoot, 'tests/historical-model.mjs')
+  assert.equal(hash(await readFile(model)), manifest.modelHash)
+  assert.deepEqual(manifest.repositories.map(item => item.label), ['0.1.0', '0.2.0-rc.1', 'dev'])
+  for (const item of manifest.repositories) await t.test(item.label, async t => {
+    const { ctx, owner } = await app(t)
+    const bundle = join(fixtures, item.bundle), bytes = await readFile(bundle)
+    assert.equal(hash(bytes), item.bundleHash)
+    execFileSync('git', ['bundle', 'verify', bundle], { cwd: plugin.packageRoot, stdio: 'pipe' })
+    const ws = join(root, `historical-${item.label}-${++seq}`)
+    execFileSync('git', ['clone', bundle, ws], { stdio: 'pipe' })
+    assert.equal(git(ws, 'rev-parse', 'HEAD'), item.head)
+    assert.deepEqual(git(ws, 'rev-list', '--reverse', 'HEAD').split('\n'), item.commits)
+    assert.ok(item.commands.some(call => call.program === 'mbot' && call.args[0] === 'run'))
+    assert.ok(item.commands.some(call => call.program === 'mbot' && call.args[0] === 'dream'))
+    assert.ok(item.commands.every(call => call.exitCode === 0))
+    for (const [path, expected] of Object.entries(item.preserved)) assert.equal(hash(await readFile(join(ws, path))), expected)
+    if (item.domain) {
+      const view = readDomainView(ws, item.domain.publication, item.domain.scope, item.domain.role)
+      assert.equal(view.documents.length, 4)
+      assert.ok(view.documents.every(document => document.path.startsWith('memory/')))
+      assert.ok(!JSON.stringify(view).includes('Historical user-authored customization'))
+      assert.throws(() => readDomainView(ws, item.domain.publication, { ...item.domain.scope,
+        botId: 'bot-20000000-0000-4000-8000-000000000001' }, item.domain.role))
+    }
+    const memory = await readFile(join(ws, 'MEMORY.md'), 'utf8')
+    await configEditor(ctx, owner, ws)
+    const bot = await ctx.mbot.importBot(ws, { name: `Historical ${item.label}`, defaultRole: 'researcher' })
+    const env = { PATH: process.env.PATH, HOME: process.env.HOME, LANG: 'C.UTF-8',
+      DSH_HOME: join(root, `historical-dsh-${seq}`), XDG_CONFIG_HOME: join(root, `historical-config-${seq}`),
+      XDG_STATE_HOME: join(root, `historical-state-${seq}`), MBOT_DSH: model,
+      GIT_AUTHOR_NAME: 'historical upgrade', GIT_COMMITTER_NAME: 'historical upgrade',
+      GIT_AUTHOR_EMAIL: 'historical@example.invalid', GIT_COMMITTER_EMAIL: 'historical@example.invalid' }
+    const cli = (program, ...args) => execFileSync(join(plugin.packageRoot, 'bin', program), ['-C', ws, ...args], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    assert.match(cli('botctl', 'boot', 'researcher'), /Historical user-authored customization/u)
+    cli('botctl', 'lint')
+    cli('mbot', 'run', 'chief', 'Current conversation on frozen historical data')
+    assert.match(git(ws, 'log', '-1', '--format=%s'), /^run\(chief\):/u)
+    cli('mbot', 'dream')
+    assert.match(git(ws, 'log', '-1', '--format=%s'), /^dream:/u)
+    assert.ok((await readFile(join(ws, 'MEMORY.md'), 'utf8')).startsWith(memory))
+    const base = git(ws, 'rev-parse', 'HEAD')
+    const lease = await ctx.mbot.beginTurn({ botId: bot.botId, sessionId: `historical-recovery-${seq}`, turn: 1, request: 'Interrupted historical upgrade' })
+    assert.equal((await lease.execute('botctl', ['board', 'add', 'Recovered historical upgrade task', '--owner', 'researcher'])).exitCode, 0)
+    lease.child.stdin.end()
+    await lease.child.done
+    const recovered = await ctx.mbot.recoverTurn({ botId: bot.botId })
+    assert.equal(recovered.needed, true)
+    assert.equal(git(ws, 'rev-list', '--count', `${base}..HEAD`), '1')
+    assert.match(await readFile(join(ws, 'BOARD.md'), 'utf8'), /Recovered historical upgrade task/u)
+    assert.equal((await ctx.mbot.recoverTurn({ botId: bot.botId })).needed, false)
+    assert.equal(git(ws, 'rev-list', '--count', `${base}..HEAD`), '1')
+    await access(join(ws, '.mbot/PAUSED'))
+    for (const [path, expected] of Object.entries(item.preserved)) assert.equal(hash(await readFile(join(ws, path))), expected)
+    assert.equal(git(ws, 'status', '--porcelain'), '')
+    assert.equal(hash(await readFile(bundle)), item.bundleHash)
+  })
 })
 
 test('0.1 data repo import preserves custom roles/protocols and data-subprocesses recovery works without native Session', async t => {
