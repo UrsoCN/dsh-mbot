@@ -22,7 +22,7 @@ Dreaming 的 `git revert` 回滚记忆和输入进度，失败备份不回滚本
 
 ## Transcript 归档与 Git GC
 
-离线工作区使用 `mbot -C <目录> maintain archive-transcripts --before-month YYYY-MM --dry-run` 预览，去掉 `--dry-run` 执行；默认截止月为当前 UTC 月，只移动更早月份的私人 daily transcript，保留 blob、metadata 与域归属。`archive` 原命令仍是任务归档。活动 Host 使用 `botctl maintain --profile <名称> --bot <稳定 Bot ID> --operation archive-transcripts [--before-month YYYY-MM] [--dry-run]`，或绑定私人 Session 的 `/mbot maintain archive-transcripts`；聊天命令按绑定 Bot 选择，否则使用当前默认 Bot。额外域仍拒绝所有者命令。
+离线工作区使用 `mbot -C <目录> maintain archive-transcripts --before-month YYYY-MM --dry-run` 预览，去掉 `--dry-run` 执行；默认截止月为当前 UTC 月，只移动更早月份的 daily transcript（含保留原域归属的域记录），保留 blob、metadata 与域归属。`archive` 原命令仍是任务归档。活动 Host 使用 `botctl maintain --profile <名称> --bot <稳定 Bot ID> --operation archive-transcripts [--before-month YYYY-MM] [--dry-run]`，或绑定私人 Session 的 `/mbot maintain archive-transcripts`；聊天命令按绑定 Bot 选择，否则使用当前默认 Bot。额外域仍拒绝所有者命令。
 
 Host 入口持有 BotCoordinator 与现有原生 Agent 维护屏障，不创建 Session；忙碌回合和未结算事务拒绝。执行持有双数据锁，要求干净工作树/index，工作树外 journal 封存计划与固定 Git 提交意图。中断后通过相同入口的 `recover-archive` 恢复，例如 `botctl maintain --profile <名称> --bot <稳定 Bot ID> --operation recover-archive`；离线用 `mbot -C <目录> maintain recover-archive`。恢复补原写集或已提交后的结算，未知修改保留并拒绝；不能删除 marker/journal 或以普通 HEAD 前进代替恢复。归档证明不替代 turn/compact/sleep 的恢复证明。
 

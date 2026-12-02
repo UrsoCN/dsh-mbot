@@ -4,6 +4,13 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构历史归档/GC 联合验收（2026-12-03）
+
+- 冻结实际版本 CLI 生成的 0.1/rc.1/dev Git bundle，当前 Host 直接 clone/import，不重新 init。每版私人原生 Inbox 回合、checkpoint/回复封存、手动 compact 后，通过真实 `mbot maintain` CLI 注入 SIGKILL（0.1/dev 部分 rename；rc.1 已提交未结算），GC 在未恢复时拒绝；Host `recover-archive` 补原计划，重复恢复无新提交。归档/GC 后可达旧 metadata blob、checkpoint、回复 ID/目标/正文保持一致，Runtime 重载不调用模型，同一 Session 继续回合且知识 epoch 不变；人类自定义文档与冻结 bundle hash 保留。
+- 每版内部域 fixture 完成原生 remember → 域 Dreaming → 手动 compact → 正式归档/GC → Runtime 重载：发送者/域/replyRoute 原回复、上下文、Dreaming cursor 与摘要来源 catalog 可验证；再次 dream 为 empty 且零模型，新候选只消费一次并绑定旧 checkpoint，私人记忆不变。额外域公开 reserved 不开放；Runtime 模块重载证据不宣称真实 Host 冷交接，后者仍由后续迁移验收覆盖。
+- 原历史私人 CLI 兼容场景增加正式 archive/GC 后实际 headless Dreaming 与 data-subprocesses 中断恢复，继续保留 PAUSED、单次提交和自定义文档；归档涵盖 daily 域记录，正文过滤保留原域归属，运维文档修正此前“只移动私人记录”的不准确表述。
+- **Node 24.9.0 验证**：联合专项 12/12 通过（`/tmp/mbot-historical-archive-joint249.log`），私人 CLI 真 SIGKILL 专项 4/4、域专项 4/4 也分别通过。初次私人辅助模型 fixture 错把私人 sources 数组当域对象，summary 严格拒绝；修正测试模型请求解码后通过，未放宽生产校验。类型与 `git diff --check` 通过；本阶段仅测试/文档，未重复上一阶段已通过的完整回归、安装和 GUI。TODO 的正式归档/GC 联合验收项已结算，写者、上下文/维护算法和 journal/HMR 迁移继续待办。
+
 ### 核心重构正式仓库维护入口（2026-12-03）
 
 - 归档/恢复/普通 GC 共用 `core/maintenance/control.js` 严格请求解析；离线 `mbot maintain`、稳定 Bot ID 的 `botctl maintain` Host IPC 与私人 `/mbot maintain` 接通。任务 archive 保持原语义，额外域所有者命令继续拒绝。Host 持有 BotCoordinator 与固定现有 Agent 的原生维护屏障，维护期间禁止新附着，复核 Bot 绑定；关闭取消并 drain，IPC 断连不取消已交付操作。

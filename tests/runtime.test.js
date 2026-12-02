@@ -143,6 +143,7 @@ async function app(t, script, options = {}) {
   await ctx.plugin(MemoryLoader)
   ctx.loader.builtins.mbot = mbot
   const ws = join(root, `Bot ${++sequence}`)
+  if (options.historicalBundle) execFileSync('git', ['clone', options.historicalBundle, ws], { stdio: 'pipe' })
   const id = await ctx.loader.create({ name: 'cordis:mbot', config: { workspace: ws } })
   await ctx.loader.await()
   const entry = ctx.loader.resolve(id)
@@ -157,7 +158,7 @@ async function app(t, script, options = {}) {
     }
   }
   await ctx.plugin(Editor)
-  assert.equal((await ctx.mbot.execute('mbot', ['init'])).exitCode, 0)
+  if (!options.historicalBundle) assert.equal((await ctx.mbot.execute('mbot', ['init'])).exitCode, 0)
   const bot = await ctx.mbot.importBot(ws, { defaultRole: options.role ?? 'chief' })
   await ctx.plugin(botTools)
   await ctx.plugin(AgentLoop, { agents: [] })
@@ -5757,4 +5758,141 @@ test('unconfirmed repository IPC remains owned until maintenance drains', { time
   await until(() => !ctx.mbotRuntime.coordinator.maintenance.has(bot.botId))
   agent.runMaintenance = original
   assert.equal((await requestHost(endpoint, { action: 'maintain', botId: bot.botId, operation: 'gc' })).ok, true)
+})
+
+// Historical data is produced by the actual released/dev CLI, not reconstructed
+// with modern renderers. Native audit/compact records below use the current Host.
+const historicalDirectory = fileURLToPath(new URL('./fixtures/historical-repos/', import.meta.url))
+async function historicalCases(t, run) {
+  const manifest = JSON.parse(await readFile(join(historicalDirectory, 'manifest.json'), 'utf8'))
+  for (const item of manifest.repositories) await t.test(item.label, async t => {
+    const bundle = join(historicalDirectory, item.bundle)
+    assert.equal(createHash('sha256').update(await readFile(bundle)).digest('hex'), item.bundleHash)
+    await run(t, item, bundle)
+    assert.equal(createHash('sha256').update(await readFile(bundle)).digest('hex'), item.bundleHash)
+  })
+}
+
+async function interruptArchiveCli(workspace, stage) {
+  const preload = join(root, `archive-cli-crash-${++sequence}.mjs`)
+  await writeFile(preload, `import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
+const rename = fs.renameSync, unlink = fs.rmSync
+fs.renameSync = (from, to, ...args) => {
+  const result = rename(from, to, ...args)
+  if (${JSON.stringify(stage)} === 'move' && String(to).includes('/transcripts/archive/')) process.kill(process.pid, 'SIGKILL')
+  return result
+}
+fs.rmSync = (path, ...args) => {
+  if (${JSON.stringify(stage)} === 'settle' && String(path).endsWith('/.mbot/runs/maintenance.json')) process.kill(process.pid, 'SIGKILL')
+  return unlink(path, ...args)
+}
+syncBuiltinESMExports()
+`)
+  const child = spawn(process.execPath, ['--import', preload, fileURLToPath(new URL('../bin/mbot', import.meta.url)), '-C', workspace, 'maintain', 'archive-transcripts', '--before-month', '9999-12'], { stdio: ['ignore', 'pipe', 'pipe'] })
+  let output = ''
+  child.stdout.on('data', bytes => { output += bytes }); child.stderr.on('data', bytes => { output += bytes })
+  const result = await new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', (code, signal) => resolve({ code, signal })) })
+  assert.equal(result.signal, 'SIGKILL', output)
+}
+
+test('historical repository archive and GC preserve native private checkpoints replies and compaction across Runtime restart', { timeout: 120000 }, async t => {
+  await historicalCases(t, async (t, item, historicalBundle) => {
+    const f = await app(t, request => {
+      if (request.purpose === summaryPurpose) {
+        const sources = JSON.parse(request.messages.at(-1).content[0].text)
+        return response(JSON.stringify({ items: [{ text: 'The owner requested archival acceptance.', sourceEventSeqs: sources[0].sourceEventSeqs }] }))
+      }
+      return response('Native private archival answer. '.repeat(800))
+    }, { main: true, persistence: true, compaction: true, historicalBundle })
+    const { ctx, ws, bot, agent } = f, mailbox = mainMailbox(ctx, agent)
+    for (const requestId of ['archive-private-one', 'archive-private-two']) {
+      await mailbox.send({ requestId, text: 'Verify historical archive. '.repeat(400) }); await settle(ctx, agent)
+    }
+    const checkpoint = await ctx.mbotRuntime.checkpoint(agent)
+    const first = await mailbox.receipt('archive-private-one')
+    assert.equal(first.result.final, true)
+    const compact = await ctx.mbotRuntime.compact(agent)
+    assert.equal(compact.compacted, true)
+    const beforeArchive = git(ws, 'rev-parse', 'HEAD')
+    const crashStage = item.label === '0.2.0-rc.1' ? 'settle' : 'move'
+    await interruptArchiveCli(ws, crashStage)
+    await assert.rejects(ctx.mbotRuntime.repositoryMaintenance(bot.botId, { operation: 'gc' }), /needs recovery/u)
+    const archived = await ctx.mbotRuntime.repositoryMaintenance(bot.botId, { operation: 'recover-archive' })
+    assert.ok(archived.movedDays.length > 0)
+    const recoveredHead = git(ws, 'rev-parse', 'HEAD')
+    assert.equal((await ctx.mbotRuntime.repositoryMaintenance(bot.botId, { operation: 'recover-archive' })).needed, false)
+    assert.equal(git(ws, 'rev-parse', 'HEAD'), recoveredHead)
+    assert.equal(git(ws, 'rev-parse', 'HEAD^'), beforeArchive)
+    assert.equal((await ctx.mbotRuntime.repositoryMaintenance(bot.botId, { operation: 'gc' })).ok, true)
+    assert.deepEqual(await ctx.mbotRuntime.checkpoint(agent), checkpoint)
+    assert.deepEqual((await mailbox.receipt('archive-private-one')).result.reply, first.result.reply)
+    assert.equal(git(ws, 'show', `${checkpoint.commit}:${checkpoint.meta}`), git(ws, 'show', `HEAD:${checkpoint.meta.replace(/^transcripts\/(\d{4}-\d{2})-(\d{2})\//u, 'transcripts/archive/$1/$2/')}`))
+    for (const [path, hash] of Object.entries(item.preserved)) assert.equal(createHash('sha256').update(await readFile(join(ws, path))).digest('hex'), hash)
+    const calls = f.requests.length
+    await f.owner.dispose(); await ctx.plugin(await replacementRuntime(), { workers: false })
+    assert.deepEqual(await ctx.mbotRuntime.checkpoint(agent), checkpoint)
+    assert.deepEqual((await mainMailbox(ctx, agent).receipt('archive-private-one')).result.reply, first.result.reply)
+    assert.equal(f.requests.length, calls)
+    await mainMailbox(ctx, agent).send({ requestId: 'archive-private-after', text: 'Continue the same native Session after GC' }); await settle(ctx, agent)
+    assert.equal((await mainMailbox(ctx, agent).receipt('archive-private-after')).result.final, true)
+    assert.equal((await ctx.mbotRuntime.checkpoint(agent)).snapshot.contextEpoch, checkpoint.snapshot.contextEpoch)
+    assert.equal(ctx.agents.get(agent.id), agent)
+    assert.equal(git(ws, 'status', '--porcelain'), '')
+  })
+})
+
+test('historical repository archive and GC preserve domain reply attribution Dreaming cursor and native summary sources', { timeout: 180000 }, async t => {
+  await historicalCases(t, async (t, item, historicalBundle) => {
+    let business = 0
+    const f = await domainNativeFixture(t, request => {
+      if (request.purpose === 'mbot-domain-dream') return response(dreamProposal(request))
+      if (request.purpose === summaryPurpose) {
+        const { sources } = JSON.parse(request.messages[1].content[0].text)
+        const source = sources.find(source => source.sender || source.senders?.length)
+        return response(JSON.stringify({ items: [{ text: 'Alice requested archival domain work.', sourceEventSeqs: source.sourceEventSeqs }] }))
+      }
+      return ++business % 2 ? response('', { name: 'botctl', args: { action: 'remember', text: `Historical domain suggestion ${business}` } })
+        : response('Attributed domain reply. '.repeat(800))
+    }, { compaction: true, domainCompaction: true, historicalBundle })
+    const { ctx, ws, bot, agent, scope } = f
+    for (const requestId of ['domain-archive-one', 'domain-archive-two']) {
+      await f.mailbox().send({ requestId, text: 'Alice domain archival request. '.repeat(400) }); await settle(ctx, agent)
+    }
+    const reply = (await f.mailbox().receipt('domain-archive-one')).result.reply
+    assert.equal(reply.senderId, 'alice'); assert.equal(reply.conversationId, scope.conversationId)
+    const dreaming = await ctx.mbotRuntime.dream(agent)
+    assert.equal(dreaming.kind, 'committed')
+    const checkpoint = await ctx.mbotRuntime.checkpoint(agent)
+    const compact = await ctx.mbotRuntime.compact(agent)
+    assert.equal(compact.compacted, true)
+    const oldLog = await ctx.sessionQuery.readSession(agent.id)
+    const oldDream = await restoreDreamCheckpoint(ws, scope, 'chief', oldLog, git(ws, 'rev-parse', 'HEAD'))
+    const archive = await ctx.mbotRuntime.repositoryMaintenance(bot.botId, { operation: 'archive-transcripts', beforeMonth: '9999-12' })
+    assert.ok(archive.movedDays.length > 0)
+    await ctx.mbotRuntime.repositoryMaintenance(bot.botId, { operation: 'gc' })
+    assert.deepEqual(await ctx.mbotRuntime.checkpoint(agent), checkpoint)
+    assert.deepEqual((await f.mailbox().receipt('domain-archive-one')).result.reply, reply)
+    assert.deepEqual(await restoreDreamCheckpoint(ws, scope, 'chief', oldLog, git(ws, 'rev-parse', 'HEAD')), oldDream)
+    const privateMemory = await readFile(join(ws, 'MEMORY.md'), 'utf8')
+    const calls = f.requests.length
+    await f.owner.dispose(); await ctx.plugin(await replacementRuntime(), { workers: false })
+    assert.equal(f.requests.length, calls)
+    assert.equal((await ctx.mbotRuntime.status(agent)).state, 'reserved')
+    assert.equal(ctx.mbotRuntime.states.get(agent).compactionCatalog.get(compact.compactionId).status, 'completed')
+    f.openFixtureGate()
+    assert.deepEqual((await f.mailbox().receipt('domain-archive-one')).result.reply, reply)
+    assert.deepEqual(await ctx.mbotRuntime.dream(agent), { kind: 'empty', more: false })
+    assert.equal(f.requests.length, calls)
+    await f.mailbox().send({ requestId: 'domain-archive-after', text: 'A new Alice candidate after archive and GC' }); await settle(ctx, agent)
+    assert.equal((await f.mailbox().receipt('domain-archive-after')).result.final, true)
+    const next = await ctx.mbotRuntime.dream(agent)
+    assert.equal(next.kind, 'committed')
+    const report = JSON.parse(await readFile(join(ws, dreamReportPath(scope, next.maintenanceId)), 'utf8'))
+    assert.deepEqual(report.previous, oldDream)
+    assert.equal(report.capture.input.sources.length, 1)
+    assert.equal(await readFile(join(ws, 'MEMORY.md'), 'utf8'), privateMemory)
+    assert.equal(git(ws, 'status', '--porcelain'), '')
+    assert.doesNotMatch(JSON.stringify(f.requests), /PRIVATE_/u)
+  })
 })
