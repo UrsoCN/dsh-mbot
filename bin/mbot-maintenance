@@ -1,23 +1,40 @@
-#!/usr/bin/env bash
-# Host-only maintenance writer. This process retains both lock descriptors.
-set -Eeuo pipefail
-umask 077
-shopt -s nullglob globstar
-MBOT_ROOT=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd -P)
-for library in config ws lint guard permit; do source "$MBOT_ROOT/lib/$library.sh"; done
-[[ $# == 3 && $1 == -C && ( $3 == begin || $3 == recover ) ]] || { mbot_error 'Host maintenance requires -C workspace begin|recover'; exit 2; }
-[[ ! -v MBOT_RUN_ID && ! -v MBOT_PERMIT_TOKEN ]] || { mbot_error 'running tools cannot enter maintenance'; exit 1; }
-MBOT_CLI_WS=$2
-mbot_load_workspace
-exec 8>> "$(mbot_path .mbot/lock)"
-flock -n 8 || { mbot_error 'Bot data lock is busy'; exit 1; }
-exec 9>> "$(mbot_path .mbot/botctl.lock)"
-flock -n 9 || { mbot_error 'Bot tool lock is busy'; exit 1; }
-[[ ! -e $(mbot_turn_ledger) ]] || { mbot_error 'turn recovery must precede maintenance'; exit 1; }
-if [[ $3 == begin ]]; then
-  mbot_require_no_turn
-  [[ ! -e $(mbot_path .mbot/PAUSED) ]] || { mbot_error 'workspace is PAUSED'; exit 1; }
-  mbot_lint >/dev/null
-fi
-exec node "$MBOT_ROOT/bin/domain-maintenance.mjs" "$MBOT_WS" "$3" \
-  "$MBOT_DREAM_MAX_BYTES" "$MBOT_MEMORY_MAX_LINES" "$MBOT_MEMORY_MAX_CHARS" "$MBOT_SOUL_MAX_CHARS" "$MBOT_WIKI_MAX_LINES" "$MBOT_TIMEOUT"
+#!/usr/bin/env node
+// Host-only locked maintenance writer. Git inherits this process's owned locks.
+import { lstatSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { loadWorkspace } from '../core/workspace/index.js'
+import { lintWorkspace } from '../core/workspace/lint.js'
+import { safeRepoPathSync } from '../core/repo/index.js'
+import { withRepoLock } from '../core/repo/lock.js'
+import { requireNoMaintenanceSync } from '../core/transaction/botctl-exec.js'
+import { maintenanceProtocol } from '../plugin/maintenance-protocol.js'
+
+process.umask(0o077)
+const root = dirname(dirname(fileURLToPath(import.meta.url)))
+const present = path => { try { lstatSync(path); return true } catch (error) { if (error.code === 'ENOENT') return false; throw error } }
+async function main() {
+  const args = process.argv.slice(2)
+  if (args.length !== 3 || args[0] !== '-C' || !['begin', 'recover'].includes(args[2])) {
+    process.exitCode = 2; throw new Error('Host maintenance requires -C workspace begin|recover')
+  }
+  for (const key of ['MBOT_RUN_ID', 'MBOT_PERMIT_TOKEN', 'DSH_MBOT_RUN_ID', 'DSH_MBOT_PERMIT_TOKEN', 'DSH_MBOT_PROXY_SOCK']) {
+    if (Object.hasOwn(process.env, key) && process.env[key] !== undefined) throw new Error('running tools cannot enter maintenance')
+  }
+  const { workspace, config } = loadWorkspace({ cliWorkspace: args[1], frameworkRoot: root })
+  const mode = args[2]
+  return withRepoLock(workspace, { kind: 'both', busyMessage: 'Bot data/tool lock is busy' }, async () => {
+    if (present(safeRepoPathSync(workspace, '.mbot/runs/active-turn.json'))) throw new Error('turn recovery must precede maintenance')
+    if (mode === 'begin') {
+      requireNoMaintenanceSync(workspace)
+      if (present(safeRepoPathSync(workspace, '.mbot/PAUSED'))) throw new Error('workspace is PAUSED')
+      const lint = lintWorkspace(workspace, config)
+      if (!lint.ok) throw new Error(lint.errors.join('\n'))
+    }
+    return maintenanceProtocol({ workspace, mode,
+      limits: { inputBytes: config.MBOT_DREAM_MAX_BYTES, memoryLines: config.MBOT_MEMORY_MAX_LINES, memoryChars: config.MBOT_MEMORY_MAX_CHARS,
+        soulChars: config.MBOT_SOUL_MAX_CHARS, wikiLines: config.MBOT_WIKI_MAX_LINES }, timeout: config.MBOT_TIMEOUT,
+      stdin: process.stdin, stdout: process.stdout, stderr: process.stderr, onTimeout: () => process.exit(1) })
+  })
+}
+try { process.exitCode = await main() } catch (error) { process.stderr.write(`mbot: ${error.message}\n`); process.exitCode ||= 1 }

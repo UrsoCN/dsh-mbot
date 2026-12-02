@@ -73,11 +73,12 @@ export async function safeRepoPath(workspace, rel) {
   return current
 }
 
-export function gitSync(workspace, args, { safe = true, encoding = 'utf8', maxBuffer = 32 * 1024 * 1024, env } = {}) {
+export function gitSync(workspace, args, { safe = true, encoding = 'utf8', maxBuffer = 32 * 1024 * 1024, env, input } = {}) {
   const prefix = safe ? ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] : []
   return execFileSync('git', [...prefix, '-C', workspace, ...args], {
     encoding,
-    stdio: repoLockStdio(workspace),
+    stdio: input === undefined ? repoLockStdio(workspace) : ['pipe', ...repoLockStdio(workspace).slice(1)],
+    ...(input === undefined ? {} : { input }),
     maxBuffer,
     ...(env ? { env } : {}),
   })

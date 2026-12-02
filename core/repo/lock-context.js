@@ -18,3 +18,9 @@ export function repoLockStdio(workspace) {
   if (scope && !scope.active) throw new Error('Repository lock operation has ended')
   return ['ignore', 'pipe', 'pipe', ...(scope?.descriptors ?? [])]
 }
+
+export function repoLockDescriptors(workspace) {
+  const scope = locks.getStore()?.get(workspace)
+  if (!scope?.active) throw new Error('Repository locks are not held by this operation')
+  return [...scope.descriptors]
+}

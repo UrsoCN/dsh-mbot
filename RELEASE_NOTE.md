@@ -4,6 +4,13 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构维护事务桥与 scoped 锁迁移（2026-12-03）
+
+- `bin/mbot-maintenance` 改为 Node：取得同一数据/工具双锁，保留 begin/recover、暂停/回合/marker/lint 闸门，在本进程执行核心协议，不再 Bash→Node。协议在 `core/maintenance/protocol.js`，原生事务工厂由 Host 注入；`bin/domain-maintenance.mjs` 暂留旧 fd 8/9 调用者的兼容入口。
+- 维护文件 inventory、baseline、写集/回滚和 marker 校验迁至 `core/maintenance/files.js`；Git 与 native 维护事务均使用 scoped 锁描述符，先核验双锁/原 inode 再调用 Git，Git 继承同一 open file description。共享 Git 封装支持 stdin，保留 private index/hash-object/commit-tree 输入和锁生命周期；旧 `lib/permit.sh` 无调用者并删除。
+- 新增未持双锁及锁 inode 被替换时拒绝维护 Git、保持 HEAD 的验收。Node 24.9 类型与维护/Dreaming/域 compact 专项 60/60 通过，Bash 64/64、四类安装全部通过（`/tmp/mbot-plugin-install.GemJCk`），`git diff --check` 通过。
+- 完整 Node 回归 355 项中 352 通过、2 失败、1 真实模型跳过；取消回合/Worker settlement 恢复分别被 PID 1018292/1051841 不可检查而拒绝。事后确认两个 PID 已不存在，独立新夹具专项 2/2 通过，不证明原失败现场已恢复，生产写者核验未放宽。日志 `/tmp/mbot-maintenance-node-full249.log`、`/tmp/mbot-maintenance-node-recovery249.log` 保留；全进程扫描的收敛仍须完成全部写者归属与旧现场 reader 边界后进行。
+
 ### 核心重构私人 Dreaming 与 Host 模型调用链迁移（2026-12-03）
 
 - `core/maintenance/dream-inputs.js` 从固定 Git cut 选择私人来源，复用 transcript 原始/归档归属认证，保持 pending 前缀、UTF-8 整行预算、inbox 优先、失败不推进及域回合排除；`core/maintenance/dream.js` 提供提示、预算/删除依据验证、失败知识回滚和报告/checkpoint 发布。

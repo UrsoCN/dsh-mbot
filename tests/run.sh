@@ -27,6 +27,7 @@ clean() { [[ -z $(git -C "$ws" status --porcelain) ]]; }
 head_id() { git -C "$ws" rev-parse HEAD; }
 
 node --check "$repo/bin/mbot"
+node --check "$repo/bin/mbot-maintenance"
 for file in "$repo/install.sh" "$repo/lib/"*.sh; do bash -n "$file"; done
 node --check "$repo/bin/botctl"
 "$mbot" --help >/dev/null

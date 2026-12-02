@@ -1,8 +1,9 @@
+import { maintenanceHead, lockIdentity } from '../core/maintenance/files.js'
 import { writeFileSync } from 'node:fs'
 import { selectDreamInputs } from '../core/maintenance/dream-inputs.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, writeFile, rm, symlink, mkdir } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile, rm, symlink, mkdir, rename } from 'node:fs/promises'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -40,6 +41,20 @@ import { probeHostCapabilities, VERIFIED_DSH_VERSIONS } from '../plugin/dsh-adap
 const root = fileURLToPath(new URL('../', import.meta.url))
 const golden = JSON.parse(await readFile(new URL('./fixtures/core-compat/outcomes.json', import.meta.url), 'utf8'))
 const metaGolden = JSON.parse(await readFile(new URL('./fixtures/core-compat/managed-meta.json', import.meta.url), 'utf8'))
+
+test('maintenance Git reads require two owned locks and refuse a replaced lock inode', async t => {
+  const { ws } = await reviewFixture(t, 'maintenance-lock-scope')
+  const head = execFileSync('git', ['-C', ws, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+  assert.throws(() => maintenanceHead(ws), /locks are not held/u)
+  await withRepoLock(ws, { kind: 'both' }, async () => {
+    assert.equal(lockIdentity(ws).length, 2)
+    assert.equal(maintenanceHead(ws), head)
+    await rename(join(ws, '.mbot/lock'), join(ws, '.mbot/old-lock'))
+    await writeFile(join(ws, '.mbot/lock'), '')
+    assert.throws(() => maintenanceHead(ws), /lock was replaced/u)
+  })
+  assert.equal(execFileSync('git', ['-C', ws, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), head)
+})
 
 test('guard repairs a parent symlink to a directory without deleting or writing its external target', async t => {
   const dir = await mkdtemp('/tmp/mbot-parent-link.')

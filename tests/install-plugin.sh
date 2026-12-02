@@ -66,7 +66,7 @@ const required = [
   "bin/botctl-core.mjs", "bin/botctl-host.mjs", "bin/botctl-migrate.mjs",
   "bin/turn-reply.mjs", "bin/turn-receipt.mjs", "bin/turn-actor.mjs", "bin/turn-writers.mjs", "bin/turn-snapshot.mjs",
   "bin/turn-runtime-recovery.mjs", "bin/domain-maintenance.mjs",
-  "lib/permit.sh",
+  "core/maintenance/protocol.js", "core/maintenance/files.js",
 ];
 for (const path of required) {
   if (!byPath.has(path)) { console.error("Missing packaged file:", path); process.exit(1); }

@@ -1,13 +1,13 @@
-// Runs only inside bin/mbot-maintenance, which owns flock descriptors 8 and 9.
+// Runs inside the locked maintenance helper; Git inherits its scoped lock descriptors.
 import { mkdir, readFile, lstat, realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { gitSync } from '../core/repo/index.js'
 import { isDeepStrictEqual } from 'node:util'
 import { contextHash } from './context-hash.js'
 import { resolveStateRoot, atomicWriteSync, syncDir } from './turn-state.js'
 import { currentBootId, processStart } from './recovery.js'
 import { maintenanceLocation, readMaintenanceJournal, writeMaintenanceJournal, clearMaintenanceJournal, isMaintenanceOwnerLive } from './maintenance-journal.js'
-import { baseline, verifyBaseline, applyWrites, rollbackWrites, maintenanceHead, maintenanceMarker, markerMatches, ensureMaintenanceParents } from './maintenance-files.js'
+import { baseline, lockIdentity, verifyBaseline, applyWrites, rollbackWrites, maintenanceHead, maintenanceMarker, markerMatches, ensureMaintenanceParents } from './maintenance-files.js'
 
 async function privateJson(path, max = 32 * 1024 * 1024) {
   const info = await lstat(path)
@@ -15,12 +15,10 @@ async function privateJson(path, max = 32 * 1024 * 1024) {
   return JSON.parse(await readFile(path, 'utf8'))
 }
 function git(ws, args, options = {}) {
-  return execFileSync('git', ['--no-replace-objects', '--literal-pathspecs', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
-    '-c', 'commit.gpgsign=false', '-C', ws, ...args], { encoding: 'utf8',
-    // Git mutations may outlive a killed helper. Inherit both flock handles so
-    // another Host/CLI cannot recover while such a child is still executing.
-    stdio: ['pipe', 'pipe', 'pipe', 'ignore', 'ignore', 'ignore', 'ignore', 'ignore', 8, 9],
-    maxBuffer: 32 * 1024 * 1024, ...options }).trim()
+  lockIdentity(ws)
+  return gitSync(ws, ['--no-replace-objects', '--literal-pathspecs', '-c', 'commit.gpgsign=false', ...args], {
+    encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, ...options,
+  }).trim()
 }
 
 export class DomainMaintenanceTransaction {
