@@ -1,4 +1,4 @@
-import { resolveNativeAgent } from './dsh-adapter/sessions.js'
+import { resolveNativeAgent, NativeRetirementWriters } from './dsh-adapter/sessions.js'
 // Bot-level coordinator: maintenance barriers, conversation mapping, and removal coordination.
 // Single Bot maintenance operations (manual compact, sleep/wake, removal, recovery)
 // serialize through this layer without creating a second model queue.
@@ -122,7 +122,7 @@ export class BotCoordinator {
     for (const state of states) state.retiring = true
     runtime.removals.add(botId)
     const sessionIds = [...new Set([...botSessionIds(runtime.ctx.mbot.registry(), bot), ...states.map(state => state.agent.id)])]
-    const handles = []
+    const writers = new NativeRetirementWriters(runtime.ctx)
     let committed = false, verified = false
     return {
       sessionIds,
@@ -140,16 +140,11 @@ export class BotCoordinator {
             if (agent !== live || !states.some(state => state.agent === live)) throw new Error('Live main Session has no verified Runtime ownership for removal')
             header = agent.session.header
           } else {
-            const persistence = runtime.ctx.get('sessionPersistence')
-            if (!persistence) throw new Error('Cold Bot removal requires native Session persistence')
-            let handle
-            try { handle = await persistence.open(id, 'write', { signal }) }
+            try { header = await writers.hold(id, signal) }
             catch (error) {
               if (error instanceof SessionPersistenceNotFoundError && error.sessionId === id) continue
               throw error
             }
-            handles.push(handle)
-            header = handle.header
           }
           if (header.id !== id || header.cwd !== bot.workspacePath || header.origin === 'subagent') throw new Error('Main Session ownership does not match the Bot; inspect its binding before removal')
         }
@@ -161,7 +156,7 @@ export class BotCoordinator {
         await Promise.all(states.map(state => runtime.attachRetired(state.agent, retired)))
       },
       release: async () => {
-        await Promise.all(handles.map(handle => handle.close()))
+        await writers.close()
         runtime.removals.delete(botId)
         if (!committed) for (const state of states) state.retiring = false
       },

@@ -4,6 +4,12 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构原生写句柄生命周期接线（2026-12-03）
+
+- `dsh-adapter/sessions.js` 接管 Worker 冷恢复的原生独占 writer：核验角色/父 Session/目录/深度/继承来源，调用原 Host 的 workerRecoveryPrefix，再追加官方 interruptedTurnClosers；返回原句柄的持久 log 与 dispose，保持到父 Git/原生结算完成，失败关闭且保留原错误。
+- 冷注销的全部 writer 由 NativeRetirementWriters 持有至原 ConfigEditor 操作释放；原 BotCoordinator 保持绑定核验、缺失类型/ID 判定、retiring 闸门与退役登记。生产原生 write handle 获取已集中到 adapter，未新增 Agent/Inbox、修改 journal 或放宽 writer 检查。
+- 类型与原生写者/Worker 恢复/注销专项 31/31 通过；**Node 24.9.0 验证**：完整 `npm test` 通过（361 项 Node：360 通过、1 真实模型跳过、0 失败；Bash 64/64），四类安装全部通过（`/tmp/mbot-plugin-install.jLY5Fj`），`git diff --check` 通过。日志 `/tmp/mbot-native-writers-full249.log`、`/tmp/mbot-native-writers-target249.log`；没有放宽原生 writer 或 `/proc` 核验。
+
 ### 核心重构退役重复快照与回复 helper（2026-12-03）
 
 - 删除无生产调用者的 `bin/turn-snapshot.mjs`、`bin/turn-reply.mjs`。快照完整性已由 Node turn-engine 核验；回复、outcome/context/candidate/compaction 审计由受锁事务直接调用核心与 Host 证明函数，未修改持久 reader 或恢复边界。

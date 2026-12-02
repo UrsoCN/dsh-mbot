@@ -1,10 +1,10 @@
+import { acquireRecoveryWorkerWriter } from './dsh-adapter/sessions.js'
 import { readAgentInboxCounts, restoreAgentClaims } from './dsh-adapter/agents.js'
 import z from '@deepseek-ai/schemastery'
 import { registerBotctl } from './tools.js'
 import { WorkerManager, WorkerSession } from './workers.js'
 import { Service } from '@deepseek-ai/cordis'
 import * as nativeBash from '@deepseek-ai/dsh-tool-bash'
-import { interruptedTurnClosers } from '@deepseek-ai/dsh-session'
 import { workerRecoveryPrefix } from './worker-recovery-proof.js'
 import { redact } from './redact.js'
 import { recoverRuntime, repairNativeReceipt } from './runtime-recovery.js'
@@ -287,27 +287,7 @@ export class MBotRuntime extends Service {
   async acquireRecoveryWorker(journal, actor, signal) {
     if (this.closed || !this.recoveries.has(journal.botId)
       || this.ctx.agents.get(actor.sessionId)) throw new Error('Worker recovery writer is already owned or unavailable')
-    const persistence = this.ctx.get('sessionPersistence')
-    if (!persistence) throw new Error('Worker recovery requires native Session persistence')
-    const handle = await persistence.open(actor.sessionId, 'write', { signal })
-    try {
-      const header = handle.header
-      if (header.origin !== 'subagent' || header.parentSession !== journal.sessionId || header.cwd !== journal.workspace
-        || header.delegationDepth !== 1 || header.isSeeded === true || handle.inheritedEventCount !== 0) throw new Error('Worker recovery Session assignment changed')
-      const loaded = await handle.read(0, undefined, { signal })
-      await workerRecoveryPrefix(journal, actor, { session: header, events: loaded.events })
-      // This is the same public native repair function used by Agent.resume.
-      // Hold the exclusive writer throughout Git settlement, without creating
-      // an executable Agent or reactivating the old assignment/Inbox.
-      const closers = interruptedTurnClosers(loaded.events)
-      if (closers.length) await handle.append(closers)
-      const read = await handle.read(0, undefined, { signal })
-      return { log: { session: structuredClone(header), inheritedEventCount: handle.inheritedEventCount, events: read.events },
-        dispose: () => handle.close() }
-    } catch (error) {
-      await handle.close().catch(() => {})
-      throw error
-    }
+    return acquireRecoveryWorkerWriter(this.ctx, journal, actor, signal, workerRecoveryPrefix)
   }
 
   async workerLogs(events) {
