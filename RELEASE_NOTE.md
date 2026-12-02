@@ -4,6 +4,12 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构统一工具调用生命周期（2026-12-03）
+
+- `plugin/conversation-tools.js` 合流私人、隔离域与 Worker 的原生注册、固定目标/参数捕获、审批、执行和结果处理；`core/conversation/tools.js` 提供固定 argv 投影与输出格式，`plugin/tool-definitions.js` 保留既有原生 schema 声明。旧 tools/domain-tools 为兼容导出入口，不再维护平行执行算法。
+- Tool adapter 已接入定义/schema 与单次审批。域 scope、固定资料清单、候选版本、私人作者约束与 Worker 派生许可保持；Worker 数据调用不重复审批，委派审批仍独立。新增等待委派审批期间修改角色/任务/动作不能改写已捕获请求的测试。
+- **Node 24.9.0 验证**：完整 `npm test` 通过（356 项 Node：355 通过、1 真实模型跳过、0 失败；Bash 64/64）；新增委派参数捕获专项 1/1 通过，工具/审批/Worker/域专项 76/76 通过，四类安装全部通过（`/tmp/mbot-plugin-install.LO1FkX`），`git diff --check` 通过。完整日志 `/tmp/mbot-tools-unified-full249.log`，新增专项日志 `/tmp/mbot-tools-capture249.log`。输入组装、维护算法、Session/Agent adapter、统一 journal 与历史仓库联合验收仍在 TODO，额外域保持 reserved。
+
 ### 核心重构 ConversationProfile 与知识读取接线（2026-12-03）
 
 - `ConversationSession` 持有不可替换、深冻结的 Profile，绑定 Bot/原生 Session/角色/域 scope；上下文捕获由 Profile 选择既有 schema 1/2 和身份字段，拒绝身份矛盾、知识 schema 降级、隐藏 scope 或角色改变。工具注册按 Profile 模式投影，维护所有者复核 Profile/registry/scope/role。

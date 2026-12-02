@@ -182,13 +182,13 @@
 
 ### Phase 3 · 统一 Conversation 与维护（尚未合流）
 
-- 域视图与契约函数已迁入 `core/conversation/profile.js`；`ConversationProfile` 已绑定 Session/上下文 schema、工具模式与维护身份，知识读/缓存已由 `core/conversation/knowledge.js` 共享。私人/域输入组装、工具执行和 Dreaming/compaction 维护算法仍待合流，不能把描述符接线视为整个管道完成。
+- 域视图与契约函数已迁入 `core/conversation/profile.js`；`ConversationProfile` 已绑定 Session/上下文 schema、工具模式与维护身份，知识读/缓存已由 `core/conversation/knowledge.js` 共享；`plugin/conversation-tools.js` 统一私人/域/Worker 工具注册、审批和执行生命周期，固定 argv 与结果处理由核心提供，原生声明及各 scope 能力保持独立。私人/域输入组装和 Dreaming/compaction 维护算法仍待合流，不能把描述符接线视为整个管道完成。
 - `core/maintenance/index.js` 提供 transcript 归档、GC 与配置编辑；仅配置编辑接入管理服务，UI 仍待交付。维护写入必须拒绝未结算 turn/维护 journal；归档须保留原始域归属及 Dreaming 消费偏移，不修改旧审计。
 - 正式归档入口及中断恢复、历史 checkpoint/reply/域维护兼容仍待验收。合成 Golden 布局不能替代历史版本真实仓库的全链路迁移证明。
 
 ### Phase 4 · 收紧宿主支持范围（待迁移调用者）
 
-- `plugin/dsh-adapter/compat` 的包解析与 `turn-outcome` 已使用；`sessions/agents/tools` 封装尚未收口实际业务调用者。
+- `plugin/dsh-adapter/compat` 的包解析与 `turn-outcome` 已使用；`tools` 已用于统一原生定义/审批，`sessions/agents` 封装尚未收口实际业务调用者。
 - 跨 ABI HMR 与旧只读迁移文档已归档，代码仍保留。后续按优雅 drain → Host 重启 → 原 Session/Inbox 恢复验收后删旧分支；宿主文案断言与全局贡献者隔离仍受上游能力约束。
 
 ### Phase 5 · 新架构上的 P1/P2

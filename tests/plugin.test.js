@@ -1,3 +1,4 @@
+import { registerConversationBotctl } from '../plugin/conversation-tools.js'
 import { writeFileSync } from 'node:fs'
 import { selectDreamInputs } from '../core/maintenance/dream-inputs.js'
 import { test } from 'node:test'
@@ -123,6 +124,39 @@ test('one-call approval authorizes a host operation without changing the session
   assert.equal(requests[0].toolName, 'botctl')
   assert.equal(ctx.sandboxPolicy.resolve().mode, 'workspace-write')
   assert.match(await readFile(join(ws, 'BOARD.md'), 'utf8'), /approved operation/u)
+})
+
+test('pending delegation approval preserves the captured role and task arguments', async t => {
+  const { ctx, mode } = await app(t)
+  mode('workspace-write')
+  const entered = Promise.withResolvers()
+  const approval = Promise.withResolvers()
+  const calls = []
+  class Approval extends Service {
+    constructor(ctx) { super(ctx, 'approval') }
+    request() { entered.resolve(); return approval.promise }
+  }
+  class Runtime extends Service {
+    constructor(ctx) { super(ctx, 'mbotRuntime') }
+    async workerAction(agent, action, args, signal) {
+      calls.push({ agent, action, args, signal })
+      return { workerId: 'captured-worker' }
+    }
+  }
+  await ctx.plugin(Approval)
+  await ctx.plugin(Runtime)
+  const args = { action: 'worker_spawn', bot: 'coder', task_id: '001' }
+  const agent = { session: {} }
+  const signal = new AbortController().signal
+  const definition = registerConversationBotctl({ mbot: ctx.mbot, sandboxPolicy: ctx.sandboxPolicy,
+    get: name => ctx.get(name), tools: { register: definition => definition } }, { workers: true })
+  const operation = definition.execute(args, { agent, signal, callId: 'capture-delegation' })
+  await entered.promise
+  Object.assign(args, { action: 'worker_stop', bot: 'reviewer', task_id: '002', worker_id: 'other' })
+  approval.resolve('allowed-once')
+  assert.equal(await operation, JSON.stringify({ workerId: 'captured-worker' }))
+  assert.deepEqual(calls, [{ agent, action: 'worker_spawn', args: { action: 'worker_spawn', bot: 'coder', task_id: '001' }, signal }])
+  assert.equal(ctx.sandboxPolicy.resolve().mode, 'workspace-write')
 })
 
 test('schema and argument errors cannot execute shell input or host run/dream actions', async t => {
