@@ -4,6 +4,13 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构持久 transcript 归档事务基础（2026-12-03）
+
+- `core/maintenance/archive.js` 替代临时 rename/rollback 实现：在双数据锁内，以基准 HEAD/分支/锁与 Git inode、逐文件 mode/blob、ignored 指纹、固定报告及提交意图封存工作树外 0700/0600 journal。Git 子进程继承锁，私有 index 重推目标 tree；报告与逐文件移动同次提交，保留原 transcript/meta blob 和归属。
+- 新 `recoverTranscriptArchive` 按实际 HEAD/index/文件状态重推写集、报告、目标 tree 与 commit 父关系，部分移动只补原计划，已提交只闭合 index/结算，未知写入、重签报告范围、换锁/分支及活 owner 拒绝。原过程关闭后的内存证明或真实进程退出/boot_id 证明与双锁共用，不能靠闲锁替代 owner 静止；目录创建/文件移动/控制发布均 fsync。
+- 工作树 marker 与独立 journal 同时阻止新回合、resume、Dreaming 和其他仓库维护；即使 marker 被删除也不降级。当前仅内部核心接口，公开 CLI/Runtime Bot 屏障、正式 GC 和 checkpoint/reply/域维护联合验收仍在 TODO，不开放额外域。
+- **Node 24.9.0 验证**：完整回归通过（374 项 Node：373 通过、1 真实模型跳过、0 失败；Bash 64/64）。最终目录 fsync/marker-cleared 补强后归档专项 11/11 通过，含真实 SIGKILL、重签写集拒绝、部分移动/已提交单次结算、域排除与消费 cursor；未重复刚通过的其他回归。日志 `/tmp/mbot-durable-archive-full249.log`、`/tmp/mbot-archive-final-fsync249.log`。四类安装全部通过（`/tmp/mbot-plugin-install.QVwSqz`），新核心资源入包、文档链接/语法与 `git diff --check` 通过。
+
 ### 核心重构退役旧 guard/域/维护兼容路径（2026-12-03）
 
 - 删除无实际业务调用者的 `lib/guard.sh`、`bin/turn-domain.mjs` 与 `bin/domain-maintenance.mjs`；事务 guard 与域操作已有核心调用链，维护 NDJSON 已在 `bin/mbot-maintenance` 的同一 Node 进程执行，不再保留旧 fd 8/9 入口。

@@ -59,7 +59,7 @@ const required = [
   "core/repo/index.js", "core/repo/lock.js", "core/repo/lock-context.js", "core/repo/batch.js",
   "core/workspace/config.js", "core/workspace/index.js", "core/workspace/lint.js", "core/workspace/redact.js",
   "core/board/index.js", "core/conversation/hash.js", "core/conversation/profile.js",
-  "core/maintenance/index.js", "core/maintenance/transcript-source.js",
+  "core/maintenance/index.js", "core/maintenance/archive.js", "core/maintenance/transcript-source.js",
   "core/transaction/outcome.js", "core/transaction/write-proxy.js",
   "core/transaction/state.js", "core/transaction/process.js", "core/transaction/reply-proof.js",
   "core/transaction/guard.js", "core/transaction/render.js", "core/transaction/botctl-exec.js", "core/transaction/turn-engine.js",

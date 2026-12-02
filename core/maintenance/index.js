@@ -1,16 +1,15 @@
+import { durableArchive, archiveJournalPath } from './archive.js'
 // Pure Node maintenance utilities for Bot data repositories:
 // - Transcript monthly archiving (`transcripts/YYYY-MM-DD/*` -> `transcripts/archive/YYYY-MM/DD/*`)
 // - Safe repository `git gc --auto` / explicit `git gc` under Bot repo locks
 // - Atomic workspace `.mbot/config` editing with validation and human audit commit (P2)
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gitSync, safeRepoPathSync } from '../repo/index.js'
 import { withRepoLock } from '../repo/lock.js'
 import { parseConfig, resolveWorkspaceConfig, workspaceDefaults } from '../workspace/config.js'
 import { resolveStateRoot, workspaceKey } from '../transaction/state.js'
 
-const DAY_DIR = /^(\d{4}-\d{2})-(\d{2})$/u
-const MONTH_DIR = /^\d{4}-\d{2}$/u
 const EDITABLE_CONFIG_KEYS = Object.freeze(Object.keys(workspaceDefaults))
 
 // A free lock/clean worktree does not imply a settled transaction. Ignored
@@ -20,7 +19,7 @@ export function requireSettledRepository(workspace, env, maintenanceCheck) {
     .map(path => safeRepoPathSync(workspace, path))
   let stateRoot = resolveStateRoot(env)
   try { stateRoot = realpathSync(stateRoot) } catch (error) { if (error.code !== 'ENOENT') throw error }
-  paths.push(join(stateRoot, 'maintenance', workspaceKey(workspace), 'current.json'))
+  paths.push(join(stateRoot, 'maintenance', workspaceKey(workspace), 'current.json'), archiveJournalPath(workspace, env))
   for (const path of paths) {
     try { lstatSync(path) } catch (error) { if (error.code === 'ENOENT') continue; throw error }
     if (path === paths[2] && maintenanceCheck && maintenanceCheck(path) === true) continue
@@ -33,67 +32,11 @@ export function requireSettledRepository(workspace, env, maintenanceCheck) {
  * into `transcripts/archive/YYYY-MM/DD/`, creating a single audited `chore(archive)` Git commit.
  * Never touches active month directories or symlinks, and requires a clean worktree.
  */
-export async function archiveTranscripts(workspace, { beforeMonth, dryRun = false, env = process.env, signal } = {}) {
-  const cutoff = beforeMonth ?? new Date().toISOString().slice(0, 7)
-  if (!MONTH_DIR.test(cutoff)) throw new Error('beforeMonth must match YYYY-MM')
-
-  return withRepoLock(workspace, { kind: 'both', nonBlocking: true, signal,
-    busyMessage: 'Bot repository is busy; retry transcript archiving after active runs finish' }, async () => {
-    requireSettledRepository(workspace, env)
-    const status = gitSync(workspace, ['status', '--porcelain'], { safe: true, env }).trim()
-    if (status) throw new Error('workspace must be clean before archiving transcripts')
-
-    const transcriptsDir = safeRepoPathSync(workspace, 'transcripts')
-    if (!existsSync(transcriptsDir)) return { archivedMonths: [], movedDays: [], commit: null }
-
-    const entries = readdirSync(transcriptsDir).sort()
-    const plan = []
-    for (const name of entries) {
-      const match = DAY_DIR.exec(name)
-      if (!match) continue
-      const [, month, day] = match
-      if (month >= cutoff) continue
-      const src = safeRepoPathSync(workspace, `transcripts/${name}`)
-      const info = lstatSync(src)
-      if (!info.isDirectory() || info.isSymbolicLink()) continue
-      const destRel = `transcripts/archive/${month}/${day}`
-      const dest = safeRepoPathSync(workspace, destRel)
-      if (existsSync(dest)) throw new Error(`transcript archive destination already exists: ${destRel}`)
-      plan.push({ name, month, day, src, dest, srcRel: `transcripts/${name}`, destRel })
-    }
-
-    if (!plan.length) return { archivedMonths: [], movedDays: [], commit: null }
-    if (dryRun) {
-      return {
-        archivedMonths: [...new Set(plan.map(p => p.month))],
-        movedDays: plan.map(p => p.name),
-        commit: null,
-        dryRun: true,
-      }
-    }
-
-    const moved = []
-    try {
-      for (const item of plan) {
-        mkdirSync(join(workspace, 'transcripts', 'archive', item.month), { recursive: true })
-        renameSync(item.src, item.dest)
-        moved.push(item)
-      }
-      gitSync(workspace, ['add', '-A', '--', 'transcripts'], { safe: true, env })
-      const months = [...new Set(plan.map(p => p.month))]
-      gitSync(workspace, ['commit', '-q', '-m', `chore(archive): archive ${plan.length} transcript day(s) (${months.join(', ')})`], { safe: true, env })
-      const commit = gitSync(workspace, ['rev-parse', 'HEAD'], { safe: true, env }).trim()
-      return { archivedMonths: months, movedDays: plan.map(p => p.name), commit }
-    } catch (error) {
-      for (const item of moved.reverse()) {
-        try {
-          if (existsSync(item.dest) && !existsSync(item.src)) renameSync(item.dest, item.src)
-        } catch {}
-      }
-      try { gitSync(workspace, ['reset', '-q', 'HEAD'], { safe: true, env }) } catch {}
-      throw error
-    }
-  })
+export async function archiveTranscripts(workspace, options = {}) {
+  return durableArchive(workspace, { ...options, assertSettled: () => requireSettledRepository(workspace, options.env ?? process.env) })
+}
+export async function recoverTranscriptArchive(workspace, options = {}) {
+  return durableArchive(workspace, { ...options, recover: true })
 }
 
 /**

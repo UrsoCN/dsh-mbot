@@ -1,3 +1,4 @@
+import { archiveJournalPath } from '../core/maintenance/archive.js'
 import { parkAgentMessages } from './dsh-adapter/agents.js'
 // Agent-owned gate driver & ABI migration layer.
 // Gates outlive Runtime module reloads via the shared Agent-keyed cell registry.
@@ -26,7 +27,12 @@ export function requireState(cell, { allowMaintenance = false } = {}) {
   if (cell.state.conversation?.state === 'reserved') throw new Error('Reserved conversation requires memory and tool visibility filtering before execution')
   if (cell.state.runtime.recoveries.has(cell.state.botId)) throw new Error('Bot recovery is in progress; accepted input stays in the native Inbox')
   let pendingMaintenance = false
-  try { lstatSync(join(cell.state.agent.session.header.cwd, '.mbot/runs/maintenance.json')); pendingMaintenance = true }
+  try {
+    const workspace = cell.state.agent.session.header.cwd
+    for (const path of [join(workspace, '.mbot/runs/maintenance.json'), archiveJournalPath(workspace)]) {
+      try { lstatSync(path); pendingMaintenance = true } catch (error) { if (error.code !== 'ENOENT') throw error }
+    }
+  }
   catch (error) { if (error.code !== 'ENOENT') throw error }
   if (pendingMaintenance) throw new Error('Bot maintenance is active or needs recovery; accepted input stays in the native Inbox')
   if (!allowMaintenance && cell.state.runtime.coordinator?.isSleeping(cell.state.botId)) throw new Error('Bot is sleeping; accepted input stays in the native Inbox until /mbot wake')

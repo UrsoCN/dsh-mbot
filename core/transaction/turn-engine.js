@@ -1,3 +1,4 @@
+import { archiveJournalPath } from '../maintenance/archive.js'
 // Pure Node managed-turn and recovery transaction engine.
 // Replaces bin/mbot-turn, lib/turn.sh, and lib/turn-recovery.sh without DSH/Cordis dependencies.
 import { createHash, randomBytes } from 'node:crypto'
@@ -84,7 +85,9 @@ export function readFailureCount(workspace) {
   return Number.parseInt(value, 10)
 }
 
-export function requireNoMaintenanceSync(workspace) {
+export function requireNoMaintenanceSync(workspace, env = process.env) {
+  try { lstatSync(archiveJournalPath(workspace, env)); throw new Error('Transcript archive needs recovery before a turn') }
+  catch (error) { if (error.code !== 'ENOENT') throw error }
   const file = safeRepoPathSync(workspace, '.mbot/runs/maintenance.json')
   try {
     lstatSync(file)
@@ -95,7 +98,7 @@ export function requireNoMaintenanceSync(workspace) {
   }
 }
 
-export function requireNoTurnSync(workspace) {
+export function requireNoTurnSync(workspace, env = process.env) {
   const file = safeRepoPathSync(workspace, '.mbot/runs/active-turn.json')
   try {
     lstatSync(file)
@@ -103,7 +106,7 @@ export function requireNoTurnSync(workspace) {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error
   }
-  requireNoMaintenanceSync(workspace)
+  requireNoMaintenanceSync(workspace, env)
 }
 
 export function saveTurnSettings(scratch, config) {
@@ -605,7 +608,7 @@ export async function runManagedTurn({
 
   try {
     return await withRepoDescriptors(workspace, dataLock.descriptors, async () => {
-      requireNoTurnSync(workspace)
+      requireNoTurnSync(workspace, env)
       if (existsSync(safeRepoPathSync(workspace, '.mbot/PAUSED'))) {
         throw new Error('workspace is PAUSED')
       }

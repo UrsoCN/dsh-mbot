@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto'
+import { requireNoTurnSync } from '../core/transaction/turn-engine.js'
+import { gitSync } from '../core/repo/index.js'
+import { archiveJournalPath } from '../core/maintenance/archive.js'
 import { readConversationKnowledge } from '../core/conversation/knowledge.js'
 import { maintenanceHead, lockIdentity } from '../core/maintenance/files.js'
 import { writeFileSync } from 'node:fs'
@@ -29,7 +33,7 @@ import {
   saveTurnSettings,
   validateSnapshotIntegrity,
 } from '../core/transaction/turn-engine.js'
-import { archiveTranscripts, runRepoGc, updateWorkspaceConfig } from '../core/maintenance/index.js'
+import { archiveTranscripts, recoverTranscriptArchive, runRepoGc, updateWorkspaceConfig } from '../core/maintenance/index.js'
 import { resolveStateRoot, workspaceKey } from '../core/transaction/state.js'
 import { transcriptVisibility } from '../core/maintenance/transcript-source.js'
 import { readDomainView } from '../core/conversation/profile.js'
@@ -784,6 +788,73 @@ test('repository maintenance refuses pending turn, marker, or external journal b
     assert.equal(await readFile(path, 'utf8'), 'incomplete or corrupt recovery evidence\n')
     await rm(path)
   }
+})
+
+test('durable transcript archive resumes partial moves and committed intents once and retains unknown writes', async t => {
+  for (const stage of ['planned', 'moved', 'committed', 'indexed', 'marker-cleared']) await t.test(stage, async t => {
+    const dir = await mkdtemp('/tmp/mbot-archive-recovery.')
+    t.after(() => rm(dir, { recursive: true, force: true }))
+    const ws = join(dir, 'ws'), env = { ...process.env, XDG_STATE_HOME: join(dir, 'state'), MBOT_STATE_DIR: join(dir, 'state/mbot'),
+      DSH_HOME: join(dir, 'dsh'), GIT_AUTHOR_NAME: 'archive test', GIT_COMMITTER_NAME: 'archive test',
+      GIT_AUTHOR_EMAIL: 'archive@example.invalid', GIT_COMMITTER_EMAIL: 'archive@example.invalid' }
+    buildGolden01Repo(ws, env)
+    const base = gitSync(ws, ['rev-parse', 'HEAD'], { env }).trim()
+    const fault = new Error('archive interruption')
+    await assert.rejects(archiveTranscripts(ws, { beforeMonth: '2026-11', env, onStep: step => {
+      if (step === stage || stage === 'moved' && step.startsWith('moved:')) throw fault
+    } }), error => error === fault)
+    const journal = await readFile(archiveJournalPath(ws, env), 'utf8')
+    await assert.rejects(runRepoGc(ws, { env }), /needs recovery/u)
+    await assert.rejects(archiveTranscripts(ws, { env }), /needs recovery/u)
+    if (stage === 'moved') {
+      const target = join(ws, 'transcripts/archive/2026-08/10/20260810T010000Z-run-0001.md')
+      const bytes = await readFile(target)
+      await writeFile(target, 'unknown modification')
+      const head = gitSync(ws, ['rev-parse', 'HEAD'], { env }).trim()
+      await assert.rejects(recoverTranscriptArchive(ws, { env }), /bytes changed/u)
+      assert.equal(gitSync(ws, ['rev-parse', 'HEAD'], { env }).trim(), head)
+      assert.equal(await readFile(archiveJournalPath(ws, env), 'utf8'), journal)
+      await writeFile(target, bytes) // Restore this test's original captured bytes; production recovery did not repair them.
+    }
+    const result = await recoverTranscriptArchive(ws, { env })
+    assert.ok(result.commit)
+    assert.equal(gitSync(ws, ['rev-list', '--count', `${base}..HEAD`], { env }).trim(), '1')
+    assert.equal(gitSync(ws, ['status', '--porcelain'], { env }).trim(), '')
+    assert.equal((await recoverTranscriptArchive(ws, { env })).needed, false)
+    assert.equal(gitSync(ws, ['rev-list', '--count', `${base}..HEAD`], { env }).trim(), '1')
+    assert.deepEqual(result.movedDays, ['2026-08-10'])
+  })
+})
+
+test('archive SIGKILL recovery verifies commit intent and refuses a resigned report scope', async t => {
+  for (const stage of ['planned', 'committed']) await t.test(stage, async t => {
+    const dir = await mkdtemp('/tmp/mbot-archive-kill.')
+    t.after(() => rm(dir, { recursive: true, force: true }))
+    const ws = join(dir, 'ws'), env = { ...process.env, MBOT_STATE_DIR: join(dir, 'state/mbot'),
+      GIT_AUTHOR_NAME: 'archive kill', GIT_COMMITTER_NAME: 'archive kill', GIT_AUTHOR_EMAIL: 'archive@example.invalid', GIT_COMMITTER_EMAIL: 'archive@example.invalid' }
+    buildGolden01Repo(ws, env)
+    const base = gitSync(ws, ['rev-parse', 'HEAD'], { env }).trim()
+    const module = new URL('../core/maintenance/index.js', import.meta.url).href
+    const code = `import { archiveTranscripts } from ${JSON.stringify(module)}; await archiveTranscripts(${JSON.stringify(ws)}, { beforeMonth: '2026-11', onStep: step => { if (step === ${JSON.stringify(stage)}) process.kill(process.pid, 'SIGKILL') } })`
+    assert.throws(() => execFileSync(process.execPath, ['--input-type=module', '-e', code], { env, stdio: 'pipe' }), error => error.signal === 'SIGKILL')
+    const journalFile = archiveJournalPath(ws, env), original = await readFile(journalFile, 'utf8')
+    await rm(join(ws, '.mbot/runs/maintenance.json')) // Prove that dropping the worktree marker cannot bypass the external journal.
+    assert.throws(() => requireNoTurnSync(ws, env), /archive needs recovery/u)
+    if (stage === 'planned') {
+      const record = JSON.parse(original)
+      record.reportPath = 'MEMORY.md'
+      const { phase, planHash, ...plan } = record
+      record.planHash = createHash('sha256').update(JSON.stringify(plan)).digest('hex')
+      await writeFile(journalFile, JSON.stringify(record))
+      await assert.rejects(recoverTranscriptArchive(ws, { env }), /scope changed/u)
+      assert.equal(gitSync(ws, ['rev-parse', 'HEAD'], { env }).trim(), base)
+      await writeFile(journalFile, original) // Restore the original test preimage; the rejected recovery wrote nothing to data.
+    }
+    const recovered = await recoverTranscriptArchive(ws, { env })
+    assert.equal(gitSync(ws, ['rev-list', '--count', `${base}..HEAD`], { env }).trim(), '1')
+    assert.equal(recovered.commit, gitSync(ws, ['rev-parse', 'HEAD'], { env }).trim())
+    assert.equal(gitSync(ws, ['status', '--porcelain'], { env }).trim(), '')
+  })
 })
 
 test('transcript archiving preserves domain exclusion and private Dreaming consumed/pending byte cursors', async t => {
