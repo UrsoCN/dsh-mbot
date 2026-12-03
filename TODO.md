@@ -4,10 +4,9 @@
 
 ## 核心重构：调用链迁移与验收
 
-共享配置、outcome、repo/workspace/board、部分资料读取、证明核验、`bin/mbot-turn` 回合/恢复事务（`core/transaction/{turn-engine,guard,render}.js`）、受管回合 `HostWriteProxy`（含运行内代理端口 `turn-proxy.sock`）以及纯 Node `bin/botctl` 已进入生产调用链；上下文、摘要来源/封存、Dreaming/compact 生命周期及固定域来源/计划/报告算法已进入核心，Host 通过原生 evidence adapter 与必要的持锁 Node 事务桥接入。模块文件存在或原型测试通过不代表迁移完成。剩余事项：
+共享配置、outcome、repo/workspace/board、部分资料读取、证明核验、`bin/mbot-turn` 回合/恢复事务（`core/transaction/{turn-engine,guard,render}.js`）、受管回合 `HostWriteProxy`（含运行内代理端口 `turn-proxy.sock`）以及纯 Node `bin/botctl` 已进入生产调用链；上下文、摘要来源/封存、Dreaming/compact 生命周期及固定域来源/计划/报告算法已进入核心，Host 通过原生 evidence adapter 与必要的持锁 Node 事务桥接入。模块文件存在或原型测试通过不代表迁移完成。Bash 范围归属缺口及依赖它的扫描器清理已移至 [已知缺陷](docs/native-runtime.md#bash-写者归属的-sdk-依赖)，暂缓跟进。剩余事项：
 
-- [ ] 吸收其余 `bin/turn-*.mjs` helper，并清理无生产调用者的兼容入口；无生产调用者的 snapshot/reply/state/actor/receipt/runtime-recovery/domain/旧维护 helper 与旧 guard 已删除，测试/benchmark 直调核心/Host 证明接口；`bin/mbot-maintenance` 已为 Node，维护协议/文件核验已复用核心，旧 permit Shell 已删除；写代理已补接收 argv/Actor 快照所有权、启动/关闭竞态及受管端点保留到已接受写入/响应结算；Host 已拒绝未确认的子进程范围退出并保留代理端点至已登记写者 drain；先补 [原生 Bash 范围/持久归属接口](docs/native-runtime.md#bash-写者归属的-sdk-依赖)，完成全部写者归属、撤销/drain 和旧现场恢复验收后删除 `bin/turn-writers.mjs`。双 CLI 与 headless init/run/tick/dream 已为 Node，旧 Shell 模型事务及 shell-permit 已下线。
-- [ ] 在旧执行路径完全下线后收敛统一 journal，隔离冻结 v1–v6 reader，并完成 drain → 重启恢复验收后撤除 ABI 升级分支；宿主文案断言须等上游完整来源语义。
+- [ ] 在旧执行路径完全下线后收敛统一 journal，隔离冻结 v1–v6 reader，并完成 drain → 重启恢复验收后撤除 ABI 升级分支。
 
 ## R5：持续运行与性能 -- 等待稳定发布后考虑集中测试验证
 

@@ -34,6 +34,8 @@ turn/end 后等待调用及事件写入，再 guard、审计并提交；结束�
 
 ### Bash 写者归属的 SDK 依赖
 
+**已知缺陷（2026-12-03）**：当前固定 DSH `0.2.2-rc.5` 未向插件公开 Bash 受管范围的完整生命周期与冷恢复接口，已在上游 [Discussion #14809](https://github.com/deepseek-ai/deepseek-harness/discussions/14809) 讨论。本项及依赖它的 `bin/turn-writers.mjs` 清理已移出执行 TODO，暂缓跟进；现有扫描、writer scope 与 journal 恢复边界继续保留。统一 journal 与 ABI 分支清理仍是本仓库未完成的重构工作。
+
 当前固定 SDK 的公开 `SubprocessHandle.waitForExit()` 可观察管理范围，返回 `true` 才确认其为空，返回 `false` 是等待中止，不是静止证明。Host CLI 子进程保留在 `active` 中直至此项确认；未知/拒绝观察不能作为成功回复或干净卸载。Host 停止代理准入后保留端点至全部已登记子进程的 drain 确认，失败保留归属/端点。`ShellExecution.done/result()` 只表示直接命令结束，没有公开范围观察器或可供冷恢复核验的范围身份。
 
 真实 Bash 夹具已验证：直接命令退出 0 后，其后台 Node 后代仍存活，原生 subprocess 范围等待返回 `false`；释放后代后才返回 `true`。此测试使用测试拦截器捕获公开 subprocess 句柄，生产 Runtime 不能据此宣称已拥有 Bash 句柄。Cordis 的服务依赖按定义上下文解析，单独隔离调用方 subprocess 服务也不能截获既有执行器依赖。
@@ -45,7 +47,7 @@ turn/end 后等待调用及事件写入，再 guard、审计并提交；结束�
 - 公开所选后端的观察/包含能力；systemd 不可用时的进程组回退不能冒充完整后代归属，未知范围继续拒绝。
 - 保留同一次官方 sandbox/approval 决策和真实命令输入，不经 systemd 守护进程另起未受沙箱约束的命令。
 
-新增接口接入并通过晚到/逃逸后代、关闭、SIGKILL、原 Session/Inbox 和单次提交的联合验收前，继续保留旧 writer scope、扫描与 journal 恢复边界。这是核心重构依赖，不能把现有前台模型/工具 promise 的闭合扩大为全部进程已静止。
+未来重新启动此项时，新增接口须接入并通过晚到/逃逸后代、关闭、SIGKILL、原 Session/Inbox 和单次提交的联合验收，之后才能删除 `bin/turn-writers.mjs`。在此之前继续保留旧 writer scope、扫描与 journal 恢复边界，不能把现有前台模型/工具 promise 的闭合扩大为全部进程已静止。
 
 ## 恢复与验证
 

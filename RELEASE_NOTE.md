@@ -4,6 +4,12 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### Bash SDK 缺口登记为已知缺陷（2026-12-03）
+
+- 将固定 DSH `0.2.2-rc.5` 的 Bash 受管范围生命周期、持久归属和后端能力接口缺口标为已知缺陷，链接上游 [Discussion #14809](https://github.com/deepseek-ai/deepseek-harness/discussions/14809)。接口跟进与依赖它的扫描器清理移出执行 TODO，暂缓；现有扫描、writer scope 与 journal 恢复边界保留。
+- 同步架构与实施方案；统一 journal、历史 reader 隔离和 drain/重启交接仍记录为未完成。文档调整不代表缺陷修复或核心重构全部完成。
+- 已核对上游 Discussion 正文，111 条本地文档链接、原章节锚点、`npm pack --dry-run` 与 `git diff --check` 通过；本阶段仅改文档，未重复业务或 GUI 回归。
+
 ### 写者范围确认与 Host drain 端点保留（2026-12-03）
 
 - Host CLI 子进程通过核心 `requireManagedExit` 仅在公开 `waitForExit()` 返回 `true` 后释放 `active` 归属；未确认时拒绝成功回复，Host 卸载报告聚合 drain 失败。代理新增独立停止准入操作，Host 先停止入口，再等待核心操作/lease/初始化/已登记子进程，最后释放 listener；第二个代理不能在子进程观察尚未确认时接管端点。

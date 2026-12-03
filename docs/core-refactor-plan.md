@@ -88,7 +88,7 @@ Actor 关闭先同步停止本实例及代理的准入，再共同等待已接�
 
 当前固定 SDK 的 `dsh-subprocess` 提供 `waitForExit()` 管理范围观察，但 `dsh-subprocess-local` 在 user-systemd scope 不可用时回退到较弱的进程树/进程组；源码明确表示逃逸后代不保证终止或延迟该观察。移除全进程扫描前须验收实际部署的管理范围、原生 Bash 句柄归属和 Host SIGKILL 后的持久恢复。不能将工具返回、代理零计数或普通服务卸载当作此证明；旧 journal 和现有自由 Bash 保持原恢复边界。
 
-实际 Bash 后代夹具已确认公开 `ShellExecution` 的直接命令结果早于管理范围退出；所需上游公开接口和验收门槛见 [Bash 写者归属依赖](native-runtime.md#bash-写者归属的-sdk-依赖)。当前 Host CLI 子进程仅接受 `waitForExit() === true` 才释放归属，拒绝观察保留 `active` 并报告失败。
+实际 Bash 后代夹具已确认公开 `ShellExecution` 的直接命令结果早于管理范围退出；此 SDK 缺口已标为 [已知缺陷](native-runtime.md#bash-写者归属的-sdk-依赖)，上游讨论见 [Discussion #14809](https://github.com/deepseek-ai/deepseek-harness/discussions/14809)。接口跟进与依赖它的扫描器清理已移出执行 TODO，暂缓；未来恢复此项时仍须满足原验收门槛。当前 Host CLI 子进程仅接受 `waitForExit() === true` 才释放归属，拒绝观察保留 `active` 并报告失败。
 
 Host 关闭先停止代理准入，保留 listener，等待核心操作、lease、初始化和全部已登记子进程的范围退出确认，再调用代理 `close()` 释放端点。子进程观察失败时保留归属和端点；第二个代理不能在该等待期间占用同一路径。此项只覆盖已登记写者，不扩大为原生 Bash 的完整持久归属。
 
@@ -187,7 +187,7 @@ Host 关闭先停止代理准入，保留 listener，等待核心操作、lease�
 - 已复用仓库互斥、脱敏/哈希、Git batch、持久状态与回执证明；常规 Host `botctl`、视图检查、checkpoint 恢复和审计证明核验已在进程内执行。仓库锁由 Node 持有描述符，实际 Git 子进程继承；CLI 的 Node → Git 边界也须保留描述符。
 - `HostWriteProxy` 已接入实际受管回合与委派 Actor 生命周期：`openTurn` 按需启动私有 `turn-proxy.sock` 并签发 turn/actor lease，`MBotService.execute` 与纯 Node `bin/botctl`（经 `DSH_MBOT_PROXY_SOCK` / `DSH_MBOT_HOST_GEN` / `DSH_MBOT_REQUEST_ID`）通过代理串行执行受管数据操作（含 `signal` 中断传播、`requestId` 幂等、domain executor 与失效代次拒绝，禁止回退直接写盘），并在 `finish` / `actor.close` 前完成撤销与 drain；离线人类及独立 headless CLI 继续经由同一套 `flock` 在 `core/` 执行。
 - `bin/mbot-turn` 与恢复已由 Node 事务核执行，Actor、域数据/guard 和 Runtime recovery helper 已进程内化。`bin/mbot` 的 init/status/pause/resume/archive/recover 与 run/tick/dream 都走 Node；Host 模型操作直调核心，按操作传递身份与 AbortSignal，卸载等待模型/audit drain。私人 Dreaming 输入、预算、验证、报告/checkpoint 和 push 共用核心，旧 headless Shell 模型桥、run/dream/schedule/ops 与 shell-permit 已删除。
-- 维护入口已为 Node，协议与文件核验在 `core/maintenance/` 执行，Git 继承 scoped 双锁；旧 permit Shell 已删除。`bin/turn-writers.mjs` 仍用于恢复；其余 helper 与私人/域维护管道继续迁移。必须完成全部写者归属、代理撤销/drain、Git 子进程与 Host 崩溃恢复验收，保留旧现场 reader 后才能删除扫描，不能仅依据代理接线移除。
+- 维护入口已为 Node，协议与文件核验在 `core/maintenance/` 执行，Git 继承 scoped 双锁；旧 permit Shell 已删除。`bin/turn-writers.mjs` 仍用于恢复，其清理因已知 SDK 缺陷暂缓；其余无生产调用者的旧 helper 和私人/域维护实现已随 Phase 3 清理。未来删除扫描前仍须完成全部写者归属、代理撤销/drain、Git 子进程与 Host 崩溃恢复验收，并保留旧现场 reader，不能仅依据代理接线移除。
 
 
 ### Phase 3 · 统一 Conversation 与维护（调用链已合流）
