@@ -6,7 +6,7 @@
 
 ## 已实现的来源契约
 
-`plugin/domain-dream-source.js` 的 `captureDomainDream` 接收 Host 固定的 scope、角色、完整原生日志、Git commit 和可选增量位置。它只读取已提交资料和原审计中的候选，忽略工作树草稿。
+`core/maintenance/domain-dream-source.js` 的 `captureDomainDream` 接收 Host 固定的 scope、角色、完整原生日志、Git commit 和可选增量位置。它只读取已提交资料和原审计中的候选，忽略工作树草稿。 原生/Git 历史与来源 cut 由 `plugin/dsh-adapter/maintenance-evidence.js` 的受信任 adapter 认证；核心没有 SDK/Host 导入，不从展示回执或裸 hash 构造来源。捕获、计划、报告/知识版本重推及持久事务均在 `core/maintenance/`，Host 只持有原生维护、模型/消息与 writer 生命周期。
 
 - Bot/conversation/Session、来源 key、visibility、权限 hash 必须一致。日志从 seq 0 连续排列，不继承其他 Session；活动回合、未知/未提交回合及待结算 turn journal 均拒绝。
 - 与 checkpoint 共用 `plugin/context-restore.js`：检查原审计 commit、父 HEAD、版本化 outcome、域知识与 snapshot 链、原生 tool-call/dispatch/result 和候选 blob。读取禁用 Git replace；候选不会被当前文件或展示卡片替代。
@@ -20,7 +20,7 @@
 
 ## 已实现的模型与写集契约
 
-`plugin/domain-dream-plan.js` 构造独立的 system/user 两条消息，辅助 purpose 为 `mbot-domain-dream`（在官方类型中声明为辅助用途）。只透传 provider/model/maxTokens，不继承 Agent 历史、工具、父请求扩展字段。Host 从该 Agent 的官方 `model.current()` 捕获 provider/model，以 maxTokens=4096 调用其 scoped LLM；Agent 闸门只允许当前维护持有的确切请求对象。请求和嵌套消息冻结，原生/用户/超时/Runtime 关闭信号关联到同一次执行，helper 退出也取消模型。只接受正常 stop 的文本结果；工具、异常结束和超出输出预算的响应不进入写集。
+`core/maintenance/domain-dream-plan.js` 构造独立的 system/user 两条消息，辅助 purpose 为 `mbot-domain-dream`（在官方类型中声明为辅助用途）。只透传 provider/model/maxTokens，不继承 Agent 历史、工具、父请求扩展字段。Host 从该 Agent 的官方 `model.current()` 捕获 provider/model，以 maxTokens=4096 调用其 scoped LLM；Agent 闸门只允许当前维护持有的确切请求对象。请求和嵌套消息冻结，原生/用户/超时/Runtime 关闭信号关联到同一次执行，helper 退出也取消模型。只接受正常 stop 的文本结果；工具、异常结束和超出输出预算的响应不进入写集。
 
 模型必须返回精确结构的 JSON：
 

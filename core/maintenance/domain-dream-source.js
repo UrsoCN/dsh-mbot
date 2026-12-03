@@ -1,14 +1,14 @@
-// Host-only Dreaming input capture. No model, worktree mutation or cursor write.
+import { requireMaintenanceEvidence } from './evidence.js'
+// Fixed-source Dreaming capture over an authenticated native/Git history port. No model, worktree mutation or cursor write.
 import { isDeepStrictEqual } from 'node:util'
-import { readContextEvidence } from './context-restore.js'
-import { verifyNativeContextCuts } from './native-context.js'
-import { contextHash, contentHash, freezeContext } from './context-hash.js'
-import { contextGit } from './context-git.js'
-import { readDomainView } from './domain-view.js'
-import { validateDomainScope } from './domain-contract.js'
-import { parseCandidates } from './domain-candidates.js'
-import { redactValue } from './redact.js'
-import { validateDomainBudgets } from './domain-budget.js'
+import { contextHash, contentHash, freezeContext } from '../conversation/hash.js'
+import { gitSync } from '../repo/index.js'
+const contextGit = (workspace, ...args) => gitSync(workspace, args, { safe: true, encoding: null })
+import { readDomainView } from '../conversation/profile.js'
+import { validateDomainScope } from '../conversation/profile.js'
+import { parseCandidates } from '../conversation/candidates.js'
+import { redactValue } from '../workspace/redact.js'
+import { validateDomainBudgets } from '../conversation/budget.js'
 
 export const domainDreamLimits = Object.freeze({ inputBytes: 64000, outputBytes: 131072,
   memoryLines: 150, memoryChars: 3000, soulChars: 5000, wikiLines: 200 })
@@ -48,15 +48,16 @@ export function nativeCut(log, workspace, scope) {
  * checkpoint before passing `after`, and commit the returned next cursor only
  * together with accepted memory/report bytes. Never persist it during capture.
  */
-export async function captureDomainDream(workspace, { scope: inputScope, role, log: nativeLog, head, after = null, limits = {} }) {
+export async function captureDomainDream(workspace, { scope: inputScope, role, log: nativeLog, head, after = null, limits = {} }, authority) {
+  requireMaintenanceEvidence(authority)
   const scope = structuredClone(validateDomainScope(inputScope)), log = structuredClone(nativeLog)
   const previousCursor = structuredClone(after), budget = dreamLimits(limits), cut = nativeCut(log, workspace, scope)
   const view = readDomainView(workspace, head, scope, role)
   contextGit(workspace, '--no-replace-objects', 'merge-base', '--is-ancestor', view.head, 'HEAD')
   validateDomainBudgets(view.documents, budget)
-  const restored = await readContextEvidence(workspace, { botId: scope.botId, log, conversation: scope },
+  const restored = await authority.readEvidence(workspace, { botId: scope.botId, log, conversation: scope },
     { head: view.head, requireSettled: true, includeAudits: true })
-  await verifyNativeContextCuts(log, restored.snapshots)
+  await authority.verifyCuts(log, restored.snapshots)
   // Unknown/uncommitted turns cannot disappear behind a later incremental cut.
   const audited = new Set(restored.audits.map(entry => entry.meta.runtime.turn))
   if (log.events.some(event => event.type === 'turn/start' && !audited.has(event.data.turn))) {

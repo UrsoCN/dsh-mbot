@@ -6,8 +6,8 @@ import { verifyRecoveryAudit } from './recovery-audit.js'
 import { readJournal } from './recovery-proof.js'
 import { validateDomainScope } from './domain-contract.js'
 import { domainHistoryAuthority, verifyCompactionSources, compactInputType } from '../core/conversation/compaction.js'
-import { readDomainCompactAudits } from './domain-compact-audit.js'
-import { readMaintenanceJournal } from './maintenance-journal.js'
+import { readDomainCompactAudits } from './dsh-adapter/maintenance-evidence.js'
+import { readMaintenanceJournal } from '../core/maintenance/journal.js'
 
 export async function readContextEvidence(workspace, { botId, log, conversation }, { head = 'HEAD', requireSettled = false, includeAudits = false } = {}) {
   if (head !== 'HEAD' && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(head)) throw new Error('Context restore requires an exact Git commit')

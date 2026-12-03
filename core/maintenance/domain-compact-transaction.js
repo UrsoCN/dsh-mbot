@@ -1,20 +1,20 @@
-import { DomainMaintenanceTransaction } from './domain-maintenance-transaction.js'
+import { DomainMaintenanceTransaction } from './domain-transaction.js'
 import { captureDomainCompact, verifyDomainCompactResult, compactReportPath } from './domain-compact-audit.js'
-import { contextHash } from './context-hash.js'
-import { readContextEvidence } from './context-restore.js'
-import { contextGit } from './context-git.js'
-import { verifyBaseline } from './maintenance-files.js'
+import { contextHash } from '../conversation/hash.js'
+import { gitSync } from '../repo/index.js'
+const contextGit = (workspace, ...args) => gitSync(workspace, args, { safe: true, encoding: null })
+import { verifyBaseline } from './files.js'
 
 export class DomainCompactTransaction extends DomainMaintenanceTransaction {
-  constructor(workspace, limits) { super(workspace, limits, 'domain-compact') }
+  constructor(workspace, limits, authority) { super(workspace, limits, 'domain-compact'); this.authority = authority }
 
   async prepare({ scope, role, log, head }) {
-    return { previous: null, request: null, capture: await captureDomainCompact(this.workspace, { scope, role, log, head }) }
+    return { previous: null, request: null, capture: await captureDomainCompact(this.workspace, { scope, role, log, head }, this.authority) }
   }
 
   async derive(state, raw, log) {
     if (state.report) log = { ...log, events: log.events.slice(0, state.report.throughSeq + 1) }
-    const proofs = await verifyDomainCompactResult(this.workspace, state.capture, state.maintenanceId, log)
+    const proofs = await verifyDomainCompactResult(this.workspace, state.capture, state.maintenanceId, log, this.authority)
     const report = { schemaVersion: 1, scope: state.scope, maintenanceId: state.maintenanceId, baseHead: state.original.head,
       capture: state.capture, throughSeq: log.events.at(-1)?.seq ?? -1, eventsHash: contextHash(log.events), proofs, raw: null }
     const path = compactReportPath(state.scope, state.maintenanceId)
@@ -30,7 +30,7 @@ export class DomainCompactTransaction extends DomainMaintenanceTransaction {
     const path = compactReportPath(state.scope, state.maintenanceId)
     const bytes = contextGit(this.workspace, '--no-replace-objects', '--literal-pathspecs', 'cat-file', 'blob', `${state.commit}:${path}`).toString()
     if (bytes !== state.writes[0].text) throw new Error('Committed compact audit differs from its sealed write set')
-    await readContextEvidence(this.workspace, { botId: state.scope.botId, conversation: state.scope,
+    await this.authority.readEvidence(this.workspace, { botId: state.scope.botId, conversation: state.scope,
       log: { ...log, events: log.events.slice(0, state.report.throughSeq + 1) } }, { head: state.commit, requireSettled: true })
     return result.checkpoint
   }
@@ -52,7 +52,7 @@ export class DomainCompactTransaction extends DomainMaintenanceTransaction {
       })
       // Validate every available input/output/replacement before authorizing a closer.
       const closed = { ...log, events: [...log.events, ...closures.map((data, i) => ({ seq: log.events.length + i, type: 'compaction/end', data }))] }
-      await verifyDomainCompactResult(this.workspace, state.capture, state.maintenanceId, closed)
+      await verifyDomainCompactResult(this.workspace, state.capture, state.maintenanceId, closed, this.authority)
       return { kind: 'native-pending', closures }
     }
     if (!suffix.some(event => event.type.startsWith('compaction/') || event.type.startsWith('plugin:mbot/compact-'))) return null

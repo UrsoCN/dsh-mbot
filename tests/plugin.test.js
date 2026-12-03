@@ -32,8 +32,8 @@ import { readDomainTransaction, executeDomainData } from '../core/transaction/do
 import { contextHash, contextSnapshotType, contextReferences, verifyContextCut, validateContextSnapshot } from '../plugin/context-state.js'
 import { candidatePath, parseCandidates, candidateText, candidateLimits, readCandidateFile, verifyCandidateAudit } from '../plugin/domain-candidates.js'
 import { domainOwnership, domainCandidateOwnership } from '../plugin/domain-contract.js'
-import { captureDomainDream } from '../plugin/domain-dream-source.js'
-import { validateDomainDreamPlan, domainDreamRequest } from '../plugin/domain-dream-plan.js'
+import { captureDomainDream } from '../plugin/dsh-adapter/maintenance-evidence.js'
+import { validateDomainDreamPlan, domainDreamRequest } from '../core/maintenance/domain-dream-plan.js'
 import { sealContextAudit } from '../plugin/context-audit.js'
 import { recoveryInput, journalDigest, validateRecoveryProof } from '../plugin/recovery-proof.js'
 import { verifyRecoveryAudit } from '../plugin/recovery-audit.js'
@@ -1801,27 +1801,7 @@ test('recovery refuses a surviving permit process and succeeds after it settles'
   assert.ok(await readFile(join(ws, '.mbot/runs/active-turn.json'), 'utf8'))
   writer.kill('SIGTERM')
   await exited
-  const baseline = { head: git(ws, 'rev-parse', 'HEAD'), status: git(ws, 'status', '--porcelain'),
-    journal: await readFile(join(ws, '.mbot/runs/active-turn.json'), 'utf8') }
-  for (let attempt = 0; ; attempt++) {
-    try { assert.equal((await recoverDataAfterExitedScan(ctx, { botId: bot.botId })).success, false); break }
-    catch (error) {
-      const pid = /Cannot inspect possible writer pid (\d+)/u.exec(error.message)?.[1]
-      if (!pid || attempt >= 3) throw error
-      let gone = false
-      for (let observation = 0; observation < 250; observation++) {
-        try {
-          const stat = await readFile(`/proc/${pid}/stat`, 'utf8')
-          if (stat.slice(stat.lastIndexOf(')') + 2).split(/\s+/u)[0] === 'Z') { gone = true; break }
-        } catch (inspection) { if (inspection.code === 'ENOENT') { gone = true; break }; throw error }
-        await delay(20)
-      }
-      if (!gone) throw error
-      assert.equal(git(ws, 'rev-parse', 'HEAD'), baseline.head)
-      assert.equal(git(ws, 'status', '--porcelain'), baseline.status)
-      assert.ok(await readFile(join(ws, '.mbot/runs/active-turn.json'), 'utf8') === baseline.journal, 'Writer inspection refusal must preserve the journal')
-    }
-  }
+  assert.equal((await recoverDataAfterExitedScan(ctx, bot.botId, ws)).success, false)
 })
 
 // Preserve the exact refusal scene and retry the public API only after the
@@ -1848,7 +1828,7 @@ async function recoverDataAfterExitedScan(ctx, input, workspace) {
       const pid = /Cannot inspect possible writer pid (\d+)/u.exec(error.message)?.[1]
       if (!pid || attempt >= 3) throw error
       let gone = false
-      for (let observation = 0; observation < 25; observation++) {
+      for (let observation = 0; observation < 250; observation++) {
         try {
           const stat = await readFile(`/proc/${pid}/stat`, 'utf8')
           if (stat.slice(stat.lastIndexOf(')') + 2).split(/\s+/u)[0] === 'Z') { gone = true; break }

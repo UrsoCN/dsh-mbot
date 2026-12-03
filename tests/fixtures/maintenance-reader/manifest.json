@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "sourceCommit": "027551e3632b0ca7d3343418d49cb01e339a3392",
+  "sourceVersion": "0.2.0-rc.1",
+  "archive": "027551e.tar.gz",
+  "archiveHash": "071eb06f026c285d4010f8d15c352ca3139b37144cf9358427dd0d841944be90",
+  "sourcePaths": [
+    "core",
+    "plugin",
+    "package.json"
+  ],
+  "generationArgs": [
+    "git",
+    "archive",
+    "--format=tar.gz",
+    "027551e3632b0ca7d3343418d49cb01e339a3392",
+    "core",
+    "plugin",
+    "package.json"
+  ],
+  "usage": "Read-only reference algorithms for native/Git capture, proposal validation and checkpoint restoration; never activate the archived Host."
+}

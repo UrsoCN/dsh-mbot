@@ -65,7 +65,7 @@ Agent 的共享 gate ABI 升为 2。已关闭且带共享 registry 的 ABI 1 Run
 
 原生 `compactNow` 通过公开 `ManualCompactAgentContext` 接口委托真正的 `agent.runMaintenance`。同一原生维护回调内完成来源捕获、模型/原生 replacement、Git 审计、result flush 和 helper 退出；没有替换 Agent 或增加队列。整个操作持有 BotCoordinator 屏障，helper 持有 `.mbot/lock` 与 `.mbot/botctl.lock`，Git 子进程继承两个锁。晚到消息留在原生 Inbox；Runtime 关闭先取消模型并等待退出，未结算现场交由恢复。
 
-与域 Dreaming 共用 `domain-maintenance-transaction.js` 的原子快照、完整工作树基线、私有 index、明确 commit intent 与阶段恢复。维护 journal schema 2 使用 `kind: domain-compact`，工作树外快照固定完整 scope、原生 seq/hash cut、已验证 turn checkpoint 和当时知识版本；工作树 marker 阻止 CLI/run/其他写者绕过。摘要只取已审计域历史，复用活动回合的 policy 2 过滤、预算、发送者与凭据校验。
+与域 Dreaming 共用 `core/maintenance/domain-transaction.js` 的原子快照、完整工作树基线、私有 index、明确 commit intent 与阶段恢复。维护 journal schema 2 使用 `kind: domain-compact`，工作树外快照固定完整 scope、原生 seq/hash cut、已验证 turn checkpoint 和当时知识版本；工作树 marker 阻止 CLI/run/其他写者绕过。摘要只取已审计域历史，复用活动回合的 policy 2 过滤、预算、发送者与凭据校验。
 
 每次维护将来源与原生 input/output/start/summary/replacement/end 证明写入 `memory/conversations/<conversationId>/compact-<uuid>.compact.json`，单独 Git 提交，只写该审计文件。无有效压缩范围返回 `compacted: false`；失败/取消仍审计真实原生失败，不伪造成功。原生 result 是展示回执，独立的可达 Git 报告与完整原生证明才授权摘要。后续上下文、回复和 Dreaming 读取共同重验报告原始提交、父 HEAD、写集、知识、来源 cut 与摘要依赖；未提交的替换不能进入可信 catalog。手动与活动回合摘要可互相复用，知识更新后按原有规则退役并展开来源。
 

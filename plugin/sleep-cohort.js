@@ -7,8 +7,8 @@ import { contextHash, freezeContext } from './context-hash.js'
 import { contextGit, readKnowledge } from './context-audit.js'
 import { readContextEvidence } from './context-restore.js'
 import { verifyNativeContextCuts } from './native-context.js'
-import { captureDomainCompact } from './domain-compact-audit.js'
-import { nativeCut } from './domain-dream-source.js'
+import { captureDomainCompact } from './dsh-adapter/maintenance-evidence.js'
+import { nativeCut } from '../core/maintenance/domain-dream-source.js'
 
 function identity(runtime, bot, previous) {
   const registry = runtime.ctx.mbot.registry()

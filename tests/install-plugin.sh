@@ -60,7 +60,10 @@ const required = [
   "core/workspace/config.js", "core/workspace/index.js", "core/workspace/lint.js", "core/workspace/redact.js",
   "core/board/index.js", "core/conversation/hash.js", "core/conversation/profile.js",
   "core/conversation/context.js", "core/conversation/reconcile.js", "core/conversation/compaction.js", "core/conversation/message.js",
-  "core/maintenance/index.js", "core/maintenance/lifecycle.js", "core/maintenance/archive.js", "core/maintenance/transcript-source.js",
+  "core/maintenance/evidence.js", "core/maintenance/journal.js", "core/maintenance/domain-transaction.js",
+  "core/maintenance/domain-dream-source.js", "core/maintenance/domain-dream-plan.js", "core/maintenance/domain-dream-audit.js",
+  "core/maintenance/domain-dream-transaction.js", "core/maintenance/domain-compact-audit.js", "core/maintenance/domain-compact-transaction.js",
+  "plugin/dsh-adapter/maintenance-evidence.js", "core/maintenance/index.js", "core/maintenance/lifecycle.js", "core/maintenance/archive.js", "core/maintenance/transcript-source.js",
   "core/transaction/outcome.js", "core/transaction/write-proxy.js",
   "core/transaction/state.js", "core/transaction/process.js", "core/transaction/reply-proof.js",
   "core/transaction/guard.js", "core/transaction/render.js", "core/transaction/botctl-exec.js", "core/transaction/turn-engine.js",
@@ -75,7 +78,7 @@ for (const path of ["bin/mbot", "bin/botctl", "bin/botctl-core.mjs", "bin/mbot-t
   const file = byPath.get(path);
   if (!file || (file.mode & 0o111) === 0) { console.error("Expected executable file:", path); process.exit(1); }
 }
-for (const path of ["bin/turn-snapshot.mjs", "bin/turn-reply.mjs", "bin/turn-state.mjs", "bin/turn-actor.mjs", "bin/turn-receipt.mjs", "bin/turn-runtime-recovery.mjs", "plugin/native-storage.js", "bin/domain-maintenance.mjs", "bin/turn-domain.mjs", "lib/guard.sh", "plugin/compaction-data.js", "plugin/domain-message.js", "plugin/context.js", "plugin/domain-context.js"]) {
+for (const path of ["bin/turn-snapshot.mjs", "bin/turn-reply.mjs", "bin/turn-state.mjs", "bin/turn-actor.mjs", "bin/turn-receipt.mjs", "bin/turn-runtime-recovery.mjs", "plugin/native-storage.js", "bin/domain-maintenance.mjs", "bin/turn-domain.mjs", "lib/guard.sh", "plugin/compaction-data.js", "plugin/domain-message.js", "plugin/context.js", "plugin/domain-context.js", "plugin/domain-dream-source.js", "plugin/domain-dream-plan.js", "plugin/domain-dream-audit.js", "plugin/domain-compact-audit.js", "plugin/domain-dream-transaction.js", "plugin/domain-compact-transaction.js", "plugin/domain-maintenance-transaction.js", "plugin/maintenance-journal.js"]) {
   if (byPath.has(path)) { console.error("Retired helper still packaged:", path); process.exit(1); }
 }
 for (const path of byPath.keys()) {
@@ -270,8 +273,8 @@ async function probe(ctx) {
     assert.equal(candidateMeta.runtime.candidates.count, 1)
     const { verifyCandidateAudit } = await installed('plugin/domain-candidates.js')
     verifyCandidateAudit(bot.workspacePath, candidateResult.head, candidateMeta, session.snapshotEvents().filter(event => event.seq >= candidateStart.seq))
-    const { captureDomainDream } = await installed('plugin/domain-dream-source.js')
-    const { domainDreamRequest, validateDomainDreamPlan } = await installed('plugin/domain-dream-plan.js')
+    const { captureDomainDream } = await installed('plugin/dsh-adapter/maintenance-evidence.js')
+    const { domainDreamRequest, validateDomainDreamPlan } = await installed('core/maintenance/domain-dream-plan.js')
     const capture = await captureDomainDream(bot.workspacePath, { scope: view.knowledge.scope, role: 'chief',
       log: { session: session.header, inheritedEventCount: 0, events: session.snapshotEvents() } })
     assert.equal(capture.input.sources.length, 1)
@@ -373,7 +376,7 @@ async function probe(ctx) {
     const dream = await ctx.mbotRuntime.dream(dreaming)
     assert.equal(dream.kind, 'committed')
     assert.match(await readFile(`${bot.workspacePath}/${target.path}`, 'utf8'), /Installation candidate/u)
-    const { restoreDreamCheckpoint } = await installed('plugin/domain-dream-audit.js')
+    const { restoreDreamCheckpoint } = await installed('plugin/dsh-adapter/maintenance-evidence.js')
     assert.deepEqual(await restoreDreamCheckpoint(bot.workspacePath, view.knowledge.scope, 'chief', await ctx.sessionQuery.readSession(dreaming.id), dream.commit), dream.checkpoint)
     assert.deepEqual(await ctx.mbotRuntime.dream(dreaming), { kind: 'empty', more: false })
     assert.equal(dreamCalls, 1)

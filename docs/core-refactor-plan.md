@@ -102,8 +102,8 @@
   - 隔离域（群聊 / 其他用户 / peer）= 显式绑定 `memory/conversations/<id>/VIEW.json` 与受限工具/候选策略的 Conversation。
 - **合并平行模块**：
   - `context.js` + `domain-context.js` → `core/conversation/{context,reconcile}.js` + `plugin/dsh-adapter/prompt.js`
-  - `compaction*.js` + `domain-compact*.js` → `core/maintenance/compaction.js`
-  - `lib/dream.sh` + `domain-dream*.js` → `core/maintenance/dream.js`
+  - `compaction*.js` + `domain-compact*.js` → `core/conversation/compaction.js` + `core/maintenance/domain-compact*.js`，共用 lifecycle 与 Native evidence adapter
+  - `lib/dream.sh` + `domain-dream*.js` → `core/maintenance/{dream,domain-dream-*}.js`，按私人/显式域来源策略共用 lifecycle
   - `tools.js` + `domain-tools.js` → 统一工具注册器（按 Conversation 权限策略动态投影可用动作）
 - **收敛 Journal Schema**：
   - 定义下一版统一 journal（版本号由迁移契约确定）（覆盖私人、隔离域、Worker 与维护阶段，以明确的生命周期类型及策略表达允许组合，避免任意字段组合；不再按“私人 v2 / Worker v3 / 域只读 v4 / 域候选 v5 / 域摘要 v6”线性叠版本号）。
@@ -180,10 +180,10 @@
 - 维护入口已为 Node，协议与文件核验在 `core/maintenance/` 执行，Git 继承 scoped 双锁；旧 permit Shell 已删除。`bin/turn-writers.mjs` 仍用于恢复；其余 helper 与私人/域维护管道继续迁移。必须完成全部写者归属、代理撤销/drain、Git 子进程与 Host 崩溃恢复验收，保留旧现场 reader 后才能删除扫描，不能仅依据代理接线移除。
 
 
-### Phase 3 · 统一 Conversation 与维护（尚未合流）
+### Phase 3 · 统一 Conversation 与维护（调用链已合流）
 
 - 固定快照完整性校验已由 Node turn-engine 执行，回合回复与 context/candidate/compaction 封存直接在 `bin/mbot-turn` 的受锁事务内调用核心/Host 证明函数；删除无生产调用者的 snapshot/reply/state/actor/receipt/runtime-recovery CLI helper，测试与 benchmark 直接调用生产核心/Host 证明接口。其余兼容 helper 与写者归属验收仍继续推进。
-- 域视图与契约函数已迁入 `core/conversation/profile.js`；`ConversationProfile` 已绑定 Session/上下文 schema、工具模式与维护身份，知识读/缓存已由 `core/conversation/knowledge.js` 共享；`plugin/conversation-tools.js` 统一私人/域/Worker 工具注册、审批和执行生命周期，固定 argv 与结果处理由核心提供，原生声明及各 scope 能力保持独立。固定私人/域/Worker 提示段、turn 元数据和域 presentation 共用 `core/conversation/context.js`，surface 替换与知识变更后的摘要退役统一由 `core/conversation/reconcile.js` 规划；`dsh-adapter/prompt.js` 合并旧 context/domain-context 桥，持有原生 cut/消息与工具校验及 append 操作。摘要来源选择/归属/渲染/封存证明和域信封已分别进入 `core/conversation/{compaction,message}.js`，Host/事务桥调用者直调，旧实现删除；原生来源文案检查继续等待上游完整语义。`core/maintenance/lifecycle.js` 已共用准备/执行/封存/提交/发布/关闭和认证原生 closer 恢复流程，headless Dreaming/普通事务、私人 compact、域 Dreaming/compact 与恢复均有实际调用者；私人原生维护不再提前释放，保持至 journal flush/结算。模型提案、原生替换、headless 事务保留各自取消/失败审计规则与既有持久格式，域来源捕获/编辑计划/报告算法仍待继续收口，不能把共用控制流视为整个维护管道完成。
+- 域视图与契约函数已迁入 `core/conversation/profile.js`；`ConversationProfile` 已绑定 Session/上下文 schema、工具模式与维护身份，知识读/缓存已由 `core/conversation/knowledge.js` 共享；`plugin/conversation-tools.js` 统一私人/域/Worker 工具注册、审批和执行生命周期，固定 argv 与结果处理由核心提供，原生声明及各 scope 能力保持独立。固定私人/域/Worker 提示段、turn 元数据和域 presentation 共用 `core/conversation/context.js`，surface 替换与知识变更后的摘要退役统一由 `core/conversation/reconcile.js` 规划；`dsh-adapter/prompt.js` 合并旧 context/domain-context 桥，持有原生 cut/消息与工具校验及 append 操作。摘要来源选择/归属/渲染/封存证明和域信封已分别进入 `core/conversation/{compaction,message}.js`，Host/事务桥调用者直调，旧实现删除；原生来源文案检查继续等待上游完整语义。`core/maintenance/lifecycle.js` 已共用准备/执行/封存/提交/发布/关闭和认证原生 closer 恢复流程，headless Dreaming/普通事务、私人 compact、域 Dreaming/compact 与恢复均有实际调用者；私人原生维护不再提前释放，保持至 journal flush/结算。模型提案、原生替换、headless 事务保留各自取消/失败审计规则与既有持久格式，域来源捕获、编辑计划、报告/知识版本验证与持久事务均已迁 `core/maintenance/`；维护 journal 既有 v1–v3 存储也迁入核心，格式未变。原生/Git 历史认证通过 `dsh-adapter/maintenance-evidence.js` 接入，不接受展示收据或裸 hash 作来源。实际 Node helper/Host/CLI 调用者及安装包已切换；旧八个实现删除。冻结 `027551e` 实际源代码的独立只读 reader 与新算法在同一真实 native/Git 数据上对照，捕获/请求/计划/知识版本/已提交 checkpoint 一致，原生文件 hash 与 Agent/模型数量不变。该阶段不代表下一版统一 journal 或旧写者/HMR 清理已完成。
 - `core/maintenance/index.js` 提供 transcript 归档、GC 与配置编辑；配置编辑接入管理服务；归档/恢复/GC 接入 maintain CLI、Host IPC 与私人聊天命令，完整配置 UI 仍待交付。维护写入必须拒绝未结算 turn/维护 journal；归档须保留原始域归属及 Dreaming 消费偏移，不修改旧审计。
 - 核心归档已持久封存计划与精确 blob 写集，重推报告/目标 tree/提交意图；支持部分移动及已提交中断的单次恢复，未知修改拒绝保留。正式入口/Native 维护屏障已接通。实际版本 CLI 冻结的 0.1/rc.1/dev Git bundle 已完成当前原生私人/域回合 → compact/Dreaming → 归档/GC → Runtime 重载 → 同 Session 继续回合/域候选消费联合验收；私人分支含真实 CLI 部分移动/已提交未结算 SIGKILL 与 Host 单次恢复，旧 Git 审计/原生 checkpoint/回复目标/摘要来源/cursor 保持可验证。额外域仅内部 fixture，不开放准入；这不替代后续所有写者与 Host 完整进程交接验收。
 

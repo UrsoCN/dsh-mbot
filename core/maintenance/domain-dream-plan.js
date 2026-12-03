@@ -1,10 +1,10 @@
 // Deterministic proposal validation. Only a maintenance transaction may apply
 // the resulting write set and advance its authenticated source checkpoint.
-import { contextHash, contentHash, freezeContext } from './context-hash.js'
+import { contextHash, contentHash, freezeContext } from '../conversation/hash.js'
 import { verifyDreamCapture } from './domain-dream-source.js'
-import { conversationViewLimits, readDomainView } from './domain-view.js'
-import { validateDomainBudgets } from './domain-budget.js'
-import { redactValue } from './redact.js'
+import { conversationViewLimits, readDomainView } from '../conversation/profile.js'
+import { validateDomainBudgets } from '../conversation/budget.js'
+import { redactValue } from '../workspace/redact.js'
 
 export const domainDreamPurpose = 'mbot-domain-dream'
 export const domainDreamPolicy = [

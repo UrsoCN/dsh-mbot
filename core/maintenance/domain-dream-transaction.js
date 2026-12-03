@@ -1,7 +1,7 @@
 // Domain Dreaming semantics over the shared locked maintenance transaction.
 import { dirname } from 'node:path'
-import { DomainMaintenanceTransaction } from './domain-maintenance-transaction.js'
-import { contextHash } from './context-hash.js'
+import { DomainMaintenanceTransaction } from './domain-transaction.js'
+import { contextHash } from '../conversation/hash.js'
 import { captureDomainDream } from './domain-dream-source.js'
 import { domainDreamRequest, validateDomainDreamPlan } from './domain-dream-plan.js'
 import { restoreDreamCheckpoint, dreamNativeProof, dreamReportPath, dreamCheckpointPath, dreamKnowledge } from './domain-dream-audit.js'
@@ -27,11 +27,11 @@ function deriveResult(state, plan, raw, log) {
 }
 
 export class DomainDreamTransaction extends DomainMaintenanceTransaction {
-  constructor(workspace, limits) { super(workspace, limits, 'domain-dream') }
+  constructor(workspace, limits, authority) { super(workspace, limits, 'domain-dream'); this.authority = authority }
 
   async prepare({ scope, role, log, head, model, limits = this.limits }) {
-    const previous = await restoreDreamCheckpoint(this.workspace, scope, role, log, head)
-    const capture = await captureDomainDream(this.workspace, { scope, role, log, head, after: previous?.cursor ?? null, limits })
+    const previous = await restoreDreamCheckpoint(this.workspace, scope, role, log, head, this.authority)
+    const capture = await captureDomainDream(this.workspace, { scope, role, log, head, after: previous?.cursor ?? null, limits }, this.authority)
     if (!capture.input.sources.length) return { kind: 'empty', more: false, cursor: previous?.cursor ?? null }
     return { previous, capture, request: domainDreamRequest(capture, model) }
   }
@@ -41,5 +41,5 @@ export class DomainDreamTransaction extends DomainMaintenanceTransaction {
     return deriveResult(state, plan, raw, log)
   }
 
-  verifyCommitted(state, log) { return restoreDreamCheckpoint(this.workspace, state.scope, state.role, log, state.commit) }
+  verifyCommitted(state, log) { return restoreDreamCheckpoint(this.workspace, state.scope, state.role, log, state.commit, this.authority) }
 }

@@ -1,11 +1,13 @@
+import { requireMaintenanceEvidence } from './evidence.js'
 // Persistent domain Dreaming evidence: native markers + exact Git changes.
 import { isDeepStrictEqual } from 'node:util'
 import { createHash } from 'node:crypto'
-import { contextHash, contentHash } from './context-hash.js'
-import { contextGit } from './context-git.js'
+import { contextHash, contentHash } from '../conversation/hash.js'
+import { gitSync } from '../repo/index.js'
+const contextGit = (workspace, ...args) => gitSync(workspace, args, { safe: true, encoding: null })
 import { captureDomainDream } from './domain-dream-source.js'
 import { domainDreamRequest, validateDomainDreamPlan } from './domain-dream-plan.js'
-import { readDomainView } from './domain-view.js'
+import { readDomainView } from '../conversation/profile.js'
 
 export const dreamInputType = 'plugin:mbot/domain-dream-input'
 export const dreamOutputType = 'plugin:mbot/domain-dream-output'
@@ -62,7 +64,8 @@ export function gitDreamJson(workspace, head, path) {
 }
 
 /** Authenticate the entire incremental chain; never accept a naked cursor. */
-export async function restoreDreamCheckpoint(workspace, scope, role, log, head, visiting = new Set()) {
+export async function restoreDreamCheckpoint(workspace, scope, role, log, head, authority, visiting = new Set()) {
+  requireMaintenanceEvidence(authority)
   if (visiting.size >= 1024) throw new Error('Dreaming audit chain exceeds its validation budget')
   const path = dreamCheckpointPath(scope), checkpoint = gitDreamJson(workspace, head, path)
   if (!checkpoint) {
@@ -84,11 +87,11 @@ export async function restoreDreamCheckpoint(workspace, scope, role, log, head, 
     || !isDeepStrictEqual(report.scope, scope) || report.maintenanceId !== checkpoint.maintenanceId
     || git(workspace, 'show', '-s', '--format=%P', commit).toString().trim() !== report.baseHead
     || git(workspace, 'show', '-s', '--format=%s', commit).toString().trim() !== `dream(${scope.conversationId}): ${checkpoint.maintenanceId}`) throw new Error('Dreaming checkpoint contradicts its Git report')
-  const previous = await restoreDreamCheckpoint(workspace, scope, role, log, report.baseHead, visiting)
+  const previous = await restoreDreamCheckpoint(workspace, scope, role, log, report.baseHead, authority, visiting)
   if (!isDeepStrictEqual(report.previous, previous) || !isDeepStrictEqual(checkpoint.cursor, report.capture.nextCursor)) throw new Error('Dreaming incremental chain changed')
   const prefix = { ...log, events: log.events.slice(0, report.capture.cut.throughSeq + 1) }
   const capture = await captureDomainDream(workspace, { scope, role, log: prefix, head: report.baseHead,
-    after: previous?.cursor ?? null, limits: report.capture.limits })
+    after: previous?.cursor ?? null, limits: report.capture.limits }, authority)
   if (!isDeepStrictEqual(capture, report.capture)) throw new Error('Dreaming input cannot be reconstructed from native/Git sources')
   const request = domainDreamRequest(capture, report.model)
   const plan = await validateDomainDreamPlan(workspace, capture, report.raw)

@@ -4,7 +4,7 @@ import { runtimeRecoveryData } from '../plugin/runtime-recovery-data.js'
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, writeFile, mkdir, chmod, lstat, symlink, unlink, rename, readdir } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile, mkdir, chmod, lstat, symlink, unlink, rename, readdir, rm } from 'node:fs/promises'
 import { execFileSync, spawn } from 'node:child_process'
 import { createConnection } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -53,11 +53,12 @@ import { captureContext } from '../plugin/context-checkpoint.js'
 import { contextSnapshotType, contextHash, contextAuditEvent } from '../plugin/context-state.js'
 import { compactInputType, compactOutputType, summaryPurpose, summarySources, verifyCompactionSources, domainHistoryAuthority, sealCompactionAudit } from '../core/conversation/compaction.js'
 import { domainCandidateToolSchema, domainToolSchema, registerDomainBotctl } from '../plugin/domain-tools.js'
-import { captureDomainDream } from '../plugin/domain-dream-source.js'
-import { domainDreamRequest, validateDomainDreamPlan } from '../plugin/domain-dream-plan.js'
-import { readMaintenanceJournal } from '../plugin/maintenance-journal.js'
-import { domainCompactResultType, compactReportPath } from '../plugin/domain-compact-audit.js'
-import { restoreDreamCheckpoint, dreamCheckpointPath, dreamReportPath, dreamResultType } from '../plugin/domain-dream-audit.js'
+import { captureDomainDream } from '../plugin/dsh-adapter/maintenance-evidence.js'
+import { domainDreamRequest, validateDomainDreamPlan } from '../core/maintenance/domain-dream-plan.js'
+import { readMaintenanceJournal } from '../core/maintenance/journal.js'
+import { domainCompactResultType, compactReportPath } from '../core/maintenance/domain-compact-audit.js'
+import { restoreDreamCheckpoint } from '../plugin/dsh-adapter/maintenance-evidence.js'
+import { dreamCheckpointPath, dreamReportPath, dreamResultType } from '../core/maintenance/domain-dream-audit.js'
 
 const root = await mkdtemp('/tmp/mbot-runtime-tests.')
 process.env.DSH_HOME = join(root, 'dsh')
@@ -5442,7 +5443,7 @@ test('managed manual compact runs under barrier, lock and durable maintenance jo
   await settle(ctx, agent)
   assert.equal((await ctx.mbotRuntime.status(agent)).lastReceipt.phase, 'committed')
   // Simulate an interrupted manual compaction (unclosed compaction/start + durable maintenance journal from dead PID).
-  const { writeMaintenanceJournal, readMaintenanceJournal } = await import('../plugin/maintenance-journal.js')
+  const { writeMaintenanceJournal, readMaintenanceJournal } = await import('../core/maintenance/journal.js')
   const preCheckpoint = await ctx.mbotRuntime.checkpoint(agent)
   const preLog = await ctx.sessionQuery.readSession(agent.id)
   const baselineSeq = preLog.events.at(-1).seq
@@ -5667,7 +5668,7 @@ test('sleep/wake blocks turns while retaining native Inbox, persists across jour
   assert.equal((await ctx.mbotRuntime.status(agent)).lastReceipt.phase, 'committed')
 
   // Simulate an interrupted sleep maintenance journal after Dreaming already committed on Git.
-  const { writeMaintenanceJournal, readMaintenanceJournal } = await import('../plugin/maintenance-journal.js')
+  const { writeMaintenanceJournal, readMaintenanceJournal } = await import('../core/maintenance/journal.js')
   const cutoffHead = git(ws, 'rev-parse', 'HEAD')
   await writeFile(join(ws, 'MEMORY.md'), (await readFile(join(ws, 'MEMORY.md'), 'utf8')) + '\nDreaming landed before crash.\n')
   git(ws, 'add', 'MEMORY.md')
@@ -5933,5 +5934,68 @@ test('private manual compact holds native maintenance through journal flush and 
   assert.equal(result.compacted, true)
   assert.ok(auditedFlushes > 0); assert.equal(closures, 1)
   assert.equal(held, false)
+  assert.equal(ctx.agents.get(agent.id), agent)
+})
+
+test('migrated maintenance sources plans and reports agree with a frozen real source reader', { timeout: 60000 }, async t => {
+  let normal = 0
+  const sessionRoot = join(root, `frozen-reader-native-${++sequence}`)
+  const f = await domainNativeFixture(t, request => request.purpose === 'mbot-domain-dream'
+    ? response(dreamProposal(request)) : ++normal % 2
+      ? response('', { name: 'botctl', args: { action: 'remember', text: 'Frozen source reader candidate' } }) : response('recorded'), { sessionRoot, sessionCompression: 'zstd' })
+  const { ctx, ws, agent, scope } = f
+  await f.mailbox().send({ requestId: 'reference-reader-source', text: 'Retain this attributed candidate' }); await settle(ctx, agent)
+  const fixture = fileURLToPath(new URL('./fixtures/maintenance-reader/', import.meta.url))
+  const manifest = JSON.parse(await readFile(join(fixture, 'manifest.json'), 'utf8'))
+  assert.equal(manifest.sourceCommit, '027551e3632b0ca7d3343418d49cb01e339a3392')
+  assert.equal(manifest.archiveHash, '071eb06f026c285d4010f8d15c352ca3139b37144cf9358427dd0d841944be90')
+  assert.deepEqual(manifest.sourcePaths, ['core', 'plugin', 'package.json'])
+  const archive = join(fixture, manifest.archive)
+  assert.equal(createHash('sha256').update(await readFile(archive)).digest('hex'), manifest.archiveHash)
+  const entries = execFileSync('tar', ['-tzf', archive], { encoding: 'utf8' }).trim().split('\n')
+  assert.ok(entries.every(path => !path.split('/').includes('..') && /^(?:core\/|plugin\/|package\.json$)/u.test(path)))
+  const directory = await mkdtemp('/tmp/mbot-maintenance-reader.')
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  execFileSync('tar', ['-xzf', archive, '-C', directory])
+  await symlink(fileURLToPath(new URL('../node_modules', import.meta.url)), join(directory, 'node_modules'), 'dir')
+  const oldSource = await import(pathToFileURL(join(directory, 'plugin/domain-dream-source.js')).href)
+  const oldPlan = await import(pathToFileURL(join(directory, 'plugin/domain-dream-plan.js')).href)
+  const oldAudit = await import(pathToFileURL(join(directory, 'plugin/domain-dream-audit.js')).href)
+  const log = await ctx.sessionQuery.readSession(agent.id), head = git(ws, 'rev-parse', 'HEAD'), calls = f.requests.length
+  const nativeFiles = async () => {
+    const files = []
+    for (const relative of (await readdir(sessionRoot, { recursive: true })).sort()) {
+      const path = join(sessionRoot, relative), info = await lstat(path)
+      if (info.isFile()) files.push([relative, createHash('sha256').update(await readFile(path)).digest('hex')])
+    }
+    return files
+  }
+  const beforeFiles = await nativeFiles(), agents = ctx.agents.list().map(agent => agent.id).sort()
+  const input = { scope, role: 'chief', log, head }
+  const captured = await captureDomainDream(ws, input)
+  const reference = await oldSource.captureDomainDream(ws, input)
+  assert.deepEqual(captured, reference)
+  const model = { provider: 'runtime-test', model: 'scripted', maxTokens: 4096 }
+  const request = domainDreamRequest(captured, model)
+  assert.deepEqual(request, oldPlan.domainDreamRequest(reference, model))
+  const raw = dreamProposal(request)
+  const planned = await validateDomainDreamPlan(ws, captured, raw)
+  assert.deepEqual(planned, await oldPlan.validateDomainDreamPlan(ws, reference, raw))
+  assert.deepEqual(oldAudit.dreamKnowledge(reference, planned), (await import('../core/maintenance/domain-dream-audit.js')).dreamKnowledge(captured, planned))
+  assert.equal(git(ws, 'rev-parse', 'HEAD'), head)
+  assert.equal(git(ws, 'status', '--porcelain'), '')
+  assert.equal(f.requests.length, calls, 'Reference readers must not execute a model')
+  assert.deepEqual(await nativeFiles(), beforeFiles)
+  assert.deepEqual(ctx.agents.list().map(agent => agent.id).sort(), agents)
+  const result = await ctx.mbotRuntime.dream(agent)
+  const after = await ctx.sessionQuery.readSession(agent.id), committed = git(ws, 'rev-parse', 'HEAD'), afterCalls = f.requests.length
+  const afterFiles = await nativeFiles()
+  assert.deepEqual(await oldAudit.restoreDreamCheckpoint(ws, scope, 'chief', after, committed), result.checkpoint)
+  assert.deepEqual(await restoreDreamCheckpoint(ws, scope, 'chief', after, committed), result.checkpoint)
+  assert.equal(git(ws, 'rev-parse', 'HEAD'), committed)
+  assert.equal(git(ws, 'status', '--porcelain'), '')
+  assert.equal(f.requests.length, afterCalls)
+  assert.deepEqual(await nativeFiles(), afterFiles)
+  assert.deepEqual(ctx.agents.list().map(agent => agent.id).sort(), agents)
   assert.equal(ctx.agents.get(agent.id), agent)
 })

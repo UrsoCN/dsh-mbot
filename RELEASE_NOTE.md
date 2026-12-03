@@ -4,6 +4,14 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构维护来源/计划/报告收口与 Conversation 验收（2026-12-03）
+
+- 域 Dreaming 的固定来源/增量候选、无工具请求、逐行编辑/预算/脱敏验证、知识版本重推、报告/checkpoint 全链认证，以及域 compact 的来源/原生 replacement 认证和派生恢复，均迁入 `core/maintenance/`；域共用持久事务与既有维护 journal v1–v3 存储迁核心，格式、提交意图、双锁/marker、未知修改拒绝和单次结算保持。Host/事务桥/CLI/睡眠与查询调用者已切换，删除八个旧实现文件。
+- `dsh-adapter/maintenance-evidence.js` 只绑定当前受信任的 native/Git 历史读取和官方 source-cut 验证；核心必须取得该证据端口，不从展示收据或裸 hash 合成来源，且无 SDK/Host 导入。原生权限、Model/Agent/Session 生命周期仍由 Host 管理；这不是对抗同权限 Host 代码的沙箱。统一 Conversation 的上下文、工具、摘要来源/封存、维护 lifecycle 与来源策略实际链路已验收，对应 TODO 项结算；写者、统一 journal 及 HMR/drain 重启仍未完成，公开额外域保持 reserved。
+- 冻结实际提交 `027551e3632b0ca7d3343418d49cb01e339a3392` 的 core/plugin/package 源码（225055 字节归档，源码版本 0.2.0-rc.1），只调用旧只读捕获/计划/报告恢复，不激活旧 Host。固定 commit/hash 与清单绑定；在同一真实原生/Git 候选上比较新旧 capture、辅助请求、编辑计划、知识版本和已提交 checkpoint，结果一致；原生持久常规文件 hash、Agent ID 集合和模型数量均不变。压缩归档只在 tests，生产 pack 不含参考代码。
+- **Node 24.9.0 验证**：最终完整 `npm test` 通过（389 项 Node：388 通过、1 真实模型跳过、0 失败；Bash 64/64，`/tmp/mbot-maintenance-core-final-full249.log`）。迁移专项 14/14、冻结真实 reader 对照 1/1 通过；类型、源码链接、`git diff --check`、四类安装（`/tmp/mbot-plugin-install.L2juor`）与新资源/旧文件缺席/测试归档不入包通过。真实 tarball 摘要 GUI 验证来源、Git checkpoint、重载和独立维护（`/tmp/mbot-gui-compaction.ssJXjI`、`/tmp/mbot-maintenance-core-gui249.log`）。
+- 初次全回归 389 项中 387 通过、1 跳过、1 因 PID 2544491 不可检查而拒绝；事后该 PID 不存在，不证明原现场恢复。发现上一阶段延长的是旧重复循环，插件主恢复 helper 仍只有 0.5 秒；合并重复逻辑并将实际观察改为最多 5 秒，仍只有退出/zombie 且 HEAD/工作树/journal 未变才重试公开 API，活/不明写者仍拒绝。最终全回归通过，初次失败日志 `/tmp/mbot-maintenance-core-evidence-full249.log` 保留。迁移生成时变量 authority 与局部授权 Map、方法签名被机械替换冲突，语法/import 检查发现并修正后才开始有效验收；未把生成失败计作通过。
+
 ### 核心重构共用维护控制流与私人原生维护闭合（2026-12-03）
 
 - `core/maintenance/lifecycle.js` 接管准备 → 执行 → 封存 → 提交 → 发布/刷新 → 结算/关闭及无模型恢复；域 Dreaming、域 compact、私人 compact、headless Dreaming/事务均接入实际调用链。模型提案仅提交前可中止，域原生摘要失败也先审计结果再抛错，私人旧契约失败保留 journal 待恢复，headless 保留真实子进程 rc、guard、失败提交/计数与推送。核心不导入 Host/SDK，不新建 Session 或改旧持久格式。

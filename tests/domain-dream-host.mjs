@@ -17,7 +17,7 @@ import BasicCompaction from '@deepseek-ai/dsh-compaction-basic'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import * as host from '../plugin/index.js'
 import * as runtime from '../plugin/runtime.js'
-import { readMaintenanceJournal } from '../plugin/maintenance-journal.js'
+import { readMaintenanceJournal } from '../core/maintenance/journal.js'
 
 const [mode, configFile, storage] = process.argv.slice(2)
 const config = JSON.parse(await readFile(configFile, 'utf8'))

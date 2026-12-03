@@ -19,7 +19,7 @@ import { createOwnerMailbox, createConversationMailbox } from './mailbox-facade.
 import { registerDomainBotctl } from './domain-tools.js'
 import { runManualCompaction, recoverMaintenanceCompaction } from './compaction.js'
 import { sleepBot, wakeBot, recoverSleepMaintenance, botOverview } from './sleep.js'
-import { readMaintenanceJournal } from './maintenance-journal.js'
+import { readMaintenanceJournal } from '../core/maintenance/journal.js'
 import { runDomainDream, recoverDomainDream } from './domain-dream.js'
 import { runDomainCompact, recoverDomainCompact } from './domain-compact.js'
 import { botSessionIds, conversationForSession } from './conversations.js'

@@ -1,22 +1,23 @@
+import { requireMaintenanceEvidence } from './evidence.js'
 // Standalone domain summaries require reachable Git evidence, not display records.
 import { isDeepStrictEqual } from 'node:util'
-import { contextHash, freezeContext } from './context-hash.js'
-import { contextGit } from './context-git.js'
-import { readDomainView } from './domain-view.js'
-import { readContextEvidence } from './context-restore.js'
-import { verifyNativeContextCuts } from './native-context.js'
+import { contextHash, freezeContext } from '../conversation/hash.js'
+import { gitSync } from '../repo/index.js'
+const contextGit = (workspace, ...args) => gitSync(workspace, args, { safe: true, encoding: null })
+import { readDomainView } from '../conversation/profile.js'
 import { nativeCut } from './domain-dream-source.js'
-import { sealCompactionAudit, verifyCompactionSources, domainHistoryAuthority } from '../core/conversation/compaction.js'
+import { sealCompactionAudit, verifyCompactionSources, domainHistoryAuthority } from '../conversation/compaction.js'
 
 export const domainCompactResultType = 'plugin:mbot/domain-compact-result'
 export const compactReportPath = (scope, id) => `memory/conversations/${scope.conversationId}/${id}.compact.json`
 const git = (ws, ...args) => contextGit(ws, '--no-replace-objects', '--literal-pathspecs', ...args)
 
-export async function captureDomainCompact(workspace, { scope, role, log, head }) {
+export async function captureDomainCompact(workspace, { scope, role, log, head }, authority) {
+  requireMaintenanceEvidence(authority)
   const cut = nativeCut(log, workspace, scope), view = readDomainView(workspace, head, scope, role)
-  const restored = await readContextEvidence(workspace, { botId: scope.botId, conversation: scope, log },
+  const restored = await authority.readEvidence(workspace, { botId: scope.botId, conversation: scope, log },
     { head: view.head, requireSettled: true })
-  await verifyNativeContextCuts(log, restored.snapshots)
+  await authority.verifyCuts(log, restored.snapshots)
   const audited = new Set(restored.domainTurns.map(turn => turn.turn))
   if (log.events.some(event => event.type === 'turn/start' && !audited.has(event.data.turn))) throw new Error('Domain compact has an unaudited native turn')
   const data = { schemaVersion: 1, scope, role, head: view.head, knowledge: view.knowledge, cut, snapshots: restored.snapshots }
@@ -53,20 +54,22 @@ export function sealDomainCompact(capture, id, log, workspace) {
   return proofs
 }
 
-export async function verifyDomainCompactResult(workspace, capture, id, log) {
+export async function verifyDomainCompactResult(workspace, capture, id, log, authority) {
+  requireMaintenanceEvidence(authority)
   const prefix = { ...log, events: log.events.slice(0, capture.cut.throughSeq + 1) }
-  const restored = await readContextEvidence(workspace, { botId: capture.scope.botId, conversation: capture.scope, log: prefix },
+  const restored = await authority.readEvidence(workspace, { botId: capture.scope.botId, conversation: capture.scope, log: prefix },
     { head: capture.head, requireSettled: true })
-  await verifyNativeContextCuts(prefix, restored.snapshots)
+  await authority.verifyCuts(prefix, restored.snapshots)
   const proofs = sealDomainCompact(capture, id, log, workspace)
-  const authority = domainHistoryAuthority(log.events, restored.domainTurns)
+  const authorized = domainHistoryAuthority(log.events, restored.domainTurns)
   const trusted = new Map(restored.compactions.map(proof => [proof.compactionId, proof]))
-  for (const proof of proofs) { verifyCompactionSources(proof, log.events, trusted, authority); trusted.set(proof.compactionId, proof) }
+  for (const proof of proofs) { verifyCompactionSources(proof, log.events, trusted, authorized); trusted.set(proof.compactionId, proof) }
   return proofs
 }
 
 /** Read all historical additions, so deletion/replacement cannot hide a proof. */
-export async function readDomainCompactAudits(workspace, scope, log, head, turns, snapshots) {
+export async function readDomainCompactAudits(workspace, scope, log, head, turns, snapshots, authority) {
+  requireMaintenanceEvidence(authority)
   const directory = `memory/conversations/${scope.conversationId}`
   const history = git(workspace, 'log', '--no-merges', '--no-renames', '--format=%x1e%H%x1f%P%x1f%s%x1f', '--name-only', '-z', '--diff-filter=A', head, '--', directory).toString()
   const proofs = [], ids = new Set(), reports = []
@@ -98,7 +101,7 @@ export async function readDomainCompactAudits(workspace, scope, log, head, turns
       for (const turn of turns.filter(turn => turn.endSeq <= cut.throughSeq)) {
         git(workspace, 'merge-base', '--is-ancestor', turn.commit, capture.head)
       }
-      await verifyNativeContextCuts(prefix, capture.snapshots)
+      await authority.verifyCuts(prefix, capture.snapshots)
       const auditedLog = { ...log, events: log.events.slice(0, report.throughSeq + 1) }
       if (report.eventsHash !== contextHash(auditedLog.events)) throw new Error('Domain compact native audit cut changed')
       const sealed = sealDomainCompact(capture, id, auditedLog, workspace)

@@ -3,9 +3,9 @@
 // the Bot data worktree, using atomic write + fsync and boot_id binding.
 import { lstat, mkdir, readFile, realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { atomicWriteSync, resolveStateRoot, syncDir, workspaceKey } from './turn-state.js'
-import { currentBootId, processStart, validBootId } from './recovery.js'
-import { contextHash } from './context-hash.js'
+import { atomicWriteSync, resolveStateRoot, syncDir, workspaceKey } from '../transaction/state.js'
+import { currentBootId, processStart, validBootId } from '../transaction/process.js'
+import { contextHash } from '../conversation/hash.js'
 
 export const maintenanceSchemaVersion = 1
 

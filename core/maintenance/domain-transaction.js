@@ -1,13 +1,13 @@
 // Runs inside the locked maintenance helper; Git inherits its scoped lock descriptors.
 import { mkdir, readFile, lstat, realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { gitSync } from '../core/repo/index.js'
+import { gitSync } from '../repo/index.js'
 import { isDeepStrictEqual } from 'node:util'
-import { contextHash } from './context-hash.js'
-import { resolveStateRoot, atomicWriteSync, syncDir } from './turn-state.js'
-import { currentBootId, processStart } from './recovery.js'
-import { maintenanceLocation, readMaintenanceJournal, writeMaintenanceJournal, clearMaintenanceJournal, isMaintenanceOwnerLive } from './maintenance-journal.js'
-import { baseline, lockIdentity, verifyBaseline, applyWrites, rollbackWrites, maintenanceHead, maintenanceMarker, markerMatches, ensureMaintenanceParents } from './maintenance-files.js'
+import { contextHash } from '../conversation/hash.js'
+import { resolveStateRoot, atomicWriteSync, syncDir } from '../transaction/state.js'
+import { currentBootId, processStart } from '../transaction/process.js'
+import { maintenanceLocation, readMaintenanceJournal, writeMaintenanceJournal, clearMaintenanceJournal, isMaintenanceOwnerLive } from './journal.js'
+import { baseline, lockIdentity, verifyBaseline, applyWrites, rollbackWrites, maintenanceHead, maintenanceMarker, markerMatches, ensureMaintenanceParents } from './files.js'
 
 async function privateJson(path, max = 32 * 1024 * 1024) {
   const info = await lstat(path)
