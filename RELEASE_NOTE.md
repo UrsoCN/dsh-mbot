@@ -4,6 +4,13 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 写者范围确认与 Host drain 端点保留（2026-12-03）
+
+- Host CLI 子进程通过核心 `requireManagedExit` 仅在公开 `waitForExit()` 返回 `true` 后释放 `active` 归属；未确认时拒绝成功回复，Host 卸载报告聚合 drain 失败。代理新增独立停止准入操作，Host 先停止入口，再等待核心操作/lease/初始化/已登记子进程，最后释放 listener；第二个代理不能在子进程观察尚未确认时接管端点。
+- 真实 Bash 后代夹具确认直接命令结果为 0 时管理范围仍非空、后代存活，释放后代才确认范围退出；当前公开 ShellExecution 不提供范围观察/持久归属，Cordis 调用方隔离也不改变执行器定义处依赖。所需上游契约列于 [原生 Runtime](docs/native-runtime.md#bash-写者归属的-sdk-依赖)，不把夹具捕获的句柄冒充生产能力，扫描器与旧 journal 暂不删除。
+- Host/原生 Bash 专项 5/5、类型检查通过。首轮夹具清理在 root dispose 后访问已移除的 subprocess 服务；早期完整回归又暴露同类 mbot 服务引用问题，最终改为持有原公开 provider/Host 引用并只 dispose 本插件，专项通过。失败日志 `/tmp/mbot-writer-port249.log`、`/tmp/mbot-writer-port-full249.log`，专项 `/tmp/mbot-writer-port-final249.log`、`/tmp/mbot-writer-port-drain249.log`。
+- 最终 Node 24.9.0 完整 `npm test` 通过：395 项 Node（394 通过、1 真实模型跳过、0 失败），Bash 64/64；类型与 `git diff --check` 通过，日志 `/tmp/mbot-writer-port-final-full249.log`。未改 GUI、依赖或安装入口，未重复浏览器/安装验收。
+
 ### Actor 关闭期间的代理准入（2026-12-03）
 
 - 修复 Actor `close()` 先等待进程内数据调用、后撤销代理导致的迟到 CLI 准入窗口：关闭立即撤销代理准入，共同 drain 已接受请求后才撤销 journal 权限、释放父 turn 结算。重复关闭共用同一完成 promise，已有写入继续保留原权限直至结束。

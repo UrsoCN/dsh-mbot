@@ -16,3 +16,8 @@ export async function currentBootId() {
 export function validBootId(value) {
   return typeof value === 'string' && bootIdPattern.test(value)
 }
+
+/** The caller retains ownership unless the provider positively observes an empty range. */
+export async function requireManagedExit(handle) {
+  if (await handle.waitForExit() !== true) throw new Error('Managed writer range exit is unconfirmed; preserve its ownership and recovery evidence')
+}

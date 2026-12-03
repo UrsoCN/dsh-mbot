@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { HostWriteProxy } from '../core/transaction/write-proxy.js'
 import { proveTurnReceipt, pendingReceipt } from '../plugin/receipt-proof.js'
 import { AuxiliaryResponse } from '../plugin/dsh-adapter/llm.js'
 import { resolveNativeAgent, provisionNativeMain, readColdSessionHeader, statNativeSession } from '../plugin/dsh-adapter/sessions.js'
@@ -569,6 +570,46 @@ async function publishConversationView(ws, record, role = 'chief') {
   git(ws, 'commit', '-m', 'human: publish conversation knowledge')
   return policy
 }
+
+test('Host retains subprocess ownership when range exit is not positively confirmed', async t => {
+  const { ctx, ws, owner } = await app(t)
+  const service = ctx.mbot, proxy = service.writeProxy
+  const socketPath = await service.ensureWriteProxy(), directory = service.proxyDir
+  const provider = ctx.subprocess, spawn = provider.spawn.bind(provider)
+  const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  let handle, confirm = false
+  provider.spawn = spec => {
+    handle = spawn(spec)
+    const wait = handle.waitForExit.bind(handle)
+    // Observe the real fixture range, but simulate a provider refusing to certify it.
+    handle.waitForExit = async signal => {
+      if (!await wait(signal) || !confirm) return false
+      entered.resolve()
+      await release.promise
+      return true
+    }
+    return handle
+  }
+  try {
+    const before = git(ws, 'rev-parse', 'HEAD')
+    await assert.rejects(ctx.mbot.execute('mbot', ['status'], { workspace: ws, forceSubprocess: true }), /range exit is unconfirmed/u)
+    assert.equal(ctx.mbot.active.has(handle), true)
+    assert.equal(git(ws, 'rev-parse', 'HEAD'), before)
+    assert.equal(git(ws, 'status', '--porcelain'), '')
+    confirm = true
+    const disposing = owner.dispose()
+    await entered.promise
+    assert.equal(proxy.closed, true)
+    await access(socketPath)
+    const competitor = new HostWriteProxy()
+    try { await assert.rejects(competitor.listen(directory), { code: 'EADDRINUSE' }) }
+    finally { await competitor.close() }
+    release.resolve()
+    await disposing
+    assert.equal(service.active.size, 0)
+    await assert.rejects(access(socketPath), { code: 'ENOENT' })
+  } finally { confirm = true; release.resolve(); provider.spawn = spawn }
+})
 
 test('conversation views read only explicitly published Git documents and inspect without text or activation', async t => {
   const { ctx, ws, owner } = await app(t)

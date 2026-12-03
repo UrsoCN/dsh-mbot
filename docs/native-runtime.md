@@ -32,6 +32,21 @@ turn/end 后等待调用及事件写入，再 guard、审计并提交；结束�
 
 [原生 Worker 最小执行](native-workers.md) 已接入固定角色快照、共享事务、scoped botctl 和结束审计，scoped botctl Worker 默认开启并支持 [v3 恢复](worker-recovery.md)；原生 spawn_agent/send_message 仍拒绝，通过 botctl worker_* 操作。后台能力的 run_code 不在默认前台白名单；其他未声明前台生命周期的工具也拒绝，不把一个 accepted/job 收据当作写者静止证明。Root 模型输出后，聊天区独立卡片展示 Host 验收/提交结果；runtime/stop 与原生停止的队列/收尾验收见 [Runtime 反馈](runtime-feedback.md)。
 
+### Bash 写者归属的 SDK 依赖
+
+当前固定 SDK 的公开 `SubprocessHandle.waitForExit()` 可观察管理范围，返回 `true` 才确认其为空，返回 `false` 是等待中止，不是静止证明。Host CLI 子进程保留在 `active` 中直至此项确认；未知/拒绝观察不能作为成功回复或干净卸载。Host 停止代理准入后保留端点至全部已登记子进程的 drain 确认，失败保留归属/端点。`ShellExecution.done/result()` 只表示直接命令结束，没有公开范围观察器或可供冷恢复核验的范围身份。
+
+真实 Bash 夹具已验证：直接命令退出 0 后，其后台 Node 后代仍存活，原生 subprocess 范围等待返回 `false`；释放后代后才返回 `true`。此测试使用测试拦截器捕获公开 subprocess 句柄，生产 Runtime 不能据此宣称已拥有 Bash 句柄。Cordis 的服务依赖按定义上下文解析，单独隔离调用方 subprocess 服务也不能截获既有执行器依赖。
+
+删除扫描器所需的上游契约尚待提供：
+
+- Bash 执行公开同一管理范围的终止/等待接口；直接命令已结束后仍可清理和等待后代。
+- 原生范围提供不可变持久归属，绑定 Host/Session/turn/工具调用；新 Host 可验证原范围已空，原 Host 丢失不等于范围已空。
+- 公开所选后端的观察/包含能力；systemd 不可用时的进程组回退不能冒充完整后代归属，未知范围继续拒绝。
+- 保留同一次官方 sandbox/approval 决策和真实命令输入，不经 systemd 守护进程另起未受沙箱约束的命令。
+
+新增接口接入并通过晚到/逃逸后代、关闭、SIGKILL、原 Session/Inbox 和单次提交的联合验收前，继续保留旧 writer scope、扫描与 journal 恢复边界。这是核心重构依赖，不能把现有前台模型/工具 promise 的闭合扩大为全部进程已静止。
+
 ## 恢复与验证
 
 此 Runtime 的 journal 标为 writerScope=agent-runtime，前台 turn 保存固定 foreground-only v1 契约；开启 Worker 的 Chief turn 使用 foreground-workers v2 和 journal v3，恢复见 [Worker 恢复](worker-recovery.md)。Host /mbot recover 与 botctl recover 已协调原生写者、Agent/工具、Git 和回执；独立 mbot recover 仍只处理 data-subprocesses。原生 resume 产生真实 closers，旧头须有原 Host 的捕获记录；不能改 scope、删 journal 或普通 resume 绕过。Worker 其他工具、后台/IPC 写者、缺失日志/未知旧契约迁移继续在 P1，见 [Runtime 恢复](runtime-recovery.md)。

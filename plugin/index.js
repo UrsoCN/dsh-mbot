@@ -19,6 +19,7 @@ import { lintWorkspace } from '../core/workspace/lint.js'
 import { executeBotctlInProcess } from '../core/transaction/botctl-exec.js'
 import { runHeadless } from '../core/headless/run.js'
 import { HostWriteProxy } from '../core/transaction/write-proxy.js'
+import { requireManagedExit } from '../core/transaction/process.js'
 import { readConversationView, inspectConversationView as inspectViewObject } from './conversation-view.js'
 
 export const name = 'mbot'
@@ -48,14 +49,20 @@ export class MBotService extends Service {
     this.closed = false
     ctx.effect(() => async () => {
       this.closed = true
+      this.writeProxy.stopAdmission()
       for (const operation of this.coreOperations) operation.controller.abort(new Error('MBot Host disposed'))
       await Promise.allSettled([...this.coreOperations].map(operation => operation.done))
       await Promise.allSettled([...this.leases].map(lease => lease.cancel('MBot plugin disposed')))
-      await this.writeProxy.close()
-      if (this.proxyDir) await rm(this.proxyDir, { recursive: true, force: true }).catch(() => {})
       await this.initializing
       for (const child of this.active) child.terminate()
-      await Promise.allSettled([...this.active].map(child => child.waitForExit()))
+      const outcomes = await Promise.allSettled([...this.active].map(async child => {
+        await requireManagedExit(child)
+        this.active.delete(child)
+      }))
+      const failures = outcomes.filter(result => result.status === 'rejected').map(result => result.reason)
+      if (failures.length) throw new AggregateError(failures, 'MBot Host writer drain is unconfirmed')
+      await this.writeProxy.close()
+      if (this.proxyDir) await rm(this.proxyDir, { recursive: true, force: true }).catch(() => {})
     })
   }
 
@@ -449,7 +456,7 @@ export class MBotService extends Service {
         stderr: await redact(stderr.text, workspace), truncated: stdout.lossy || stderr.lossy }
     } finally {
       child.terminate()
-      await child.waitForExit()
+      await requireManagedExit(child)
       this.active.delete(child)
     }
   }

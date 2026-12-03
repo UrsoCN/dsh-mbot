@@ -4649,6 +4649,43 @@ test('changed SOUL and MEMORY replace old system snapshots without editing the r
   assert.ok(log.events.some(event => event.surfaceOp?.op === 'replace'))
 })
 
+test('native Bash result is a direct-command outcome and cannot certify its surviving managed range', { timeout: 30000 }, async t => {
+  const { ctx } = await app(t, () => response('unused'), { bash: true })
+  const directory = await mkdtemp(join(root, 'bash-range-'))
+  const script = join(directory, 'survivor.mjs'), ready = join(directory, 'ready'), release = join(directory, 'release')
+  await writeFile(script, `import { existsSync, writeFileSync } from 'node:fs'
+writeFileSync(${JSON.stringify(ready)}, String(process.pid))
+const timer = setInterval(() => { if (existsSync(${JSON.stringify(release)})) { clearInterval(timer) } }, 10)
+`)
+  const spawn = ctx.subprocess.spawn.bind(ctx.subprocess)
+  let owned
+  ctx.subprocess.spawn = spec => { owned = spawn(spec); return owned }
+  let execution
+  try {
+    execution = await ctx.shell.execute(ctx.shell.resolve({
+      command: `"${process.execPath}" "${script}" >/dev/null 2>&1 &`, workdir: directory, timeoutMs: 10000,
+    }))
+    for (let attempt = 0; attempt < 200; attempt++) {
+      try { await readFile(ready, 'utf8'); break } catch (error) { if (error.code !== 'ENOENT') throw error }
+      await delay(10)
+    }
+    const pid = Number(await readFile(ready, 'utf8'))
+    assert.ok(Number.isSafeInteger(pid) && pid > 0)
+    assert.equal((await execution.result()).exitCode, 0)
+    assert.equal(typeof execution.waitForExit, 'undefined', 'The current public shell seam exposes no range observer')
+    assert.equal(await owned.waitForExit(AbortSignal.timeout(30)), false,
+      'Direct Bash completion must not be mistaken for provider-managed range exit')
+    assert.notEqual((await readFile(`/proc/${pid}/stat`, 'utf8')).split(') ').at(-1).split(' ')[0], 'Z')
+    await writeFile(release, '')
+    assert.equal(await owned.waitForExit(AbortSignal.timeout(5000)), true)
+  } finally {
+    ctx.subprocess.spawn = spawn
+    await writeFile(release, '')
+    owned?.terminate()
+    if (owned) assert.equal(await owned.waitForExit(), true)
+  }
+})
+
 test('native Bash receives a fixed permit, CLI changes join the turn and token bytes never enter Session history', { timeout: 30000 }, async t => {
   let token
   const { ctx, ws, agent, requests } = await app(t, (_options, count, ctx) => {

@@ -88,6 +88,10 @@ Actor 关闭先同步停止本实例及代理的准入，再共同等待已接�
 
 当前固定 SDK 的 `dsh-subprocess` 提供 `waitForExit()` 管理范围观察，但 `dsh-subprocess-local` 在 user-systemd scope 不可用时回退到较弱的进程树/进程组；源码明确表示逃逸后代不保证终止或延迟该观察。移除全进程扫描前须验收实际部署的管理范围、原生 Bash 句柄归属和 Host SIGKILL 后的持久恢复。不能将工具返回、代理零计数或普通服务卸载当作此证明；旧 journal 和现有自由 Bash 保持原恢复边界。
 
+实际 Bash 后代夹具已确认公开 `ShellExecution` 的直接命令结果早于管理范围退出；所需上游公开接口和验收门槛见 [Bash 写者归属依赖](native-runtime.md#bash-写者归属的-sdk-依赖)。当前 Host CLI 子进程仅接受 `waitForExit() === true` 才释放归属，拒绝观察保留 `active` 并报告失败。
+
+Host 关闭先停止代理准入，保留 listener，等待核心操作、lease、初始化和全部已登记子进程的范围退出确认，再调用代理 `close()` 释放端点。子进程观察失败时保留归属和端点；第二个代理不能在该等待期间占用同一路径。此项只覆盖已登记写者，不扩大为原生 Bash 的完整持久归属。
+
 | 写者类型 | 0.2 现状 | 重构后方案 |
 |---|---|---|
 | 原生模型工具（`botctl`） | Host spawn `bin/botctl`（Bash），传 permit token 环境变量直接改工作树 | **进程内直调 `core/`**，由 Host 持有内存 lease，零子进程 |

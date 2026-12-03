@@ -340,12 +340,17 @@ export class HostWriteProxy {
     }
   }
 
-  /** Reject new requests, revoke all leases, drain accepted writes, and close socket. */
-  close() {
-    if (this.#closing) return this.#closing
+  /** Stop ingress while the Host retains this endpoint through its other writer drains. */
+  stopAdmission() {
     this.#closed = true
     for (const lease of this.#leases.values()) lease.revoked = true
     for (const socket of this.#sockets) socket.destroy()
+  }
+
+  /** Reject new requests, revoke all leases, drain accepted writes, and close socket. */
+  close() {
+    if (this.#closing) return this.#closing
+    this.stopAdmission()
     this.#closing = (async () => {
       // Startup must either publish an owned listener or close its local server
       // before shutdown can finish. No late bind may outlive this completion.
