@@ -1,12 +1,13 @@
-// Host-owned single-writer proxy prototype for managed turns:
+// Host-owned single-writer proxy for managed turns:
 // - Revocable in-memory leases bound to (hostGeneration, workspace, runId, token)
 // - Serialized per-workspace write queue with deterministic idempotency by requestId
 // - Immediate rejection of new requests on revoke/close while draining already-accepted writes
 // - Private Unix socket transport separate from owner mailbox IPC (no parent turn FIFO reentry)
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { createConnection, createServer } from 'node:net'
-import { chmod, lstat, mkdir, unlink } from 'node:fs/promises'
+import { chmod, lstat, mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { freezeContext } from '../conversation/hash.js'
 import { withRepoLock } from '../repo/lock.js'
 import { loadWorkspace } from '../workspace/index.js'
 import { redact, redactValue } from '../workspace/redact.js'
@@ -41,6 +42,10 @@ export class HostWriteProxy {
   #server = null
   #socketPath = null
   #sockets = new Set()
+  #handlers = new Set()
+  #starting = null
+  #directory = null
+  #closing = null
 
   constructor({ hostGeneration = randomUUID(), frameworkRoot } = {}) {
     this.hostGeneration = hostGeneration
@@ -49,6 +54,7 @@ export class HostWriteProxy {
 
   get closed() { return this.#closed }
   get socketPath() { return this.#socketPath }
+  get pendingRequests() { return this.#inFlight.size }
 
   /** Register a revocable write lease for an active managed turn or delegated actor. */
   issueLease({
@@ -81,7 +87,7 @@ export class HostWriteProxy {
       expiresAt,
       taskId,
       actorId,
-      actorSnapshot,
+      actorSnapshot: actorSnapshot === null ? null : freezeContext(structuredClone(actorSnapshot)),
       mode,
       allowedCommands: allowedCommands ? new Set(allowedCommands) : null,
       requireActiveTurn: Boolean(requireActiveTurn),
@@ -134,7 +140,7 @@ export class HostWriteProxy {
       err.code = 'PROXY_CLOSED'
       throw err
     }
-    const { hostGeneration, token, runId, requestId, command, args = [], input } = request ?? {}
+    const { hostGeneration, token, runId, requestId, command, args: requestedArgs = [], input } = request ?? {}
     if (hostGeneration !== this.hostGeneration) {
       const err = new Error('Host generation mismatch; stale writer rejected')
       err.code = 'STALE_HOST_GENERATION'
@@ -156,11 +162,15 @@ export class HostWriteProxy {
       err.code = 'INVALID_REQUEST'
       throw err
     }
-    if (typeof command !== 'string' || !Array.isArray(args) || args.some(a => typeof a !== 'string' || a.includes('\0'))) {
+    if (typeof command !== 'string' || !Array.isArray(requestedArgs) || requestedArgs.some(a => typeof a !== 'string' || a.includes('\0'))
+      || input !== undefined && typeof input !== 'string') {
       const err = new Error('Invalid proxy command')
       err.code = 'INVALID_REQUEST'
       throw err
     }
+    // Own accepted bytes before queueing; caller mutation cannot change the
+    // operation covered by its idempotency fingerprint.
+    const args = [...requestedArgs]
     if (lease.allowedCommands && !lease.allowedCommands.has(command)) {
       const err = new Error(`Command outside lease scope: ${command}`)
       err.code = 'SCOPE_DENIED'
@@ -242,34 +252,54 @@ export class HostWriteProxy {
   }
 
   /** Start private Unix socket listener for in-turn CLI forwarding (separate from owner IPC). */
-  async listen(directory) {
-    if (this.#closed) throw new Error('Host write proxy is closed')
-    if (this.#server) return this.#socketPath
+  listen(directory) {
+    if (this.#closed) return Promise.reject(new Error('Host write proxy is closed'))
+    if (this.#directory !== null && this.#directory !== directory) return Promise.reject(new Error('Write proxy listener cannot change its owned directory'))
+    if (this.#starting) return this.#starting
+    if (this.#server) return Promise.resolve(this.#socketPath)
+    this.#directory = directory
+    const starting = this.#openListener(directory)
+    this.#starting = starting
+    void starting.then(() => { if (this.#starting === starting) this.#starting = null }, () => {
+      if (this.#starting === starting) { this.#starting = null; this.#directory = null }
+    })
+    return starting
+  }
+
+  async #openListener(directory) {
     await mkdir(directory, { recursive: true, mode: 0o700 })
     await verifyPrivateSocket(directory, 'directory')
+    if (this.#closed) throw new Error('Host write proxy is closed')
     const socketPath = join(directory, 'turn-proxy.sock')
-    try { await unlink(socketPath) } catch (error) { if (error.code !== 'ENOENT') throw error }
-
+    // Never unlink an occupied endpoint: it may belong to another live Host.
     const server = createServer(socket => this.#accept(socket))
     server.maxConnections = 64
-    await new Promise((resolve, reject) => {
-      server.once('error', reject)
-      server.listen(socketPath, resolve)
-    })
-    await chmod(socketPath, 0o600)
-    this.#server = server
-    this.#socketPath = socketPath
-    return socketPath
+    try {
+      await new Promise((resolve, reject) => {
+        server.once('error', reject)
+        server.listen(socketPath, resolve)
+      })
+      await chmod(socketPath, 0o600)
+      if (this.#closed) throw new Error('Host write proxy is closed')
+      this.#server = server
+      this.#socketPath = socketPath
+      return socketPath
+    } catch (error) {
+      for (const socket of this.#sockets) socket.destroy()
+      await new Promise(resolve => server.close(() => resolve()))
+      throw error
+    }
   }
 
   #accept(socket) {
-    if (this.#closed) { socket.destroy(); return }
+    if (this.#closed || !this.#server) { socket.destroy(); return }
     this.#sockets.add(socket)
     socket.once('close', () => this.#sockets.delete(socket))
     socket.on('error', () => {})
     const chunks = []
     let bytes = 0, handled = false
     socket.on('data', chunk => {
+      if (this.#closed) { handled = true; socket.destroy(); return }
       if (handled) return
       bytes += chunk.length
       if (bytes > MAX_FRAME_BYTES) { handled = true; socket.destroy(); return }
@@ -277,7 +307,9 @@ export class HostWriteProxy {
       if (!chunk.includes(10)) return
       handled = true
       socket.pause()
-      void this.#handleFrame(socket, Buffer.concat(chunks))
+      const handling = this.#handleFrame(socket, Buffer.concat(chunks))
+      this.#handlers.add(handling)
+      void handling.finally(() => this.#handlers.delete(handling)).catch(() => {})
     })
   }
 
@@ -309,19 +341,28 @@ export class HostWriteProxy {
   }
 
   /** Reject new requests, revoke all leases, drain accepted writes, and close socket. */
-  async close() {
+  close() {
+    if (this.#closing) return this.#closing
     this.#closed = true
     for (const lease of this.#leases.values()) lease.revoked = true
-    const serverClose = this.#server?.listening ? new Promise(resolve => this.#server.close(resolve)) : Promise.resolve()
     for (const socket of this.#sockets) socket.destroy()
-    await Promise.allSettled([...this.#inFlight])
-    this.#leases.clear()
-    await serverClose
-    if (this.#socketPath) {
-      await unlink(this.#socketPath).catch(error => { if (error.code !== 'ENOENT') throw error })
+    this.#closing = (async () => {
+      // Startup must either publish an owned listener or close its local server
+      // before shutdown can finish. No late bind may outlive this completion.
+      await this.#starting?.catch(() => {})
+      for (const socket of this.#sockets) socket.destroy()
+      await Promise.allSettled([...this.#inFlight])
+      await Promise.allSettled([...this.#handlers])
+      this.#leases.clear()
+      // Retain the endpoint binding until every transferred operation settles.
+      // Destroying clients stops ingress; releasing the listener is the final handoff.
+      if (this.#server?.listening) await new Promise(resolve => this.#server.close(resolve))
+      // Node's Unix server owns removal of its socket on close. A second unlink
+      // here could delete an endpoint established after that close completed.
       this.#socketPath = null
-    }
-    this.#server = null
+      this.#server = null
+    })()
+    return this.#closing
   }
 }
 

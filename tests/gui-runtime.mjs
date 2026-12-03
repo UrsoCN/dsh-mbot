@@ -70,8 +70,8 @@ try {
   page.on('pageerror', error => errors.push(error.message))
   await page.goto(server.url)
   await page.locator('[contenteditable=true]').waitFor()
-  await page.getByRole('button', { name: '继续', exact: true }).waitFor({ timeout: 3000 }).then(() => page.getByRole('button', { name: '继续', exact: true }).click(), () => {})
-  async function send(text) { const input = page.locator('[contenteditable=true]'); await input.fill(text); await input.press('Enter') }
+  await page.getByRole('button', { name: /^(?:继续|Continue)$/u }).waitFor({ timeout: 3000 }).then(() => page.getByRole('button', { name: /^(?:继续|Continue)$/u }).click(), () => {})
+  async function send(text) { const input = page.locator('[contenteditable=true]'); await input.click(); await input.fill(text); await input.press('Enter') }
   async function command(text) {
     const before = (await events()).filter(row => row.event.type === 'command/done').length
     await send(text)

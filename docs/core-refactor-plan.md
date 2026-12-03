@@ -91,6 +91,8 @@
 | 独立 headless `mbot` / 人类离线 `botctl -C` | `flock` 文件锁 + Bash 事务 | `core/transaction/` 使用与 Host 相同的仓库互斥协议，直调 `core/`；以原型验证内核锁、Host 崩溃与 Git 子进程持锁，不预设 O_EXCL 文件锁等价于 flock |
 | 未来 Bash / 文件写工具（P1 阶段 4） | 尚未实现，沿用 permit token 极难做写者静止证明 | 由 DSH 官方沙箱限制可写路径，Worker 在独立目录/worktree 执行，Host 核验 diff 后提交。进程组只用于生命周期清理，不能单独证明文件访问隔离；该能力后置，不阻塞核心迁移 |
 
+写代理在排队前取得 argv/Actor 快照的独立字节，固定幂等指纹；关闭立即拒绝新请求、断开客户端，等待启动落定及已接收写入/响应处理后才释放 listener。同名已占用端点不 unlink；Node 自身关闭 Unix socket 后不再重复删除路径。`pendingRequests` 仅供只读观察，零计数不能代替全部 Agent/Worker/Bash/工具写者证明。
+
 **删除旧扫描的出口**：所有受管数据写入经 Host，第二个 Host 和离线 CLI 共用仓库级互斥，旧 Host/已接受请求/Git 子进程的生命周期均有明确归属后，再移除 `bin/turn-writers.mjs`。Git 与原生 Session 仍是两处持久存储，保留有限阶段的提交意图、flush 和单次恢复；不再用全进程扫描补偿未知写者。
 
 ### 3.3 统一 Conversation 管道：私人主会话与隔离域双轨合一

@@ -4,6 +4,14 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 核心重构写代理字节所有权与端点关闭验收（2026-12-03）
+
+- `HostWriteProxy` 在排队前独立捕获 argv，拒绝非文本 stdin，签发时 clone/freeze Actor snapshot，避免调用者在接收后修改实际操作却沿用旧幂等指纹。旧协议、scope、Host generation 与撤销规则不变；新增只读 `pendingRequests` 观察，不宣称零计数证明全部写者静止。
+- listener 启动被单次 promise 拥有，关闭立即拒绝准入并等待尚未完成的启动，禁止关闭后迟到 bind；未发布 listener 不接收请求，同一对象不能改绑端点目录。启动不再 unlink 占用路径，第二个代理不能移走活 Host socket；并发关闭共用单一 completion。
+- 关闭先断开客户端、drain 已接收写入与响应处理，再释放 listener，端点保留到最后交接；删除 Node 原生 Unix server close 后的重复 unlink，避免删除之后新建的端点。补实际 CLI 断连但已接收 mutation 仍完成、等待期间第二 Host EADDRINUSE、argv/Actor snapshot 后改不生效、启动/关闭竞态等测试；未删除或放宽旧全进程扫描，Bash/其他写者整体证明继续在 TODO。
+- **Node 24.9.0 验证**：代理专项 7/7；最终完整 `npm test` 通过（393 项 Node：392 通过、1 真实模型跳过、0 失败；Bash 64/64，`/tmp/mbot-proxy-endpoint-final-full249.log`）。四类安装（`/tmp/mbot-plugin-install.TR1M4U`）、类型与 `git diff --check` 通过。真实 tarball Runtime GUI 完成 CLI/停用、崩溃重启、同 Session 恢复、原生 Worker 上下文/单次结算与多窗口（`/tmp/mbot-gui-runtime.Iqz5u5`、`/tmp/mbot-proxy-endpoint-gui249.log`），修正旧脚本双语 Continue 与真实 pointer focus，未改产品流程。
+- 首次代理修补后完整回归也通过，进一步审阅发现 listener 仍早于数据 drain 关闭；补强端点保留断言并调整顺序后重新跑上述最终回归。受管端点的验证不扩展为同 UID 恶意外部代码的安全沙箱；原生 Bash、其他写者与旧 journal 的退出仍须各自完整证明。
+
 ### 核心重构维护来源/计划/报告收口与 Conversation 验收（2026-12-03）
 
 - 域 Dreaming 的固定来源/增量候选、无工具请求、逐行编辑/预算/脱敏验证、知识版本重推、报告/checkpoint 全链认证，以及域 compact 的来源/原生 replacement 认证和派生恢复，均迁入 `core/maintenance/`；域共用持久事务与既有维护 journal v1–v3 存储迁核心，格式、提交意图、双锁/marker、未知修改拒绝和单次结算保持。Host/事务桥/CLI/睡眠与查询调用者已切换，删除八个旧实现文件。

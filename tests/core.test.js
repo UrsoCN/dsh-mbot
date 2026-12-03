@@ -8,7 +8,7 @@ import { writeFileSync } from 'node:fs'
 import { selectDreamInputs } from '../core/maintenance/dream-inputs.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, writeFile, rm, symlink, mkdir, rename } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile, rm, symlink, mkdir, rename, lstat } from 'node:fs/promises'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -1001,4 +1001,94 @@ test('repository control CLI archives and runs GC without ambient Git redirectio
   await assert.rejects(runRepoGc(ws, { env, auto: 'yes' }), /Invalid/u)
   assert.equal((await runRepoGc(ws, { auto: false, env: { ...env, GIT_DIR: '/missing', GIT_WORK_TREE: '/missing', GIT_INDEX_FILE: '/missing' } })).ok, true)
   assert.equal(git('rev-parse', 'HEAD'), before)
+})
+
+test('write proxy owns queued request and Actor snapshot bytes before caller mutation', async t => {
+  const { ws } = await reviewFixture(t, 'proxy-owned-bytes')
+  const proxy = new HostWriteProxy({ hostGeneration: 'owned-bytes', frameworkRoot: root })
+  const snapshot = { role: 'coder', soul: 'captured Actor snapshot' }
+  const lease = proxy.issueLease({ workspace: ws, runId: 'owned-turn', role: 'chief', actorSnapshot: snapshot })
+  const base = { hostGeneration: proxy.hostGeneration, token: lease.token, runId: lease.runId }
+  const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  t.after(async () => { release.resolve(); await proxy.close() })
+  await withRepoLock(ws, { kind: 'data' }, async () => {
+    const first = proxy.execute({ ...base, requestId: 'first', command: 'board', args: ['show'] }, { executor: async ({ lease }) => {
+      entered.resolve(); await release.promise
+      assert.equal(lease.actorSnapshot.soul, 'captured Actor snapshot')
+      return { stdout: 'joined' }
+    } })
+    await entered.promise
+    snapshot.soul = 'caller rewrote Actor authority'
+    const args = ['add', 'accepted request title', '--owner', 'chief']
+    const second = proxy.execute({ ...base, requestId: 'second', command: 'board', args })
+    args[1] = 'caller changed accepted bytes'
+    assert.equal(proxy.pendingRequests, 2)
+    release.resolve(); await first
+    const result = await second
+    assert.match(await readFile(join(ws, 'BOARD.md'), 'utf8'), /accepted request title/u)
+    assert.doesNotMatch(await readFile(join(ws, 'BOARD.md'), 'utf8'), /caller changed accepted bytes/u)
+    assert.deepEqual(await proxy.execute({ ...base, requestId: 'second', command: 'board', args: ['add', 'accepted request title', '--owner', 'chief'] }), result)
+    await assert.rejects(proxy.execute({ ...base, requestId: 'second', command: 'board', args }), error => error.code === 'IDEMPOTENCY_CONFLICT')
+    await assert.rejects(proxy.execute({ ...base, requestId: 'bad-input', command: 'board', args: ['show'], input: {} }), error => error.code === 'INVALID_REQUEST')
+  })
+})
+
+test('write proxy shutdown joins pending listener startup and cannot leave a late endpoint', async t => {
+  const { dir } = await reviewFixture(t, 'proxy-start-close')
+  const proxy = new HostWriteProxy({ hostGeneration: 'startup-close', frameworkRoot: root })
+  t.after(() => proxy.close())
+  const directory = join(dir, 'socket')
+  const opening = proxy.listen(directory)
+  const refusal = assert.rejects(opening, /closed/u)
+  const closing = proxy.close()
+  assert.equal(proxy.close(), closing, 'Concurrent shutdowns must share the same completion')
+  await refusal; await closing
+  assert.equal(proxy.closed, true); assert.equal(proxy.socketPath, null)
+  await assert.rejects(lstat(join(directory, 'turn-proxy.sock')), { code: 'ENOENT' })
+  await assert.rejects(proxy.listen(directory), /closed/u)
+})
+
+test('second write proxy cannot unlink an occupied live Host endpoint', async t => {
+  const { ws, dir } = await reviewFixture(t, 'proxy-endpoint-owner')
+  const first = new HostWriteProxy({ hostGeneration: 'first-owner', frameworkRoot: root })
+  const second = new HostWriteProxy({ hostGeneration: 'second-owner', frameworkRoot: root })
+  t.after(() => first.close()); t.after(() => second.close())
+  const directory = join(dir, 'socket'), path = await first.listen(directory), before = await lstat(path)
+  await assert.rejects(second.listen(directory), error => error.code === 'EADDRINUSE')
+  const after = await lstat(path)
+  assert.equal(after.ino, before.ino); assert.equal(after.dev, before.dev)
+  const lease = first.issueLease({ workspace: ws, runId: 'live-endpoint', role: 'chief' })
+  const response = await sendProxyRequest(path, { hostGeneration: first.hostGeneration, token: lease.token, runId: lease.runId,
+    requestId: 'live-read', command: 'board', args: ['show'] })
+  assert.equal(response.ok, true)
+})
+
+test('write proxy close drains an already accepted CLI mutation after disconnect', async t => {
+  const { ws, dir } = await reviewFixture(t, 'proxy-cli-close')
+  const proxy = new HostWriteProxy({ hostGeneration: 'cli-close', frameworkRoot: root })
+  const path = await proxy.listen(join(dir, 'socket'))
+  const lease = proxy.issueLease({ workspace: ws, runId: 'close-turn', role: 'chief' })
+  const base = { hostGeneration: proxy.hostGeneration, token: lease.token, runId: lease.runId }
+  const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  t.after(async () => { release.resolve(); await proxy.close() })
+  await withRepoLock(ws, { kind: 'data' }, async () => {
+    const first = proxy.execute({ ...base, requestId: 'held', command: 'board', args: ['show'] }, { executor: async () => {
+      entered.resolve(); await release.promise; return { stdout: 'joined' }
+    } })
+    await entered.promise
+    const sent = sendProxyRequest(path, { ...base, requestId: 'accepted-cli', command: 'board', args: ['add', 'accepted before Host close'] })
+    const disconnected = assert.rejects(sent, /closed before response|ECONNRESET/u)
+    await eventually(() => proxy.pendingRequests === 2)
+    let ended = false
+    const closing = proxy.close().then(() => { ended = true })
+    await disconnected
+    assert.equal(ended, false, 'Disconnect does not prove accepted writers drained')
+    assert.equal((await lstat(path)).isSocket(), true, 'Endpoint ownership must remain until accepted data writes finish')
+    const replacement = new HostWriteProxy({ hostGeneration: 'premature-handoff', frameworkRoot: root })
+    try { await assert.rejects(replacement.listen(join(dir, 'socket')), error => error.code === 'EADDRINUSE') }
+    finally { await replacement.close() }
+    release.resolve(); await first; await closing
+    assert.equal(proxy.pendingRequests, 0)
+    assert.match(await readFile(join(ws, 'BOARD.md'), 'utf8'), /accepted before Host close/u)
+  })
 })
