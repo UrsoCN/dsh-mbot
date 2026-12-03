@@ -51,7 +51,7 @@ export declare class ActorLease {
   /** Trusted owner joins the native Agent and tools before sealing. */
   sealNative(input: { result: import('@deepseek-ai/dsh-subagent').SubagentResult; quiescent: true; startupFailed: boolean; initialMessageId?: string;
     session?: import('@deepseek-ai/dsh-agent').Agent['session']['header']; inheritedEventCount?: number }): Promise<{ native: NativeWorkerProof }>
-  /** Data calls drain here; the caller must also join its native Agent/tools. */
+  /** Reject proxy admission immediately, drain accepted data, then revoke journal permission. Caller also joins native Agent/tools. */
   close(): Promise<void>
 }
 export interface BeginTurnOptions { compactionPolicyVersion?: 1 | 2; runtimeOwnership?: RuntimeOwnership; botId?: string; sessionId: string; turn: number; request: string; requestIds?: string[]; /** Native claimed input, required to seal agent-runtime replies. */ messages?: readonly import('@deepseek-ai/dsh-llm').UserMessage[]; /** Admission cancellation; published work uses cancel(). */ signal?: AbortSignal; finalizationTimeoutMs?: number; writerScope?: 'data-subprocesses' | 'agent-runtime'; /** Required for agent-runtime: cancel and join the model/tools before settlement. */ onExpiry?: () => Promise<void>; onCancel?: (message: string) => Promise<void> }

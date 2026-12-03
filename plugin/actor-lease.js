@@ -5,6 +5,7 @@ export class ActorLease {
   #environment
   #redact
   #revoke
+  #stopAdmission
   #record
   #seal
   #calls = new Set()
@@ -17,6 +18,7 @@ export class ActorLease {
     this.#environment = capability.environment
     this.#redact = capability.redact
     this.#revoke = capability.revoke
+    this.#stopAdmission = capability.stopAdmission
     this.#record = capability.record
     this.#seal = capability.seal
   }
@@ -46,7 +48,13 @@ export class ActorLease {
   close() {
     if (this.#closing) return this.#closing
     this.#closed = true
-    this.#closing = Promise.allSettled([...this.#calls]).then(() => this.#revoke())
+    this.#closing = (async () => {
+      // Stop external proxy callers before yielding to already accepted calls.
+      // Keep the journal capability valid until both paths have drained.
+      const admissionDrain = this.#stopAdmission?.()
+      await Promise.all([Promise.allSettled([...this.#calls]), admissionDrain])
+      await this.#revoke()
+    })()
     return this.#closing
   }
 }

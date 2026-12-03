@@ -187,8 +187,8 @@ export class TurnLease {
           redact: value => this.redactResult(value),
           record: event => this.#control('actor-event', { actorId: ready.actorId, event }),
           seal: input => this.#control('actor-seal', { actorId: ready.actorId, input }),
+          stopAdmission: () => actorProxyLease?.revoke(),
           revoke: async () => {
-            await actorProxyLease?.revoke()
             await this.#control('revoke', { actorId: ready.actorId })
             this.#actors.delete(ready.actorId)
           },

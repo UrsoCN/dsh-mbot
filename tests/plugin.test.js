@@ -1556,15 +1556,17 @@ test('actor boot stays at its assignment cut and a later owner/state change fenc
   assert.equal((await finish()).success, true)
 })
 
-test('actor close joins an executing data call before revocation and finalization', async t => {
-  const { ws, tasks, lease, base, finish } = await actorTurn(t)
+test('actor close rejects late proxy CLI calls while draining accepted data before journal revocation', async t => {
+  const { ctx, ws, tasks, lease, base, finish } = await actorTurn(t)
   const actor = await lease.delegate({ sessionId: 'actor-late-write', role: 'coder', taskId: tasks[0] })
+  const actorEnv = actor.shellEnvironment()
   // Hold .mbot/botctl.lock externally so the in-process actor operation blocks until released.
   const blocker = spawn('flock', [join(ws, '.mbot/botctl.lock'), 'sh', '-c', 'printf ready; cat'], { stdio: 'pipe' })
   t.after(() => blocker.kill('SIGKILL'))
   await new Promise(resolve => blocker.stdout.once('data', resolve))
   const pending = actor.execute('botctl', ['remember', 'joined actor cleanup'])
-  await delay(50)
+  for (let attempt = 0; ctx.mbot.writeProxy.pendingRequests === 0 && attempt < 100; attempt++) await delay(10)
+  assert.equal(ctx.mbot.writeProxy.pendingRequests, 1)
   const closing = actor.close()
   let closed = false
   void closing.then(() => { closed = true })
@@ -1572,7 +1574,15 @@ test('actor close joins an executing data call before revocation and finalizatio
   assert.equal(closed, false)
   await assert.rejects(lease.finish({ reason: { kind: 'completed' }, text: '' }), /drain and close/u)
   assert.equal(git(ws, 'rev-parse', 'HEAD'), base)
-  blocker.stdin.end()
+  try {
+    const late = await Promise.race([
+      runBotctlAsync(actorEnv.DSH_MBOT_BOTCTL, ['remember', 'late actor must be rejected'], { ...process.env, ...actorEnv }),
+      delay(2000).then(() => { throw new Error('Late actor CLI waited on the draining write') }),
+    ])
+    assert.equal(late.status, 1)
+    assert.match(late.stderr, /revoked|unknown/u)
+    assert.equal(closed, false)
+  } finally { blocker.stdin.end() }
   assert.equal((await pending).exitCode, 0)
   await closing
   assert.equal((await finish()).success, true)

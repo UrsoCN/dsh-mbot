@@ -84,6 +84,10 @@
 
 ### 3.2 单写者 Host 代理模型：终结全盘 `/proc` 扫描
 
+Actor 关闭先同步停止本实例及代理的准入，再共同等待已接收的进程内/CLI 数据请求，最后撤销 journal 权限并允许父 turn 结算。不能等进程内请求完成后才关闭代理，否则旧 CLI 环境仍可在 drain 期间追加写入。
+
+当前固定 SDK 的 `dsh-subprocess` 提供 `waitForExit()` 管理范围观察，但 `dsh-subprocess-local` 在 user-systemd scope 不可用时回退到较弱的进程树/进程组；源码明确表示逃逸后代不保证终止或延迟该观察。移除全进程扫描前须验收实际部署的管理范围、原生 Bash 句柄归属和 Host SIGKILL 后的持久恢复。不能将工具返回、代理零计数或普通服务卸载当作此证明；旧 journal 和现有自由 Bash 保持原恢复边界。
+
 | 写者类型 | 0.2 现状 | 重构后方案 |
 |---|---|---|
 | 原生模型工具（`botctl`） | Host spawn `bin/botctl`（Bash），传 permit token 环境变量直接改工作树 | **进程内直调 `core/`**，由 Host 持有内存 lease，零子进程 |

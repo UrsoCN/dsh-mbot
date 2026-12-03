@@ -4,6 +4,12 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### Actor 关闭期间的代理准入（2026-12-03）
+
+- 修复 Actor `close()` 先等待进程内数据调用、后撤销代理导致的迟到 CLI 准入窗口：关闭立即撤销代理准入，共同 drain 已接受请求后才撤销 journal 权限、释放父 turn 结算。重复关闭共用同一完成 promise，已有写入继续保留原权限直至结束。
+- 真实 CLI 专项覆盖锁内阻塞写入、关闭期间旧环境请求立即拒绝、父 turn 不提前结算、已接受写入完成后单次提交；未移除旧写者扫描或扩大 Worker 工具范围。
+- Node 24.9.0 的 Actor/Worker/代理专项 40/40，通过完整 `npm test`（393 项 Node：392 通过、1 真实模型跳过；Bash 64/64），类型与 `git diff --check` 通过。日志 `/tmp/mbot-actor-admission249.log`、`/tmp/mbot-actor-admission-full249.log`；未更改 GUI/包入口，不重复安装与浏览器验收。
+
 ### 核心重构写代理字节所有权与端点关闭验收（2026-12-03）
 
 - `HostWriteProxy` 在排队前独立捕获 argv，拒绝非文本 stdin，签发时 clone/freeze Actor snapshot，避免调用者在接收后修改实际操作却沿用旧幂等指纹。旧协议、scope、Host generation 与撤销规则不变；新增只读 `pendingRequests` 观察，不宣称零计数证明全部写者静止。
