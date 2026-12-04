@@ -59,6 +59,14 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
       codec: { mode: 'strict', typeSymbol: 'dsh-mbot#ManagementRequest', create: () => ({ parse: value => {
         if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid management request')
         const { action, revision } = value, directoryAction = ['init', 'import'].includes(action)
+        if (action === 'config') {
+          if (Object.keys(value).length !== 5 || Object.keys(value).some(key => !['action', 'revision', 'botId', 'updates', 'configVersion'].includes(key))
+            || !Number.isSafeInteger(revision) || revision < 0 || typeof value.botId !== 'string' || !/^bot-[0-9a-f-]+$/u.test(value.botId)
+            || typeof value.configVersion !== 'string' || !/^[a-f0-9]{64}$/u.test(value.configVersion)
+            || !value.updates || typeof value.updates !== 'object' || Array.isArray(value.updates)
+            || Object.values(value.updates).some(item => item !== null && !['string', 'number'].includes(typeof item))) throw new Error('Invalid management request')
+          return { action, revision, botId: value.botId, configVersion: value.configVersion, updates: { ...value.updates } }
+        }
         const field = directoryAction ? 'directory' : 'botId'
         if (!directoryAction && !['select', 'repair', 'remove', 'open'].includes(action)
           || Object.keys(value).length !== 3 || Object.keys(value).some(key => !['action', 'revision', field].includes(key)) || !Object.hasOwn(value, field)
@@ -68,22 +76,61 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
         return { action, revision, [field]: value[field] }
       } }) } }], cancellation: { parameter: 'signal' }, result: { mode: 'src-json' },
   }))
+  function WorkspaceConfigEditor({ t, configuration, latest, disabled, onSave, onReload, onCancel }) {
+    const [draft, setDraft] = useState(() => Object.fromEntries(Object.entries(configuration.fields).map(([key, field]) => [key, field.stored])))
+    const updates = Object.fromEntries(Object.entries(draft).filter(([key, value]) => value !== configuration.fields[key].stored)
+      .map(([key, value]) => [key, value === '' ? null : value]))
+    const stale = latest?.version !== configuration.version
+    return jsxs('form', { 'data-mbot-config-editor': configuration.botId, 'data-config-version': configuration.version,
+      'data-config-stale': String(stale), onSubmit: event => { event.preventDefault(); void onSave(updates) },
+      style: { marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }, children: [
+      jsx('strong', { children: t('configTitle') }), jsx('div', { children: t('configHint') }),
+      stale ? jsx('div', { role: 'status', 'data-mbot-config-conflict': 'true', children: t('configChanged') }) : null,
+      jsx('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 },
+        children: Object.entries(configuration.fields).map(([key, field]) => {
+          const props = { 'data-mbot-config-field': key, 'aria-label': t(`config_${key}`), value: draft[key],
+            disabled: disabled || field.masked, onChange: event => setDraft(current => ({ ...current, [key]: event.target.value })),
+            style: { display: 'block', width: '100%', padding: 6, boxSizing: 'border-box' } }
+          return jsxs('label', { key, children: [jsx('span', { children: t(`config_${key}`) }),
+            key === 'MBOT_PUSH_AFTER_DREAM' ? jsxs('select', { ...props, children: [
+              jsx('option', { value: '', children: t('configDefault') }), jsx('option', { value: '0', children: t('configOff') }), jsx('option', { value: '1', children: t('configOn') }),
+            ] }) : jsx('input', { ...props, type: typeof field.default === 'number' ? 'number' : 'text',
+              ...(typeof field.default === 'number' ? { min: 1, max: 999999999, step: 1 } : {}),
+              placeholder: String(field.default) || t('configDefault') }),
+            jsx('small', { 'data-mbot-config-effective': key, style: { display: 'block', opacity: 0.75, overflowWrap: 'anywhere' },
+              children: t('configEffective', { value: String(field.value) || t('configEmpty'), source: t(`configSource_${field.source}`) }) }),
+            jsx('button', { type: 'button', 'data-mbot-config-reset': key, disabled: disabled || draft[key] === '',
+              onClick: () => setDraft(current => ({ ...current, [key]: '' })), children: t('configReset') }),
+            field.masked ? jsx('small', { children: t('configMasked') }) : null,
+          ] })
+        }) }),
+      jsxs('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8 }, children: [
+        jsx('button', { type: 'submit', 'data-mbot-config-save': 'true', disabled: disabled || !Object.keys(updates).length, children: t('configSave') }),
+        jsx('button', { type: 'button', 'data-mbot-config-reload': 'true', disabled, onClick: () => void onReload(), children: t('configReload') }),
+        jsx('button', { type: 'button', disabled, onClick: onCancel, children: t('cancel') }),
+      ] }),
+    ] })
+  }
   function MBotPanel({ t, mbotForm, runtimeForm, management, onOpenSession }) {
     const snap = useSyncExternalStore(mbotForm.subscribe.bind(mbotForm), () => mbotForm.getSnapshot())
     const rtSnap = useSyncExternalStore(runtimeForm.subscribe.bind(runtimeForm), () => runtimeForm.getSnapshot())
     const [view, setView] = useState(null), [directory, setDirectory] = useState('')
     const [notice, setNotice] = useState(null), [readError, setReadError] = useState('')
     const [busy, setBusy] = useState(false), [removing, setRemoving] = useState(null)
-    const active = useRef(true), pending = useRef(false), reading = useRef(false)
+    const [editing, setEditing] = useState(null)
+    const active = useRef(true), pending = useRef(false), reading = useRef(null), editGeneration = useRef(0)
     const refresh = async () => {
-      if (reading.current) return
-      reading.current = true
-      try {
-        const result = await management.snapshot()
-        if (!result.ok) throw new Error(result.error?.message || t('panelUnavailable'))
-        if (active.current) { setView(result.value); setReadError('') }
-      } catch (error) { if (active.current) setReadError(error.message) }
-      finally { reading.current = false }
+      if (reading.current) return reading.current
+      reading.current = (async () => {
+        try {
+          const result = await management.snapshot()
+          if (!result.ok) throw new Error(result.error?.message || t('panelUnavailable'))
+          if (active.current) { setView(result.value); setReadError('') }
+          return result.value
+        } catch (error) { if (active.current) setReadError(error.message) }
+        finally { reading.current = null }
+      })()
+      return reading.current
     }
     useEffect(() => {
       active.current = true
@@ -97,15 +144,16 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
     const registry = view?.registry
     const bots = registry?.bots ?? [], retired = registry?.retiredBots ?? []
     const runtimeCfg = rtSnap.value ?? {}
-    const execute = async (action, botId) => {
+    const execute = async (action, botId, extra = {}) => {
       if (pending.current || !registry) return
       pending.current = true; setBusy(true); setNotice(null); setRemoving(null)
       try {
         const result = await management.execute({ action, revision: registry.revision,
-          ...(botId ? { botId } : { directory }) })
+          ...(botId ? { botId } : { directory }), ...extra })
         if (!result.ok) throw new Error(result.error?.message || t('panelUnavailable'))
         if (active.current) {
           setNotice(result.value)
+          if (result.value.ok && action === 'config') setEditing({ ...result.value.configuration, revision: registry.revision, generation: ++editGeneration.current })
           if (result.value.ok && action === 'open') onOpenSession(result.value.sessionId)
         }
       } catch (error) { if (active.current) setNotice({ ok: false, text: error.message }) }
@@ -150,7 +198,18 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
           diagnostic?.issues.map(issue => jsx('div', { key: issue.code, 'data-mbot-issue': issue.code, style: { color: '#dc2626' }, children: issue.message })),
           jsxs('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }, children: [
             button('open', bot.botId), button('select', bot.botId, bot.botId === registry.selectedBotId), button('repair', bot.botId), button('remove', bot.botId),
+            jsx('button', { type: 'button', 'data-mbot-config-edit': bot.botId, disabled: busy || !!readError || !view.configurations.find(item => item.botId === bot.botId)?.version,
+              onClick: () => { setNotice(null); setEditing({ ...view.configurations.find(item => item.botId === bot.botId), revision: registry.revision, generation: ++editGeneration.current }) }, children: t('configEdit') }),
           ] }),
+          view.configurations.find(item => item.botId === bot.botId)?.error ? jsx('div', { role: 'status', children: view.configurations.find(item => item.botId === bot.botId).error }) : null,
+          editing?.botId === bot.botId ? jsx(WorkspaceConfigEditor, { key: `${editing.botId}:${editing.generation}`,
+            t, configuration: editing, latest: view.configurations.find(item => item.botId === bot.botId), disabled: busy || !!readError,
+            onSave: updates => execute('config', bot.botId, { revision: editing.revision, configVersion: editing.version, updates }),
+            onCancel: () => setEditing(null), onReload: async () => {
+              setNotice(null)
+              const latest = await refresh(), configuration = latest?.configurations.find(item => item.botId === bot.botId)
+              if (active.current && configuration?.version) setEditing({ ...configuration, revision: latest.registry.revision, generation: ++editGeneration.current })
+            } }) : null,
           removing === bot.botId ? jsxs('div', { role: 'group', 'aria-label': t('confirmRemove'), style: { marginTop: 8 }, children: [
             jsx('p', { children: t('removeHint', { name: bot.name }) }),
             jsx('button', { type: 'button', 'data-mbot-confirm-remove': bot.botId, onClick: () => void execute('remove', bot.botId), children: t('confirmRemove') }),
@@ -211,7 +270,17 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
           diagnosticHint: '自动检查数据目录和原生实体。诊断不会启动会话；修复需显式执行。',
           confirmRemove: '确认注销', cancel: '取消', removeHint: '注销 {name}？数据与历史保留，旧会话停止业务执行。',
           selected: '当前', openSession: '打开主会话', workspaceLabel: '目录', roleLabel: '默认角色',
-          bindingLabel: '绑定状态', sessionLabel: '主会话', retiredTitle: '已退役 Bot（{count}）' },
+          bindingLabel: '绑定状态', sessionLabel: '主会话', retiredTitle: '已退役 Bot（{count}）',
+          configTitle: 'Bot 数据配置', configEdit: '编辑配置', configSave: '保存配置', configReload: '重新载入配置',
+          configHint: '留空或恢复默认可移除保存值。环境变量优先；保存后从下一次操作生效。',
+          configChanged: '配置已更新。当前编辑已保留，请重新载入配置后编辑；旧版本保存会被拒绝。',
+          configDefault: '使用默认值', configReset: '恢复默认', configOff: '关闭', configOn: '开启', configEmpty: '空',
+          configEffective: '有效值：{value}（{source}）', configSource_env: '环境变量', configSource_default: '默认值',
+          'configSource_workspace-config': '已保存配置', configMasked: '保存值包含已脱敏内容，仅可清除；请通过宿主设置管理凭据。',
+          config_MBOT_MEMORY_MAX_LINES: '记忆行数上限', config_MBOT_MEMORY_MAX_CHARS: '记忆字符上限', config_MBOT_SOUL_MAX_CHARS: '人格字符上限',
+          config_MBOT_WIKI_MAX_LINES: 'Wiki 行数上限', config_MBOT_BOARD_MAX_LINES: '看板行数上限', config_MBOT_TIMEOUT: '执行超时（秒）',
+          config_MBOT_DREAM_MAX_BYTES: 'Dreaming 输入上限（字节）', config_MBOT_GRANTS: 'Headless 目录授权', config_MBOT_DSH: 'Headless DSH 程序',
+          config_MBOT_PUSH_AFTER_DREAM: 'Dreaming 后推送', config_MBOT_PUSH_TIMEOUT: '推送超时（秒）' },
         en: { active: 'MBot is working', auditing: 'MBot is validating', committed: 'MBot validation completed', rejected: 'MBot turn did not pass validation',
           failed: 'MBot validation is incomplete', stopped: 'MBot stopped', receiptFailed: 'MBot audit committed; receipt save failed',
           turn: 'Turn {turn}', commit: 'Audit commit', queueRetained: 'Accepted queued inputs are retained.',
@@ -225,7 +294,17 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
           diagnosticHint: 'Data and native entities are checked automatically without starting Sessions. Repair requires an explicit action.',
           confirmRemove: 'Confirm removal', cancel: 'Cancel', removeHint: 'Remove {name}? Data and history are retained; old Sessions stop business execution.',
           selected: 'selected', openSession: 'Open main Session', workspaceLabel: 'Directory', roleLabel: 'Default role',
-          bindingLabel: 'Binding', sessionLabel: 'Main Session', retiredTitle: 'Retired Bots ({count})' },
+          bindingLabel: 'Binding', sessionLabel: 'Main Session', retiredTitle: 'Retired Bots ({count})',
+          configTitle: 'Bot data configuration', configEdit: 'Edit configuration', configSave: 'Save configuration', configReload: 'Reload configuration',
+          configHint: 'Leave blank or reset to remove a saved value. Environment variables take precedence. Changes apply to the next operation.',
+          configChanged: 'Configuration changed. Your edits are retained; reload before editing again. Saving this older version will be refused.',
+          configDefault: 'Use default', configReset: 'Reset to default', configOff: 'Off', configOn: 'On', configEmpty: 'empty',
+          configEffective: 'Effective: {value} ({source})', configSource_env: 'environment', configSource_default: 'default',
+          'configSource_workspace-config': 'saved configuration', configMasked: 'This saved value is redacted and can only be cleared. Manage credentials through Host settings.',
+          config_MBOT_MEMORY_MAX_LINES: 'Memory line limit', config_MBOT_MEMORY_MAX_CHARS: 'Memory character limit', config_MBOT_SOUL_MAX_CHARS: 'Persona character limit',
+          config_MBOT_WIKI_MAX_LINES: 'Wiki line limit', config_MBOT_BOARD_MAX_LINES: 'Board line limit', config_MBOT_TIMEOUT: 'Execution timeout (seconds)',
+          config_MBOT_DREAM_MAX_BYTES: 'Dreaming input limit (bytes)', config_MBOT_GRANTS: 'Headless directory grants', config_MBOT_DSH: 'Headless DSH executable',
+          config_MBOT_PUSH_AFTER_DREAM: 'Push after Dreaming', config_MBOT_PUSH_TIMEOUT: 'Push timeout (seconds)' },
       }))
       scope.slots.inject('conversation.chat.node', () => scope.slots.register({ name: 'conversation.chat.node', key: auditKind, locale: NS }, AuditCard))
       scope.slots.inject('conversation.chat.node', () => scope.slots.register({ name: 'conversation.chat.node', key: commandKind, locale: NS }, CommandCard))

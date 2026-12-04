@@ -65,6 +65,7 @@
     "test:plugin": "node --test tests/plugin.test.js",
     "test:gui": "node tests/gui-plugin.mjs",
     "test:gui-management": "node tests/gui-management.mjs",
+    "test:gui-config": "node tests/gui-config.mjs",
     "check:types": "tsc --noEmit --skipLibCheck --module NodeNext --moduleResolution NodeNext --target ES2022 tests/plugin-types.ts",
     "test:install": "bash tests/install-plugin.sh",
     "test:release": "node --test tests/release-package.test.js",

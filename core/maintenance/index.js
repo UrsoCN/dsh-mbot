@@ -7,7 +7,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, 
 import { join } from 'node:path'
 import { gitSync, safeRepoPathSync } from '../repo/index.js'
 import { withRepoLock } from '../repo/lock.js'
-import { parseConfig, resolveWorkspaceConfig, workspaceDefaults } from '../workspace/config.js'
+import { parseConfig, resolveWorkspaceConfig, workspaceDefaults, workspaceConfigVersion } from '../workspace/config.js'
 import { resolveStateRoot, workspaceKey } from '../transaction/state.js'
 
 const EDITABLE_CONFIG_KEYS = Object.freeze(Object.keys(workspaceDefaults))
@@ -81,11 +81,15 @@ function serializeWorkspaceConfig(entries) {
  * Atomically validate and update `<workspace>/.mbot/config`, committing as `human: update config`.
  * Rejects unknown keys, invalid numeric/boolean values, symlinks, or dirty worktrees without altering effective config.
  */
-export async function updateWorkspaceConfig(workspace, updates, { env = process.env, signal } = {}) {
+export async function updateWorkspaceConfig(workspace, updates, { env = process.env, signal, expectedVersion } = {}) {
+  if (expectedVersion !== undefined && (typeof expectedVersion !== 'string' || !/^[a-f0-9]{64}$/u.test(expectedVersion))) {
+    throw new Error('invalid workspace config version')
+  }
   if (!updates || typeof updates !== 'object' || Array.isArray(updates)) {
     throw new Error('config updates must be a key-value object')
   }
   const updateKeys = Object.keys(updates)
+  updates = { ...updates }
   if (!updateKeys.length) throw new Error('no config fields specified')
   for (const key of updateKeys) {
     if (!EDITABLE_CONFIG_KEYS.includes(key)) throw new Error(`unknown workspace config key: ${key}`)
@@ -106,12 +110,17 @@ export async function updateWorkspaceConfig(workspace, updates, { env = process.
 
     const configPath = safeRepoPathSync(workspace, '.mbot/config')
     let existingText = ''
+    let existingBytes = null
     let existed = false
     if (existsSync(configPath)) {
       const info = lstatSync(configPath)
       if (!info.isFile() || info.isSymbolicLink()) throw new Error('symlink not allowed for .mbot/config')
-      existingText = readFileSync(configPath, 'utf8')
+      existingBytes = readFileSync(configPath)
+      existingText = existingBytes.toString('utf8')
       existed = true
+    }
+    if (expectedVersion !== undefined && workspaceConfigVersion(existingBytes) !== expectedVersion) {
+      throw new Error('Bot configuration changed; reload the configuration before saving')
     }
     const current = existingText ? parseConfig(existingText, { scope: 'workspace' }) : {}
     const merged = { ...current }
@@ -125,6 +134,12 @@ export async function updateWorkspaceConfig(workspace, updates, { env = process.
     const reparsed = parseConfig(serialized, { scope: 'workspace' })
     resolveWorkspaceConfig(reparsed)
     const effective = resolveWorkspaceConfig(reparsed, env)
+    const version = workspaceConfigVersion(serialized)
+
+    if (existed && existingBytes.equals(Buffer.from(serialized))) {
+      return { changed: false, commit: gitSync(workspace, ['rev-parse', 'HEAD'], { safe: true, env }).trim(), effective, version, values: reparsed }
+    }
+    signal?.throwIfAborted()
 
     const tempPath = `${configPath}.${process.pid}.${Date.now()}.tmp`
     try {
@@ -132,18 +147,18 @@ export async function updateWorkspaceConfig(workspace, updates, { env = process.
       renameSync(tempPath, configPath)
       const diff = gitSync(workspace, ['status', '--porcelain', '--', '.mbot/config'], { safe: true, env }).trim()
       if (!diff) {
-        return { changed: false, commit: gitSync(workspace, ['rev-parse', 'HEAD'], { safe: true, env }).trim(), effective }
+        return { changed: false, commit: gitSync(workspace, ['rev-parse', 'HEAD'], { safe: true, env }).trim(), effective, version, values: reparsed }
       }
       gitSync(workspace, ['add', '--', '.mbot/config'], { safe: true, env })
       gitSync(workspace, ['commit', '-q', '-m', `human: update config (${updateKeys.sort().join(', ')})`], { safe: true, env })
       const commit = gitSync(workspace, ['rev-parse', 'HEAD'], { safe: true, env }).trim()
-      return { changed: true, commit, effective }
+      return { changed: true, commit, effective, version, values: reparsed }
     } catch (error) {
       rmSync(tempPath, { force: true })
       if (existed) {
-        try { writeFileSync(configPath, existingText, 'utf8') } catch {}
-      }
-      try { gitSync(workspace, ['reset', '-q', 'HEAD'], { safe: true, env }) } catch {}
+        try { writeFileSync(configPath, existingBytes) } catch {}
+      } else { try { rmSync(configPath, { force: true }) } catch {} }
+      try { gitSync(workspace, ['reset', '-q', 'HEAD', '--', '.mbot/config'], { safe: true, env }) } catch {}
       throw error
     }
   })

@@ -4,6 +4,15 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### Bot 数据配置表单与并发保存（2026-12-04）
+
+- Plugins → MBot 的每个实例新增“编辑配置”，覆盖全部 11 个数据配置项；显示保存值、有效值与来源，支持恢复默认。后台刷新保留草稿，显式重载才替换编辑；断线禁写，版本冲突保留输入。只提交改动字段，已脱敏字段仅可清除，返回值不暴露凭据。
+- owner-only 配置请求必须携带登记 revision 与配置内容版本；核心在双锁内按原始文件字节复核版本，普通 Git HEAD 前进不造成配置冲突。无变化保存不新增提交；Git 提交失败恢复原始配置字节与目标索引，未结算 turn/维护仍拒绝保存。只读快照按 Bot 隔离错误，不激活 Agent。
+- 按最新开发范围移除旧格式迁移、冻结 reader 和跨 ABI 升级的兼容收尾 TODO；既有事务与恢复保护保留，Bash SDK 缺口继续暂缓。Runtime 配置、多模型凭据引用与 DSH 实体编辑仍在 P2，本阶段只交付 Bot 数据配置。
+- Node 24.22.3 完整 `npm test` 通过：397 项 Node（396 通过、1 真实模型跳过）、Bash 64/64，日志 `/tmp/mbot-config-full.log`。最后补齐目录检查、原始字节版本和提交失败回滚后，5 项专项通过（`/tmp/mbot-config-final-scope-5.log`）；类型、语法、文档链接、包资源与 `git diff --check` 通过。
+- tarball/source/Git/Web tarball 四类安装通过（`/tmp/mbot-plugin-install.4VXQTY`、`/tmp/mbot-config-install.log`）。最终 agent-browser/Chromium tarball 流程覆盖创建 → 原主 Session → 编辑/保存/恢复默认、非法输入、双窗口过期拒绝/草稿保留、环境来源、A/B 隔离、断线重连、Host 重启、开关和卸载；确认无模型回合（`/tmp/mbot-gui-config.9ExugE`、`/tmp/mbot-config-gui-final.log`）。新脚本为 `test:gui-config`，浏览器/DSH 状态均在隔离临时目录。
+- 新界面脚本的早期失败来自原生引导确认/关闭动画、列表加载、`tabId` 定位和开关状态未落定，最终改为真实控件及状态条件后通过；保留 `/tmp/mbot-config-gui-1.log` 至 `-9.log`。提交失败专项最初匹配英文 Git 文案，被中文环境拒绝，改验真实退出状态；失败日志 `/tmp/mbot-config-final-scope-2.log` 保留。未调用真实模型 API 或进行 R5 长期观察。
+
 ### Bash SDK 缺口登记为已知缺陷（2026-12-03）
 
 - 将固定 DSH `0.2.2-rc.5` 的 Bash 受管范围生命周期、持久归属和后端能力接口缺口标为已知缺陷，链接上游 [Discussion #14809](https://github.com/deepseek-ai/deepseek-harness/discussions/14809)。接口跟进与依赖它的扫描器清理移出执行 TODO，暂缓；现有扫描、writer scope 与 journal 恢复边界保留。
