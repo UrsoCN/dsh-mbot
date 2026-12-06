@@ -27,7 +27,9 @@ turn 保留 `active → abandoned/committing → committed → 单次结算`。�
 
 Host 取得当前 lease 后，使用官方 `appendPluginRecord` 先记录 `plugin:mbot/journal-contract`，然后捕获 context。该原生标记也覆盖 context 捕获失败的真实 blocked/cancelled 回合。Git runtime、原生标记和已捕获 snapshot 必须保持同一契约/证明；回复查询、checkpoint 与恢复均沿实际原生事件核验。标记是绑定证据之一，不能单独替代原生来源、Git、锁或 flush。纯数据桥没有原生 Agent，不伪造该标记。
 
-维护 journal 位于工作树外的 `maintenance/<workspaceHash>/current.json`。独立 `current.contract.json` 保存完整阶段记录：先封存阶段意图再发布 current；发布中断可恢复锚点中的精确记录。清理先 fsync 已结算标记，再删除 current 并 fsync，最后删除锚点，避免崩溃窗口变为新准入。各阶段保留原有私有快照、工作树 marker、持锁 Git、原生 flush 与已提交只补闭合的规则。
+维护 journal 位于工作树外的 `maintenance/<workspaceHash>/current.json`。独立 `current.contract.json` 保存完整阶段记录 `record` 与明确认证的上次记录 `previousRecord`：先 fsync 锚点，再发布 current。reader 比较全部字段，仅接受 current 精确等于 record 或 previousRecord；后者及初次发布缺 current 时都返回最新 record，不返回旧阶段。旧锚点没有 previousRecord 时只能精确匹配 record。重算 current 自带 hash、改 phase/body、丢字段或换历史版本不能代替锚点认证。再次推进阶段前先完成落后的 current 发布，避免跨两次中断遗留未被新锚点认证的内容。
+
+清理先 fsync `cleared` 锚点，保留完整 record/previousRecord，再删除 current 并 fsync，最后删除锚点并 fsync。删除前中断时，reader 仍先核验 current 的完整内容，再返回已清除；current 已删除时也不会复活旧维护。重复 clear 继续完成删除；新维护准入先完成这份已认证清除，再发布新锚点，避免新锚点落盘时混入上次已结算的 current。clear 的授权仍来自既有维护生命周期；此锚点不替代原生/Git/helper 完成证明。各阶段保留原有私有快照、工作树 marker、持锁 Git、原生 flush 与已提交只补闭合的规则。
 
 已有未结算 journal 始终阻止新 turn/维护准入。旧维护只能由 `writeHistoricalMaintenanceRecovery` 在原版本上收尾，不升级旧现场。未知改动、证明缺失或写者未静止均保留现场并拒绝；Bash SDK 缺口和全进程扫描规则继续保留。
 
@@ -66,3 +68,11 @@ Host 取得当前 lease 后，使用官方 `appendPluginRecord` 先记录 `plugi
 ## 超时后的实现候选保全（2026-12-07）
 
 原 Run `RUN-30f2188a` 在一小时期限内提交了实现和阶段文档。原完整回归/安装是否完成以原日志与 Run 终态为准；本次保全不提升旧结果，不把排队或中断记成通过。该实现候选须重新进行确切来源的独立 QA。主审预审已发现维护 current 与完整持久锚点之间的阶段认证问题，将由正式 QA/Repair 复现并修复；统一 journal 与依赖它的公开准入仍未交付。
+
+## QA 修复（2026-12-07）
+
+修复输入为 `RUN-9af7730e` / `unified-journal`，target `53d218a9f1f8f9089c5b73990fe4e3ede81f86e3`，独立 QA `QA-8a2df625` 为 FAILED。exact source 与 byte-verified package 的篡改探针都确认 committed current 可被改为 prepared 并重算 hash，完整锚点没有变化却被 reader 接受。新增 context capture failure 测试也因缺少 `verifyRecoveryAudit` import 真实失败；原 full3 不是 PASS，安装未完成，早期源码专项不代表整体验收。
+
+本次 reader 认证完整阶段并处理 initial publication、anchor 已 fsync/current 落后、连续发布中断、clear 两个删除窗口及清除后新准入。回归用隔离子进程调用生产 write/clear，在真实 fsync 后的 rename/rm 边界 SIGKILL 并确认 PID 退出；生产无测试放行入口。覆盖重算 phase/body/hash、丢字段/降版拒绝以及旧无 predecessor 锚点。原生 context 失败测试导入并调用生产 `plugin/recovery-audit.js`，保留全部原断言。
+
+修复验证正在进行，后续结果按实际退出码补录。完整源码/打包、原生维护与旧历史、真实 Host drain/restart 及四类安装全部完成后仍须 Supervisor 独立 re-QA。Hostcombined 与 P2 GUI 为其他任务，不以本任务验收替代。

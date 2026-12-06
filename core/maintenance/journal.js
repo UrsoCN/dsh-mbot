@@ -43,12 +43,19 @@ async function readContractAnchor(file, workspace) {
   try { info = await lstat(file) } catch (error) { if (error.code === 'ENOENT') return null; throw error }
   if (!info.isFile() || info.isSymbolicLink() || info.uid !== process.getuid() || (info.mode & 0o777) !== 0o600 || info.size > 1024 * 1024) throw new Error('Unsafe maintenance contract anchor')
   const anchor = JSON.parse(await readFile(file, 'utf8'))
-  if (anchor.schemaVersion !== 1 || !['active', 'cleared'].includes(anchor.state)) throw new Error('Invalid maintenance contract anchor')
+  if (anchor.schemaVersion !== 1 || !['active', 'cleared'].includes(anchor.state)
+    || Object.keys(anchor).some(key => !['schemaVersion', 'state', 'record', 'previousRecord'].includes(key))) throw new Error('Invalid maintenance contract anchor')
   validateMaintenanceRecord(anchor.record, workspace)
+  // Older anchors certify only record. Never infer a predecessor from a phase
+  // number or from a mutable current.json with a recomputed hash.
+  if (anchor.previousRecord !== undefined && anchor.previousRecord !== null) {
+    validateMaintenanceRecord(anchor.previousRecord, workspace)
+    validateMaintenanceTransition(anchor.previousRecord, anchor.record)
+  }
   return anchor
 }
 
-export async function readMaintenanceJournal(workspace, env = process.env) {
+async function readMaintenanceState(workspace, env) {
   const root = resolveStateRoot(env)
   let realRoot
   try { realRoot = await realpath(root) } catch (error) { if (error.code === 'ENOENT') return null; throw error }
@@ -59,19 +66,32 @@ export async function readMaintenanceJournal(workspace, env = process.env) {
     if (error.code !== 'ENOENT') throw error
     // The anchor contains the exact intent if publication crashed. Clearing is
     // certified before either file is removed, so an interrupted clear is final.
-    return anchor?.state === 'active' ? { file, record: anchor.record } : null
+    return { file, anchor, published: null, record: anchor?.state === 'active' ? anchor.record : null }
   }
   if (!info.isFile() || info.isSymbolicLink() || info.uid !== process.getuid() || (info.mode & 0o777) !== 0o600 || info.size > 1024 * 1024) throw new Error('Unsafe maintenance journal file')
   const parsed = JSON.parse(await readFile(file, 'utf8'))
   if (hasCurrentContract(parsed)) {
     validateMaintenanceRecord(parsed, workspace)
-    if (!anchor || !isDeepStrictEqual(anchor.record.journalContract, parsed.journalContract)
-      || anchor.record.maintenanceId !== parsed.maintenanceId || anchor.record.botId !== parsed.botId || anchor.record.sessionId !== parsed.sessionId) throw new Error('Maintenance contract anchor changed')
+    if (!anchor || !isDeepStrictEqual(anchor.record, parsed) && !isDeepStrictEqual(anchor.previousRecord, parsed)) throw new Error('Maintenance contract anchor changed: uncertified stage contents')
   } else {
     if (anchor) throw new Error('Maintenance journal cannot drop its durable contract anchor')
     validateHistoricalMaintenance(parsed, workspace)
   }
-  return { file, record: parsed }
+  return { file, anchor, published: parsed, record: anchor ? anchor.state === 'active' ? anchor.record : null : parsed }
+}
+
+export async function readMaintenanceJournal(workspace, env = process.env) {
+  const state = await readMaintenanceState(workspace, env)
+  return state?.record ? { file: state.file, record: state.record } : null
+}
+
+async function removeMaintenancePublication(file) {
+  // Keep the cleared certificate until deletion of current is durable. A
+  // retry (including new admission) completes these same operations.
+  await rm(file, { force: true })
+  await syncDir(join(file, '..'))
+  await rm(join(file, '..', 'current.contract.json'), { force: true })
+  await syncDir(join(file, '..'))
 }
 
 export async function writeMaintenanceJournal(workspace, record, env = process.env) {
@@ -85,23 +105,27 @@ export async function writeMaintenanceJournal(workspace, record, env = process.e
     bootId: await currentBootId(),
     updatedAt: new Date().toISOString(),
   }
-  const previous = await readMaintenanceJournal(workspace, env)
+  const state = await readMaintenanceState(workspace, env)
+  const previous = state?.record ? { record: state.record } : null
   if (previous && !hasCurrentContract(previous.record)) throw new Error('Historical maintenance must settle through its original recovery path before current admission')
   const current = createMaintenanceRecord(payload)
   validateMaintenanceTransition(previous?.record, current)
-  await atomicWriteSync(join(loc.bucket, 'current.contract.json'), JSON.stringify({ schemaVersion: 1, state: 'active', record: current }) + '\n', 0o600)
+  if (state?.anchor?.state === 'cleared') await removeMaintenancePublication(loc.file)
+  // Complete a lagging publication before advancing again; the new anchor's
+  // predecessor must be the exact state that can remain at the next crash.
+  if (previous && !isDeepStrictEqual(state.published, previous.record)) await atomicWriteSync(loc.file, JSON.stringify(previous.record, null, 2) + '\n', 0o600)
+  await atomicWriteSync(join(loc.bucket, 'current.contract.json'), JSON.stringify({ schemaVersion: 1, state: 'active', record: current, previousRecord: previous?.record ?? null }) + '\n', 0o600)
   await atomicWriteSync(loc.file, JSON.stringify(current, null, 2) + '\n', 0o600)
   return { file: loc.file, record: current }
 }
 
 export async function clearMaintenanceJournal(workspace, env = process.env) {
-  const existing = await readMaintenanceJournal(workspace, env)
-  if (!existing) return
-  if (hasCurrentContract(existing.record)) await atomicWriteSync(join(existing.file, '..', 'current.contract.json'), JSON.stringify({ schemaVersion: 1, state: 'cleared', record: existing.record }) + '\n', 0o600)
-  await rm(existing.file, { force: true })
-  await syncDir(join(existing.file, '..'))
-  await rm(join(existing.file, '..', 'current.contract.json'), { force: true })
-  await syncDir(join(existing.file, '..'))
+  const state = await readMaintenanceState(workspace, env)
+  if (!state || !state.record && !state.anchor) return
+  if (state.record && hasCurrentContract(state.record)) await atomicWriteSync(join(state.file, '..', 'current.contract.json'), JSON.stringify({
+    schemaVersion: 1, state: 'cleared', record: state.record, previousRecord: state.anchor.previousRecord ?? null,
+  }) + '\n', 0o600)
+  await removeMaintenancePublication(state.file)
 }
 
 /** Check whether a previous maintenance journal's owning process is still live in the same boot. */
