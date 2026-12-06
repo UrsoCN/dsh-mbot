@@ -60,13 +60,13 @@
     "docs"
   ],
   "scripts": {
-    "test": "npm run check:types && node --test --test-concurrency=1 tests/core.test.js tests/plugin.test.js tests/runtime.test.js tests/release-package.test.js && bash tests/run.sh",
+    "test": "npm run check:types && node --test --test-concurrency=1 tests/core.test.js tests/plugin.test.js tests/runtime.test.js tests/release-package.test.js tests/im-platform.test.js && bash tests/run.sh",
     "test:core": "node --test tests/core.test.js",
     "test:plugin": "node --test tests/plugin.test.js",
     "test:gui": "node tests/gui-plugin.mjs",
     "test:gui-management": "node tests/gui-management.mjs",
     "test:gui-config": "node tests/gui-config.mjs",
-    "check:types": "tsc --noEmit --skipLibCheck --module NodeNext --moduleResolution NodeNext --target ES2022 tests/plugin-types.ts",
+    "check:types": "tsc --noEmit --skipLibCheck --module NodeNext --moduleResolution NodeNext --target ES2022 tests/plugin-types.ts tests/im-platform-types.ts",
     "test:install": "bash tests/install-plugin.sh",
     "test:sdk-compat": "node tests/sdk-compat.mjs",
     "test:release": "node --test tests/release-package.test.js",
@@ -79,7 +79,9 @@
     "test:gui-sleep": "node tests/gui-sleep.mjs",
     "test:gui-migration": "node tests/gui-migration.mjs",
     "test:gui-handoff": "node tests/gui-handoff.mjs",
-    "bench:runtime": "node tests/bench-runtime.mjs"
+    "bench:runtime": "node tests/bench-runtime.mjs",
+    "test:im-contract": "node --test tests/im-platform.test.js",
+    "test:im-platform": "node tests/im-platform-sdk.mjs"
   },
   "engines": {
     "node": ">=24.9.0",

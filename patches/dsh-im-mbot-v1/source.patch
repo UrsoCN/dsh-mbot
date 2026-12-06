@@ -1,0 +1,635 @@
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "@xmanrui/dsh-im",
+-  "version": "5.12.0",
++  "version": "5.12.0-mbot.1",
+   "icon": "./assets/logo-plugin-message-link-gradient.webp",
+   "description": "把微信、飞书、企微、钉钉、QQ、Telegram、WhatsApp、Slack、Discord、Matrix接入DSH。 Connect Telegram, WhatsApp, Slack, Discord, Matrix, WeChat, Feishu, WeCom, DingTalk, and QQ to DSH.",
+   "keywords": [
+@@ -47,7 +47,11 @@
+     ".": "./lib/index.js",
+     "./client": "./lib/client.js",
+     "./package.json": "./package.json",
+-    "./locale/*.json": "./locale/*.json"
++    "./locale/*.json": "./locale/*.json",
++    "./mbot-contract": {
++      "types": "./src/channels/shared/external-consumer.d.ts",
++      "default": "./src/channels/shared/external-consumer.mjs"
++    }
+   },
+   "files": [
+     "assets",
+@@ -72,7 +76,8 @@
+     "LICENSE",
+     "README.md",
+     "README.en.md",
+-    "THIRD_PARTY_NOTICES.md"
++    "THIRD_PARTY_NOTICES.md",
++    "MBOT_PATCH.json"
+   ],
+   "dsh": {
+     "bundle": {
+@@ -143,5 +148,14 @@
+   "optionalDependencies": {
+     "@tencent-qqmail/agently-cli": "^1.0.18",
+     "sharp": "0.35.5"
++  },
++  "mbotMaintainedPatch": {
++    "version": 1,
++    "upstream": "5.12.0",
++    "platformContractVersion": 2,
++    "channels": [
++      "telegram",
++      "qq"
++    ]
+   }
+ }
+--- a/src/channels/shared/token-bot-controller.mjs
++++ b/src/channels/shared/token-bot-controller.mjs
+@@ -1,3 +1,4 @@
++import { ExternalConsumerController, normalizeTelegramExternal } from './external-consumer.mjs';
+ import { extractConnectionEvidence, atConnectionStage, createConnectionDiagnostics } from './connection-error.mjs';
+ import { connectionTestMessage } from './connection-test.mjs';
+ import { t } from './i18n.mjs';
+@@ -12,6 +13,7 @@
+ }
+ 
+ export class TokenBotController {
++  #external;
+   #descriptor;
+   #credentials;
+   #configStore;
+@@ -54,6 +56,22 @@
+       || typeof maskPlatformId !== 'function' || typeof createRuntime !== 'function') {
+       throw new TypeError(`${descriptor.label} controller dependencies are incomplete`);
+     }
++    if (descriptor.key === 'telegram') this.#external = new ExternalConsumerController({
++      channel: 'telegram', closed: () => this.#closed, config: id => this.#configStore.get(id),
++      runtime: id => this.#runtimes.get(id), transition: (id, operation) => this.#withBotTransition(id, operation),
++      save: config => this.#configStore.save(config),
++      stop: async id => {
++        const runtime = this.#runtimes.get(id);
++        this.#runtimes.delete(id);
++        if (!runtime || typeof runtime.stopForExternal !== 'function') throw Object.assign(new Error('consumer-unavailable'), { code: 'consumer-unavailable' });
++        await runtime.stopForExternal();
++      },
++      start: async config => {
++        const token = await this.#resolveToken(config.tokenRef);
++        if (!token) throw Object.assign(new Error('account-unverified'), { code: 'account-unverified' });
++        return this.#startRuntime(config, token);
++      }, normalize: normalizeTelegramExternal,
++    });
+     this.#descriptor = descriptor;
+     this.#credentials = credentials;
+     this.#configStore = configStore;
+@@ -65,6 +83,11 @@
+     this.#logger = logger;
+     this.#diagnostics = createConnectionDiagnostics({ channel: descriptor.key, logger });
+   }
++
++  describeDeliveryAccount(botId) { return this.#external?.describe(botId) ?? Promise.reject(Object.assign(new Error('capability-unavailable'), { code: 'capability-unavailable' })); }
++  consumeInbound(botId, options) { return this.#external?.consume(botId, options) ?? Promise.reject(Object.assign(new Error('capability-unavailable'), { code: 'capability-unavailable' })); }
++  replyChecked(botId, route, text, options) { return this.#external?.reply(botId, route, text, options) ?? Promise.reject(Object.assign(new Error('capability-unavailable'), { code: 'capability-unavailable' })); }
++  historyChecked() { throw Object.assign(new Error('capability-unavailable'), { code: 'capability-unavailable' }); }
+ 
+   get diagnostics() { return this.#diagnostics; }
+ 
+@@ -374,6 +397,7 @@
+   async close() {
+     if (this.#closed) return;
+     this.#closed = true;
++    this.#external?.close();
+     await Promise.allSettled([...this.#transitions.values()]);
+     await Promise.allSettled([...this.#runtimes.keys()].map((botId) => this.#stopRuntime(botId)));
+   }
+@@ -382,7 +406,10 @@
+     if (this.#closed) throw new Error(`${this.#descriptor.label} controller is closed`);
+     await this.#stopRuntime(config.botId);
+     if (this.#closed) throw new Error(`${this.#descriptor.label} controller is closed`);
+-    const runtime = await atConnectionStage('runtime.prepare', () => this.#createRuntime({ botId: config.botId, config, token }));
++    let runtime;
++    runtime = await atConnectionStage('runtime.prepare', () => this.#createRuntime({ botId: config.botId, config, token,
++      acceptExternal: (event, context) => this.#external.accept(config.botId, runtime, event, context),
++    }));
+     if (!runtime || typeof runtime.start !== 'function' || typeof runtime.stop !== 'function') {
+       throw new TypeError(`createRuntime returned an invalid ${this.#descriptor.label} runtime`);
+     }
+--- a/src/channels/telegram/config-store.mjs
++++ b/src/channels/telegram/config-store.mjs
+@@ -1,3 +1,4 @@
++import { normalizeConsumerMode } from '../shared/external-consumer.mjs';
+ import { t } from '../shared/i18n.mjs';
+ import {
+   deriveTokenBotIdentity,
+@@ -70,6 +71,7 @@
+ }
+ 
+ function normalizeTelegramBotExtension(value) {
++  const consumerMode = normalizeConsumerMode(value.consumerMode);
+   // Written only for newly saved identities; absent on legacy disk records.
+   const senderAccessDefault = value.senderAccessDefault === 'allowlist' ? 'allowlist' : undefined;
+   const hasAccessMode = Object.hasOwn(value, 'accessMode');
+@@ -80,10 +82,11 @@
+   const hasThinkingInterval = Object.hasOwn(value, 'thinkingIntervalSeconds');
+   const hasSendLimit = Object.hasOwn(value, 'sendLimitPerMinute');
+   if (!hasAccessMode && !hasAllowedUsers && !hasThinkingTraces && !hasGroupTriggers
+-    && !hasThinkingNumbering && !hasThinkingInterval && !hasSendLimit && !senderAccessDefault) return {};
++    && !hasThinkingNumbering && !hasThinkingInterval && !hasSendLimit && !senderAccessDefault) return { consumerMode };
+   try {
+     const policy = normalizeTelegramAccessPolicy(value);
+     return {
++      consumerMode,
+       ...(senderAccessDefault ? { senderAccessDefault } : {}),
+       ...(hasAccessMode ? { accessMode: policy.accessMode } : {}),
+       ...(hasAllowedUsers || hasAccessMode ? { allowedUsers: policy.allowedUsers } : {}),
+@@ -124,6 +127,7 @@
+ 
+   async save(value) {
+     const previous = value?.platformId ? this.getByPlatformId(String(value.platformId)) : null;
++    if (previous?.consumerMode === 'external-consumer' && value.consumerMode === 'standalone') throw new Error('consumer-mode-downgrade');
+     return super.save({
+       ...previous, ...value,
+       // Persist before runtime/workspace initialization so an interrupted bind
+--- a/src/channels/qq/config-store.mjs
++++ b/src/channels/qq/config-store.mjs
+@@ -1,3 +1,4 @@
++import { normalizeConsumerMode } from '../shared/external-consumer.mjs';
+ import { createHash } from 'node:crypto';
+ import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+ import { dirname } from 'node:path';
+@@ -49,6 +50,7 @@
+     botId,
+     appId,
+     secretRef,
++    consumerMode: normalizeConsumerMode(value.consumerMode),
+     ownerUserOpenid,
+     createdAt: cleanString(value.createdAt) ?? new Date().toISOString(),
+     connectedAt: cleanString(value.connectedAt),
+@@ -107,7 +109,9 @@
+   }
+ 
+   async save(value) {
+-    const normalized = normalizeBot(value);
++    const previous = this.get(value?.botId);
++    if (previous?.consumerMode === 'external-consumer' && value.consumerMode === 'standalone') throw new Error('consumer-mode-downgrade');
++    const normalized = normalizeBot({ ...previous, ...value });
+     if (!normalized) throw new Error('Refusing to persist incomplete QQ bot data');
+     return this.#mutate((bots) => {
+       const appCollision = bots.find(
+--- a/src/channels/telegram/telegram-runtime.mjs
++++ b/src/channels/telegram/telegram-runtime.mjs
+@@ -1,3 +1,4 @@
++import { accountFingerprint, refusal } from '../shared/external-consumer.mjs';
+ import { captureGroupHistory, groupHistoryEntry } from '../shared/group-history.mjs';
+ import { extractConnectionEvidence, createConnectionDiagnostics, atConnectionStage } from '../shared/connection-error.mjs';
+ 
+@@ -1487,6 +1488,8 @@
+ }
+ 
+ export class TelegramRuntime {
++  #acceptExternal;
++  externalStore;
+   #config;
+   #token;
+   #harness;
+@@ -1525,6 +1528,7 @@
+   constructor({
+     config,
+     token,
++    acceptExternal, externalStore,
+     harness,
+     state,
+     contextEnhancement,
+@@ -1541,6 +1545,9 @@
+     if (!config || !token || !harness || !state) {
+       throw new TypeError('TelegramRuntime requires config, token, Harness, and state');
+     }
++    if (config.consumerMode === 'external-consumer' && (typeof acceptExternal !== 'function' || !externalStore)) throw refusal('consumer-unavailable');
++    this.#acceptExternal = acceptExternal;
++    this.externalStore = externalStore;
+     this.#config = config;
+     this.#token = token;
+     this.#harness = harness;
+@@ -1572,7 +1579,34 @@
+     return structuredClone(this.#status);
+   }
+ 
++  async stopForExternal() {
++    const bridge = this.#bridge, queued = this.#conversationQueue.idle();
++    await this.stop();
++    await queued;
++    await bridge?.waitForIdle();
++  }
++  async externalAccount() {
++    if (!this.#status.ready || !this.#api) throw refusal('account-unverified');
++    const bot = await this.#api.getMe({ signal: this.#abortController.signal });
++    if (bot?.is_bot !== true || String(bot.id) !== this.#config.platformId) throw refusal('account-changed');
++    const identity = { id: String(bot.id), username: typeof bot.username === 'string' ? bot.username.toLowerCase() : '' };
++    return { identity, fingerprint: accountFingerprint('telegram', this.#config.botId, identity) };
++  }
++  async replyFromCaptured(evidence, text, signal) {
++    if (this.#config.consumerMode !== 'external-consumer' || !this.#status.ready || !this.#api) throw refusal('consumer-unavailable');
++    const message = await this.#api.replyCaptured({ chatId: evidence.reply.conversationId,
++      replyToMessageId: Number(evidence.reply.messageId),
++      messageThreadId: evidence.reply.threadId ? Number(evidence.reply.threadId) : undefined, text, signal });
++    if (!Number.isSafeInteger(message?.message_id) || message.message_id < 1
++      || String(message?.chat?.id) !== evidence.reply.conversationId
++      || String(message?.reply_to_message?.message_id) !== evidence.reply.messageId
++      || String(message?.from?.id) !== this.#config.platformId
++      || (evidence.reply.threadId && String(message?.message_thread_id) !== evidence.reply.threadId)) throw refusal('send-result-unknown');
++    return { id: String(message.message_id) };
++  }
++
+   async sendConnectionTest(text) {
++    if (this.#config.consumerMode === 'external-consumer') throw refusal('capability-unavailable');
+     if (!this.#status.ready || !this.#bridge) {
+       const error = new Error('Telegram bot is not connected');
+       error.code = 'test-target-unavailable';
+@@ -1592,6 +1626,7 @@
+   }
+ 
+   async sendProactiveText(target, text, options = {}) {
++    if (this.#config.consumerMode === 'external-consumer') throw refusal('capability-unavailable');
+     if (!this.#status.ready || !this.#bridge) {
+       const error = new Error('Telegram bot is not connected');
+       error.code = 'bot-not-connected';
+@@ -1630,8 +1665,10 @@
+     this.#status.startedAt = new Date().toISOString();
+     this.#status.connectionState = 'connecting';
+     this.#status.lastError = null; this.#status.error = null; this.#diagnostics.clear();
+-    await atConnectionStage('harness.check', () => this.#harness.ensureRunning());
+-    this.#status.harnessReachable = true;
++    if (this.#config.consumerMode !== 'external-consumer') {
++      await atConnectionStage('harness.check', () => this.#harness.ensureRunning());
++      this.#status.harnessReachable = true;
++    }
+ 
+     const controller = new AbortController();
+     this.#abortController = controller;
+@@ -1658,6 +1695,7 @@
+         error.code = 'webhook-configured';
+         throw error;
+       }
++      if (this.#config.consumerMode !== 'external-consumer') {
+       try {
+         await this.#sendCommandMenu(api, controller.signal);
+         await api.setChatMenuButton({ menuButton: COMMANDS_MENU_BUTTON, signal: controller.signal });
+@@ -1689,7 +1727,12 @@
+         signal: controller.signal,
+       });
+ 
++      }
+       let cursor = this.#state.cursor();
++      if (cursor === null && this.#config.consumerMode === 'external-consumer') {
++        cursor = 0;
++        await this.#state.setCursor(cursor);
++      }
+       if (cursor === null) {
+         const latest = await api.getUpdates({ offset: -1, timeout: 0, signal: controller.signal });
+         cursor = latest.length > 0 ? latest.at(-1).update_id + 1 : 0;
+@@ -1715,7 +1758,7 @@
+           );
+         }
+       }
+-      await this.#replayPendingVoice(controller.signal);
++      if (this.#config.consumerMode !== 'external-consumer') await this.#replayPendingVoice(controller.signal);
+       this.#pollTask = this.#poll(cursor, controller.signal);
+       this.#pollTask.catch((error) => {
+         if (controller.signal.aborted) return;
+@@ -1768,6 +1811,7 @@
+    * @returns whether a connected bot accepted the refreshed menu.
+    */
+   async refreshCommandMenu() {
++    if (this.#config.consumerMode === 'external-consumer') return false;
+     const api = this.#api;
+     const signal = this.#abortController?.signal;
+     if (!this.#status.ready || !api || !signal || signal.aborted) {
+@@ -1947,13 +1991,20 @@
+           ?? update?.callback_query?.message?.chat?.type;
+         return {
+           update,
+-          contextSnapshot: captureContextEnhancement(this.#contextEnhancement,
++          contextSnapshot: this.#config.consumerMode === 'external-consumer' ? undefined : captureContextEnhancement(this.#contextEnhancement,
+             chatType === 'private' ? 'direct'
+               : chatType === 'group' || chatType === 'supergroup' ? 'group' : null),
+         };
+       });
+       for (const { update, contextSnapshot } of received) {
+         if (signal.aborted) return;
++        if (this.#config.consumerMode === 'external-consumer') {
++          await this.#acceptExternal(update, { signal });
++          signal.throwIfAborted();
++          cursor = update.update_id + 1;
++          await this.#state.setCursor(cursor);
++          continue;
++        }
+         const callback = normalizeTelegramCallback(update, {
+           botId: this.#config.platformId,
+         });
+--- a/src/channels/telegram/telegram-api.mjs
++++ b/src/channels/telegram/telegram-api.mjs
+@@ -344,6 +344,15 @@
+     const url = new URL(this.#baseUrl);
+     url.pathname = `/file/bot${this.#token}/${filePath}`;
+     return url;
++  }
++
++  // One dispatch; no 429/transport retry and no fallback to an unrelated send.
++  async replyCaptured({ chatId, text, replyToMessageId, messageThreadId, signal }) {
++    return this.#call('sendMessage', { chat_id: chatId, text,
++      link_preview_options: { is_disabled: true },
++      reply_parameters: { message_id: replyToMessageId, allow_sending_without_reply: false },
++      ...(messageThreadId ? { message_thread_id: messageThreadId } : {}),
++    }, { signal });
+   }
+ 
+   async sendMessage({ chatId, text, replyToMessageId, messageThreadId, replyMarkup, signal }) {
+--- a/src/channels/qq/qq-runtime.mjs
++++ b/src/channels/qq/qq-runtime.mjs
+@@ -1,3 +1,4 @@
++import { accountFingerprint, refusal } from '../shared/external-consumer.mjs';
+ import { extractConnectionEvidence, createConnectionDiagnostics, atConnectionStage } from '../shared/connection-error.mjs';
+ import { QQBot, contentSanitizer, typingIndicator } from '@tencent-connect/qqbot-nodejs';
+ 
+@@ -31,6 +32,9 @@
+ }
+ 
+ export class QqRuntime {
++  #acceptExternal;
++  externalStore;
++  #externalIdentity = null;
+   #config;
+   #appSecret;
+   #harness;
+@@ -54,6 +58,7 @@
+   constructor({
+     config,
+     appSecret,
++    acceptExternal, externalStore,
+     harness,
+     state,
+     contextEnhancement,
+@@ -68,6 +73,9 @@
+     if (!config || !appSecret || !harness || !state) {
+       throw new TypeError('QqRuntime requires config, app secret, Harness, and state');
+     }
++    if (config.consumerMode === 'external-consumer' && (typeof acceptExternal !== 'function' || !externalStore)) throw refusal('consumer-unavailable');
++    this.#acceptExternal = acceptExternal;
++    this.externalStore = externalStore;
+     this.#config = config;
+     this.#appSecret = appSecret;
+     this.#harness = harness;
+@@ -86,7 +94,27 @@
+     return structuredClone(this.#status);
+   }
+ 
++  async stopForExternal() {
++    const bridge = this.#bridge;
++    await this.stop();
++    await bridge?.waitForIdle();
++  }
++  async externalAccount() {
++    if (!this.#status.ready || !this.#bot || !this.#externalIdentity) throw refusal('account-unverified');
++    const identity = { appId: this.#config.appId, id: this.#externalIdentity };
++    return { identity, fingerprint: accountFingerprint('qq', this.#config.botId, identity) };
++  }
++  async replyFromCaptured(evidence, text, signal) {
++    signal?.throwIfAborted();
++    if (this.#config.consumerMode !== 'external-consumer' || !this.#status.ready || !this.#bot) throw refusal('consumer-unavailable');
++    // Fixed SDK send() -> sendRaw() is one request; passive msg_id and seq are explicit.
++    return this.#bot.send({ target: { scope: evidence.conversation.kind === 'dm' ? 'c2c' : 'group',
++      targetId: evidence.reply.conversationId, msgId: evidence.reply.messageId },
++      content: text, msgType: 0, extra: { msg_seq: 1 } });
++  }
++
+   async sendConnectionTest(text) {
++    if (this.#config.consumerMode === 'external-consumer') throw refusal('capability-unavailable');
+     if (!this.#status.ready || !this.#bot) {
+       throw connectionTestTargetUnavailable(t('QQ机器人'));
+     }
+@@ -119,6 +147,7 @@
+   }
+ 
+   async sendProactiveText(target, text, { signal, format = 'plain' } = {}) {
++    if (this.#config.consumerMode === 'external-consumer') throw refusal('capability-unavailable');
+     const nativeId = target?.kind === 'user'
+       ? (typeof target?.route?.userOpenId === 'string' ? target.route.userOpenId.trim() : '')
+       : target?.kind === 'group'
+@@ -162,8 +191,10 @@
+     this.#status.startedAt = new Date().toISOString();
+     this.#status.qqConnectionState = 'connecting';
+     this.#status.lastError = null; this.#status.error = null; this.#diagnostics.clear();
+-    await atConnectionStage('harness.check', () => this.#harness.ensureRunning());
+-    this.#status.harnessReachable = true;
++    if (this.#config.consumerMode !== 'external-consumer') {
++      await atConnectionStage('harness.check', () => this.#harness.ensureRunning());
++      this.#status.harnessReachable = true;
++    }
+ 
+     const sdkLogger = {
+       error: (...args) => this.#logger.error?.(...args),
+@@ -188,6 +219,8 @@
+     const controller = new AbortController();
+     this.#abortController = controller;
+     this.#bot = bot;
++    const botMentionIds = new Set([this.#config.appId]);
++    if (this.#config.consumerMode !== 'external-consumer') {
+     this.#bridge = new QqHarnessBridge({
+       bot,
+       ownerUserOpenid: this.#config.ownerUserOpenid,
+@@ -201,7 +234,6 @@
+       replyTimeoutMs: this.#replyTimeoutMs,
+       signal: controller.signal,
+     });
+-    const botMentionIds = new Set([this.#config.appId]);
+     bot.use(async (ctx, next) => {
+       ctx.message = normalizeQqMentions(ctx.message, botMentionIds);
+       await next();
+@@ -228,6 +260,7 @@
+       },
+     }));
+ 
++    }
+     let readyResolve;
+     let readyReject;
+     const ready = new Promise((resolve, reject) => {
+@@ -235,6 +268,15 @@
+       readyReject = reject;
+     });
+     const onReady = (data) => {
++      if (data?.user?.id !== undefined) {
++        const id = typeof data.user.id === 'string' ? data.user.id.trim() : '';
++        if (!id || (this.#externalIdentity && this.#externalIdentity !== id)) {
++          this.#externalIdentity = null; this.#status.ready = false;
++          controller.abort(refusal('account-changed')); bot.stop(); readyReject(refusal('account-changed')); return;
++        }
++        this.#externalIdentity = id;
++      }
++      if (this.#config.consumerMode === 'external-consumer' && !this.#externalIdentity) { readyReject(refusal('account-unverified')); return; }
+       if (typeof data?.user?.id === 'string' && data.user.id.trim()) {
+         botMentionIds.add(data.user.id.trim());
+       }
+@@ -255,6 +297,7 @@
+       }
+     };
+     const onMessage = (_ctx, message) => {
++      if (this.#config.consumerMode === 'external-consumer') return this.#acceptExternal(message, { signal: controller.signal });
+       const task = this.#bridge?.accept(message);
+       if (!task) return;
+       void task.catch((error) => {
+@@ -314,6 +357,7 @@
+     this.#abortController?.abort();
+     this.#abortController = null;
+     this.#bot = null;
++    this.#externalIdentity = null;
+     this.#bridge = null;
+     this.#runTask = null;
+     try {
+--- a/src/channels/qq/qq-controller.mjs
++++ b/src/channels/qq/qq-controller.mjs
+@@ -1,3 +1,4 @@
++import { ExternalConsumerController, normalizeQqExternal } from '../shared/external-consumer.mjs';
+ import { extractConnectionEvidence, atConnectionStage, createConnectionDiagnostics } from '../shared/connection-error.mjs';
+ import { randomUUID } from 'node:crypto';
+ 
+@@ -40,6 +41,7 @@
+ export class QqController {
+   #qrAuth;
+   #credentials;
++  #external;
+   #configStore;
+   #createRuntime;
+   #deleteState;
+@@ -74,6 +76,22 @@
+     this.#qrAuth = qrAuth;
+     this.#credentials = credentials;
+     this.#configStore = configStore;
++    this.#external = new ExternalConsumerController({
++      channel: 'qq', closed: () => this.#closed, config: id => this.#configStore.get(id),
++      runtime: id => this.#runtimes.get(id), transition: (id, operation) => this.#withBotTransition(id, operation),
++      save: config => this.#configStore.save(config),
++      stop: async id => {
++        const runtime = this.#runtimes.get(id);
++        this.#runtimes.delete(id);
++        if (!runtime || typeof runtime.stopForExternal !== 'function') throw Object.assign(new Error('consumer-unavailable'), { code: 'consumer-unavailable' });
++        await runtime.stopForExternal();
++      },
++      start: async config => {
++        const secret = await this.#resolveSecret(config.secretRef);
++        if (!secret) throw Object.assign(new Error('account-unverified'), { code: 'account-unverified' });
++        return this.#startRuntime(config, secret);
++      }, normalize: normalizeQqExternal,
++    });
+     this.#createRuntime = createRuntime;
+     this.#deleteState = deleteState;
+     this.#logger = logger;
+@@ -283,6 +301,11 @@
+     });
+   }
+ 
++  describeDeliveryAccount(botId) { return this.#external.describe(botId); }
++  consumeInbound(botId, options) { return this.#external.consume(botId, options); }
++  replyChecked(botId, route, text, options) { return this.#external.reply(botId, route, text, options); }
++  historyChecked() { throw Object.assign(new Error('capability-unavailable'), { code: 'capability-unavailable' }); }
++
+   async sendProactiveText(botId, target, text, options = {}) {
+     const config = this.#configStore.get(botId);
+     if (!config) throw new Error('Unknown QQ bot');
+@@ -391,6 +414,7 @@
+   async close() {
+     if (this.#closed) return;
+     this.#closed = true;
++    this.#external.close();
+     if (this.#activeAttemptId) await this.cancelProvisioning(this.#activeAttemptId);
+     await Promise.allSettled([...this.#transitions.values()]);
+     await Promise.allSettled([...this.#runtimes.keys()].map((botId) => this.#stopRuntime(botId)));
+@@ -480,7 +504,10 @@
+     if (this.#closed) throw new Error('QQ controller is closed');
+     await this.#stopRuntime(config.botId);
+     if (this.#closed) throw new Error('QQ controller is closed');
+-    const runtime = await atConnectionStage('runtime.prepare', () => this.#createRuntime({ botId: config.botId, config, appSecret }));
++    let runtime;
++    runtime = await atConnectionStage('runtime.prepare', () => this.#createRuntime({ botId: config.botId, config, appSecret,
++      acceptExternal: (event, context) => this.#external.accept(config.botId, runtime, event, context),
++    }));
+     if (!runtime || typeof runtime.start !== 'function' || typeof runtime.stop !== 'function') {
+       throw new TypeError('createRuntime returned an invalid QQ runtime');
+     }
+--- a/plugin-src/host/channels/shared/production.mjs
++++ b/plugin-src/host/channels/shared/production.mjs
+@@ -1,3 +1,4 @@
++import { CapturedInboundStore } from '../../../../src/channels/shared/external-consumer.mjs';
+ import { getGroupHistoryStore } from '../../group-history-runtime.mjs';
+ import { getImageInputSettingsStore } from '../../../../src/channels/shared/image-input-settings-store.mjs';
+ import { unlink } from 'node:fs/promises';
+@@ -84,7 +85,7 @@
+     ?? await new WorkspaceStore(paths.workspaces, { defaultWorkspace, ungroupedWorkspace, groupByAgentPreset: config.groupByAgentPreset }).load();
+   const configuredBots = configStore.list();
+   await workspaces.reconcile(configuredBots.map((bot) => bot.botId));
+-  await Promise.all(configuredBots.map((bot) => workspaces.ensure(bot.botId, {
++  await Promise.all(configuredBots.filter(bot => bot.consumerMode !== 'external-consumer').map((bot) => workspaces.ensure(bot.botId, {
+     defaultAgentPreset: config.agentPreset,
+     initialAccessPolicy: seedAccessPolicy(bot),
+   })));
+@@ -192,8 +193,12 @@
+       botWorkspaceFor: (botId) => workspaces.workspaceFor(botId),
+       defaultWorkspace,
+     } : {}),
+-    createRuntime: async ({ botId, config: botConfig, token, credential, createTransport }) => {
++    createRuntime: async ({ botId, config: botConfig, token, credential, createTransport, acceptExternal }) => {
+       const state = await stateFor(botId);
++      const externalStore = new CapturedInboundStore(resolve(paths.bots, botId, 'mbot-external'));
++      if (botConfig.consumerMode === 'external-consumer') return new ResolvedRuntime({
++        ...channelRuntimeOptions, config: botConfig, token, harness, state, acceptExternal, externalStore, logger,
++      });
+       await ensureWorkspace(botId, botConfig);
+       const workspaceScope = createBotWorkspaceScope(harness, {
+         dsBot: config.deliveryService?.dsBot,
+@@ -208,6 +213,7 @@
+         ...channelRuntimeOptions,
+         config: botConfig,
+         token,
++        acceptExternal, externalStore,
+         // The mailbox may authenticate with an OAuth pair instead of a password.
+         ...(credential ? { credential } : {}),
+         // A transport that rotates its tokens needs them written back.
+--- a/plugin-src/host/channels/qq/production.mjs
++++ b/plugin-src/host/channels/qq/production.mjs
+@@ -1,3 +1,4 @@
++import { CapturedInboundStore } from '../../../../src/channels/shared/external-consumer.mjs';
+ import { getGroupHistoryStore } from '../../group-history-runtime.mjs';
+ import { getImageInputSettingsStore } from '../../../../src/channels/shared/image-input-settings-store.mjs';
+ import { unlink } from 'node:fs/promises';
+@@ -66,7 +67,7 @@
+     ?? await new WorkspaceStore(paths.workspaces, { defaultWorkspace, ungroupedWorkspace, groupByAgentPreset: config.groupByAgentPreset }).load();
+   const configuredBots = configStore.list();
+   await workspaces.reconcile(configuredBots.map((bot) => bot.botId));
+-  await Promise.all(configuredBots.map((bot) => workspaces.ensure(bot.botId, {
++  await Promise.all(configuredBots.filter(bot => bot.consumerMode !== 'external-consumer').map((bot) => workspaces.ensure(bot.botId, {
+     defaultAgentPreset: config.agentPreset,
+     initialAccessPolicy: initialAccessPolicyFor('qq', bot),
+   })));
+@@ -132,8 +133,12 @@
+     credentials: ctx.credentials,
+     configStore: observedConfigStore,
+     logger,
+-    createRuntime: async ({ botId, config: botConfig, appSecret }) => {
++    createRuntime: async ({ botId, config: botConfig, appSecret, acceptExternal }) => {
+       const state = await stateFor(botId);
++      const externalStore = new CapturedInboundStore(resolve(paths.bots, botId, 'mbot-external'));
++      if (botConfig.consumerMode === 'external-consumer') return new Runtime({
++        config: botConfig, appSecret, harness, state, acceptExternal, externalStore, logger,
++      });
+       await workspaces.ensure(botId, {
+         defaultAgentPreset: config.agentPreset,
+         initialAccessPolicy: newBotAccessPolicyFor('qq', botConfig),
+@@ -145,6 +150,7 @@
+       return new Runtime({
+         config: botConfig,
+         appSecret,
++        acceptExternal, externalStore,
+         harness: workspaceScope.harness,
+         state: workspaceScope.state,
+         groupHistory: internals.groupHistory ?? getGroupHistoryStore(ctx, config),
