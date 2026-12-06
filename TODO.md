@@ -31,7 +31,7 @@
 ## 发布与配套交付
 
 - [ ] 排查完整回归中 `/proc` 写者检查的间歇拒绝（cancelled commit 恢复、legacy header Runtime 恢复）；重试须先证明 PID 已退出且 Git/工作树/journal 未变，保留活写者与未知写者的拒绝边界，并复验 CI。
-- [ ] 核验上游 DSH 固定 `undici@8.11.2` 的已知漏洞与修复版本兼容性；候选 `0.2.3-alpha.2` 已采用 `undici@8.12.4`，但须验证 SDK/Node 要求与实际 Host 安装，不以本仓库开发环境 override 代替宿主修复。
+- [ ] 基于已交付的 [DSH SDK/漏洞核验](docs/sdk-compatibility.md)，完成实际 Host 的修复依赖与安装验收：rc.5 固定 undici 8.11.2、alpha.2/alpha.4 固定 8.12.4，截至 2026-12-07 的维护者公告要求 8.14.1。优先核验已修复的官方版本；否则按 [显式 Host 补丁](DESIGN.md#核心架构重构) 准备固定来源/hash 的受维护安装方案，验证实际 HTTP proxy、Node/SDK、source/tarball/git/Web 安装与恢复，不以开发 override 结算宿主修复。
 - [ ] 核心重构阶段验收后重新确认发布范围与版本，在获授权的新 tag 上核验远端 CI 与候选产物 job，发布规则见 [发布检查](docs/plugin-standard-review.md)。
 - [ ] 将“源”/“u”作为真实 Bot 恢复并接入 tether 等共享消息门面，保存实际历史迁移与恢复证据。
 - [ ] 建立 50–100 条私有记忆评测，再决定全文索引/检索方案。

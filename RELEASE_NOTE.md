@@ -6,6 +6,7 @@
 
 ### DSH 生命周期与 undici 修复兼容核验（2026-12-07）
 
+- 独立 IssueQ QA 复核官方来源、公告及 rc.5/alpha.4 原生矩阵，并纠正 alpha.4 sessionAutoResume 的启用范围：它是默认关闭的可选项，此次默认 Host 未启用。修复提交 `e93a9da` 保留 SDK 实现/固定清单字节，重新 QA 的类型与核心 43/43 通过；确切候选完整 CI 为 Node 397 通过、1 真实模型跳过，Bash 64/64，通过后由 IssueQ delivery receipt 交付并快进本地 dev。未部署 polaris、未创建发布 tag 或发布。
 - 核验 npm 当前 rc.5、已知 alpha.2 和当前 alpha.4 的官方发布包、公开类型/源码及独立 Host 实际依赖。rc.5 固定 undici 8.11.2，alpha.2/alpha.4 均固定 8.12.4；维护者最新公告要求 8.14.1，所列版本仍分别适用 24/13/13 条未修复公告。alpha 的 Node 要求为 `^24.22.3 || >=26.13.1`。固定 integrity、源码 hash、CVE/范围/修复版本见 [SDK 兼容核验](docs/sdk-compatibility.md) 和测试证据清单；没有用 override 或改上游结算宿主修复。
 - 三版真实默认 Web Host 均验证官方 Controller/preset：minimal 可省略自身指令贡献者，但不能排除祖先全局 agent-instructions；warm maintenance 期间输入只入原 Inbox、whenIdle 等待、释放后单次执行；真实 flush → SIGKILL → 新 OS 进程 resolve 保持原 Session/完整 Inbox，但空维护仍是 0 turn/0 模型。公开暂停/无输入 cold wake 仍缺失；alpha.4 的 sessionAutoResume 会新增续跑消息，不替代该契约。能力探测拒绝把任意同名 wakeSession 视为官方能力，额外域保持 reserved，写者/日志/锁/Git/恢复边界未放宽。
 - 新 `test:sdk-compat -- --dsh <独立 Host 绝对路径>` 使用指定 Host 的 SDK 和隔离无 key fixture，校验 engines/实际 undici/发布源码 hash，保存原生行为证据；rc.5 使用 Node 24.9.0，两个 alpha 使用官方 integrity 核验的 Node 24.22.3。三个原生矩阵均通过，类型、核心 42/42、语法/文档链接通过。rc.5 source/tarball 完整安装/运行/卸载通过；alpha.2/alpha.4 的 source 安装被官方 installer 按本包 engines.dsh 拒绝，tarball 未执行，不豁免、不宣称兼容。保留 rc.5 peers/engines/CI 支持范围，安全升级与 P1 原生依赖仍外部阻塞。

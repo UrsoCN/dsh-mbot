@@ -67,8 +67,8 @@ flock /home/u/code/open_source/dsh-mbot/.issueq/validation.lock \
 
 ## 剩余依赖的执行计划
 
-1. 等待 DSH 正式发布包采用满足当前维护者公告的 undici，并复核新的公告、Node 要求与精确传递依赖；不要修改本地 Host 依赖来结算宿主修复。
-2. 等待公开的 Agent/Session 贡献者排除、可交接暂停及无输入 cold wake 契约；逐项核对官方类型、来源权限和持久状态语义，不凭方法名称开放能力。
+1. 优先核验采用修复版 undici 的官方 Host；若尚无，按 [显式受维护 Host 补丁方案](../DESIGN.md#核心架构重构) 固定上游来源、版本和 hash，准备实际宿主修复安装，并验证 HTTP proxy、Node 与精确依赖。该产物须明确标为本仓库维护的安装方案，不宣称原上游 rc.5 已修复，不以开发 override 结算。
+2. 对 Agent/Session 贡献者排除、可交接暂停及无输入 cold wake 的精确缺口，同样准备显式 Host 补丁，实际 runtime、公开类型、exports 与安装资源必须一致；逐项验证来源权限和持久状态语义，不凭同名方法或私有驱动开放能力。
 3. 在符合 Node engines 的隔离 Host 上复跑本验收及 source/tarball/git/web-tarball 的 MBot 完整安装矩阵；接入新契约后再验收多域 sleep/维护/恢复和公开准入。只有通过这些验收才更新 peers、SDK、engines 与 CI，并在另外授权的发布阶段开放域。
 
 漏洞修复升级和 P1 公共域原生依赖目前均有外部阻塞；本次完成的是证据与可复跑核验，不代表上游修复或域激活已交付。
