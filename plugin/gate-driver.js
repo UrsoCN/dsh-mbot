@@ -1,6 +1,6 @@
 import { archiveJournalPath } from '../core/maintenance/archive.js'
 import { parkAgentMessages } from './dsh-adapter/agents.js'
-// Agent-owned gate driver & ABI migration layer.
+// Agent-owned gate driver. Code/ABI upgrades require drain + Host restart.
 // Gates outlive Runtime module reloads via the shared Agent-keyed cell registry.
 import { botSections, reconcileContext, turnContext, domainPresentation, maskForeignDomainContexts, validateDomainStep, validateDomainSurface } from './dsh-adapter/prompt.js'
 import { operationalSource } from './messages.js'
@@ -42,16 +42,16 @@ export function requireState(cell, { allowMaintenance = false } = {}) {
 
 export function installGates(agent, cell) {
   const ctx = agent.ctx
-  const upgrade = cell.schemaVersion === 1 && cell.installed === true && cell.driver?.schemaVersion === 1
-    && (!cell.state || cell.state.runtime.closed)
-  if ((cell.schemaVersion !== gateSchemaVersion && !upgrade) || cell.disposed
-    || cell.schemaVersion === 2 && cell.installed && !cell.hasLlmGate) throw new Error('Managed Agent gate ABI is incompatible or disposed')
+  if (cell.schemaVersion !== gateSchemaVersion || cell.disposed
+    || cell.installed && (!cell.hasLlmGate || cell.driver?.schemaVersion !== gateSchemaVersion)) {
+    throw new Error('Managed Agent gate ABI is incompatible or disposed; drain with the original Runtime and restart the Host')
+  }
   const installed = cell.installed === true
   const driver = { schemaVersion: gateSchemaVersion }
   const registrations = []
   const on = (name, callback, options) => {
     driver[name] = callback
-    if (!installed || upgrade && name === 'llm/stream') registrations.push(() => ctx.on(name, (...args) => cell.driver[name](...args), options))
+    if (!installed) registrations.push(() => ctx.on(name, (...args) => cell.driver[name](...args), options))
   }
   const guard = callback => {
     driver.guard = callback
@@ -94,7 +94,7 @@ export function installGates(agent, cell) {
   }, { prepend: true })
   const layout = botSections({ role: 'chief', soul: '', protocol: '', memory: '', roleMemory: '' })
   const signature = JSON.stringify(layout.map(({ name, required, interpolate }) => ({ name, required, interpolate })))
-  if (installed && cell.sectionSignature !== signature) throw new Error('Managed Agent prompt layout changed without a gate ABI migration')
+  if (installed && cell.sectionSignature !== signature) throw new Error('Managed Agent prompt layout changed; drain with the original Runtime and restart the Host')
   driver.sectionText = order => cell.state?.current?.lease ? botSections(cell.state.current.lease.snapshot, { worker: cell.state.worker === true })[order].text : ''
   driver.turnText = () => turnContext(cell.state?.current)
   if (!installed) {
@@ -193,22 +193,21 @@ export function installGates(agent, cell) {
     const lease = cell.state?.current?.lease
     return lease ? lease.redactResult(decision) : decision
   })
-  if (!installed || upgrade) {
+  if (!installed) {
     const disposers = []
-    const oldDriver = cell.driver
     cell.driver = driver
     try {
       for (const register of registrations) disposers.push(register())
-      if (!installed) ctx.effect(() => () => { cell.state = undefined; cell.disposed = true })
+      ctx.effect(() => () => { cell.state = undefined; cell.disposed = true })
       cell.sectionSignature = signature
       cell.installed = true
       cell.hasLlmGate = true
       cell.schemaVersion = gateSchemaVersion
     } catch (cause) {
       for (const dispose of disposers.reverse()) dispose()
-      cell.driver = upgrade ? oldDriver : undefined
-      if (!upgrade) cells.delete(agent)
-      throw new Error('Cannot register MBot Agent gates; legacy or conflicting providers require a supported reload before adoption', { cause })
+      cell.driver = undefined
+      cells.delete(agent)
+      throw new Error('Cannot register MBot Agent gates; legacy or conflicting providers require the original Runtime to drain and the Host to restart', { cause })
     }
   }
   return driver

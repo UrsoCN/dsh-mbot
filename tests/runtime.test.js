@@ -4816,12 +4816,11 @@ test('different Runtime module adopts the same Agent, refreshes driver code and 
   assert.equal(ctx.agents.list().length, 1)
 })
 
-test('a closed shared ABI 1 gate gains one compaction gate while keeping the same native Agent', { timeout: 30000 }, async t => {
+test('a closed shared ABI 1 gate refuses in-place adoption and retains its closed gate and native Inbox', { timeout: 30000 }, async t => {
   const { ctx, bot, handle, owner, requests } = await app(t, options => response(options.purpose === summaryPurpose
     ? '{"items":[]}' : 'reference report '.repeat(1500)), { compaction: true })
   await handle.dispose(); await owner.dispose()
-  // Emulate the prior shared gate contract without LLM middleware. The
-  // data bridge stays current; this tests the supported Agent gate migration.
+  // Emulate the prior shared gate without LLM middleware, preserving its marker.
   const legacy = await replacementRuntime(source => {
     const start = source.indexOf("  on('llm/stream'"), end = source.indexOf('  const layout =', start)
     assert.ok(start >= 0 && end > start)
@@ -4837,14 +4836,17 @@ test('a closed shared ABI 1 gate gains one compaction gate while keeping the sam
   await settle(ctx, agent)
   assert.equal(runtimeCells.get(agent).schemaVersion, 1)
   await oldOwner.dispose()
-  await ctx.plugin(runtime)
-  await ctx.mbotRuntime.attach(agent, { botId: bot.botId })
-  assert.equal(runtimeCells.get(agent).schemaVersion, 2)
-  assert.equal(runtimeCells.get(agent).hasLlmGate, true)
-  agent.followup(message('compact: after ABI upgrade'))
-  await settle(ctx, agent)
-  assert.equal((await ctx.mbotRuntime.checkpoint(agent)).compactions[0].status, 'completed')
-  assert.equal(requests.filter(request => request.purpose === summaryPurpose).length, 1)
+  const cell = runtimeCells.get(agent), driver = cell.driver, signature = cell.sectionSignature
+  const replacementOwner = ctx.plugin(runtime); await replacementOwner
+  await assert.rejects(ctx.mbotRuntime.attach(agent, { botId: bot.botId }), /restart the Host/u)
+  await replacementOwner.dispose()
+  assert.equal(runtimeCells.get(agent), cell)
+  assert.equal(cell.schemaVersion, 1); assert.equal(cell.driver, driver); assert.equal(cell.sectionSignature, signature)
+  assert.equal(cell.state, undefined)
+  const parked = message('Retain input until the original Host is restarted.')
+  agent.followup(parked); await agent.whenIdle()
+  assert.deepEqual(agent.inbox.nextTurn, [parked])
+  assert.equal(requests.length, 1)
   assert.equal(ctx.agents.get(agent.id), agent)
 })
 
@@ -6075,6 +6077,111 @@ async function compareFrozenTurnReaders(t, ctx, agent, requestId, conversation) 
   assert.equal(JSON.stringify(await ctx.sessionQuery.readSession(agent.id)), before)
   assert.equal(git(workspace, 'rev-parse', 'HEAD'), head); assert.equal(git(workspace, 'status', '--porcelain'), status)
 }
+
+test('graceful Host drain then real process restart retains Inbox and verifies old checkpoint reply and compaction', { timeout: 60000 }, async t => {
+  const storage = join(root, `drain-native-${++sequence}`)
+  const f = await app(t, request => {
+    if (request.purpose === summaryPurpose) {
+      const sources = JSON.parse(request.messages.at(-1).content[0].text)
+      return response(JSON.stringify({ items: [{ text: 'Preserved prior owner request.', sourceEventSeqs: sources[0].sourceEventSeqs }] }))
+    }
+    return response('Audited before the Host restart. '.repeat(800))
+  }, { main: true, persistence: true, sessionRoot: storage, compaction: true })
+  const { ctx, ws, agent } = f
+  await mainMailbox(ctx, agent).send({ requestId: 'before-drain', text: 'Keep this historical owner request. '.repeat(400) })
+  await settle(ctx, agent)
+  assert.equal((await ctx.mbotRuntime.compact(agent)).compacted, true)
+  const checkpoint = await ctx.mbotRuntime.checkpoint(agent)
+  const compactions = [...ctx.mbotRuntime.states.get(agent).compactionCatalog.values()]
+  assert.equal(compactions.at(-1).status, 'completed')
+  const reply = (await mainMailbox(ctx, agent).receipt('before-drain')).result.reply
+  await compareFrozenTurnReaders(t, ctx, agent, 'before-drain')
+  const baseline = git(ws, 'rev-parse', 'HEAD')
+  const configPath = join(root, `drain-config-${++sequence}.json`)
+  const config = { workspace: ws, registry: ctx.mbot.registry(), sessionId: agent.id, route: privateRoute }
+  await writeFile(configPath, JSON.stringify(config))
+  await f.owner.dispose(); await ctx.sessions.flush(agent.session); await f.handle.dispose()
+  function processHost(mode) {
+    const child = spawn(process.execPath, [fileURLToPath(new URL('./drain-restart-host.mjs', import.meta.url)), mode, configPath, storage,
+      ...(process.env.MBOT_DRAIN_PACKAGE_ROOT ? [process.env.MBOT_DRAIN_PACKAGE_ROOT] : [])],
+      { stdio: ['pipe', 'pipe', 'pipe'] })
+    let stdout = '', stderr = '', failure
+    const stages = new Map(), waiting = new Map()
+    const exited = new Promise((resolve, reject) => {
+      child.once('error', reject)
+      child.once('exit', (code, signal) => {
+        if (code === 0 && !signal) resolve()
+        else {
+          failure = new Error(`Drain Host ${mode} exited ${code}/${signal}: ${stderr}`)
+          for (const waiter of waiting.values()) waiter.reject(failure)
+          reject(failure)
+        }
+      })
+    })
+    exited.catch(() => {})
+    child.stderr.on('data', chunk => { stderr += chunk })
+    child.stdout.on('data', chunk => {
+      stdout += chunk
+      let end
+      while ((end = stdout.indexOf('\n')) >= 0) {
+        const line = stdout.slice(0, end); stdout = stdout.slice(end + 1)
+        if (!line.startsWith('{"stage":')) continue
+        const event = JSON.parse(line)
+        stages.set(event.stage, event); waiting.get(event.stage)?.resolve(event)
+      }
+    })
+    const timer = setTimeout(() => child.kill('SIGKILL'), 25000)
+    child.once('exit', () => clearTimeout(timer))
+    t.after(() => { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') })
+    return { child, exited, stage: name => {
+      if (failure) return Promise.reject(failure)
+      if (stages.has(name)) return Promise.resolve(stages.get(name))
+      const waiter = Promise.withResolvers(); waiting.set(name, waiter); return waiter.promise
+    } }
+  }
+  const old = processHost('drain')
+  const restored = await old.stage('RESTORED')
+  assert.deepEqual(restored.checkpoint, checkpoint); assert.deepEqual(restored.reply, reply)
+  assert.deepEqual(restored.compactions, compactions)
+  assert.equal(restored.requests, 0)
+  await old.stage('DRAIN_READY')
+  old.child.stdin.write('CLOSE\n')
+  const blocked = await old.stage('DRAIN_BLOCKED')
+  assert.equal(blocked.closed, false)
+  assert.equal(blocked.pending.length, 2)
+  assert.equal(git(ws, 'rev-parse', 'HEAD'), baseline)
+  assert.equal(await readFile(join(ws, '.mbot/runs/active-turn.json'), 'utf8').then(text => JSON.parse(text).phase), 'active')
+  old.child.stdin.write('RELEASE\n')
+  const drained = await old.stage('DRAIN_DONE'); await old.exited
+  await assert.rejects(readFile(`/proc/${drained.pid}/stat`), { code: 'ENOENT' })
+  assert.equal(drained.closed, true); assert.equal(drained.requests, 1)
+  assert.deepEqual(drained.pending, blocked.pending)
+  assert.deepEqual(drained.reply, reply)
+  assert.equal(git(ws, 'rev-list', '--count', `${baseline}..HEAD`), '1')
+  await assert.rejects(readFile(join(ws, '.mbot/runs/active-turn.json')), { code: 'ENOENT' })
+  assert.match(await readFile(join(ws, 'inbox/drain-writer.md'), 'utf8'), /Late known writer/u)
+  config.prefixCount = drained.eventCount; await writeFile(configPath, JSON.stringify(config))
+  const next = processHost('resume'), resumed = await next.stage('RESTORED')
+  assert.notEqual(resumed.pid, drained.pid); assert.equal(resumed.sessionId, agent.id)
+  assert.equal(resumed.prefixHash, drained.eventHash)
+  assert.deepEqual(resumed.pending, drained.pending)
+  assert.deepEqual(resumed.checkpoint, drained.checkpoint); assert.deepEqual(resumed.reply, reply)
+  assert.deepEqual(resumed.compactions, drained.compactions)
+  assert.equal(resumed.requests, 0, 'Restart must not manufacture a wake or model execution')
+  const restartHead = git(ws, 'rev-parse', 'HEAD')
+  next.child.stdin.write('RUN\n')
+  const continued = await next.stage('CONTINUED'); await next.exited
+  assert.equal(continued.sessionId, agent.id); assert.equal(continued.pending.length, 0)
+  assert.equal(continued.requests, 3)
+  assert.deepEqual(continued.reply, reply)
+  assert.equal(git(ws, 'rev-list', '--count', `${restartHead}..HEAD`), '3')
+  assert.equal(git(ws, 'status', '--porcelain'), '')
+  t.diagnostic(JSON.stringify({ mode: process.env.MBOT_DRAIN_PACKAGE_ROOT ? 'tarball' : 'source', oldPid: drained.pid, newPid: resumed.pid,
+    oldExited: true, sessionId: resumed.sessionId, inboxCount: drained.pending.length, inboxHash: contextHash(drained.pending),
+    nativePrefixHash: resumed.prefixHash, checkpointHash: contextHash(resumed.checkpoint), replyId: reply.replyId,
+    compactionCount: resumed.compactions.length, replayModelCalls: resumed.requests, drainAudits: 1, continuedAudits: 3 }))
+})
+
 
 test('isolated historical private readers match archived checkpoint reply and compaction proofs', { timeout: 30000 }, async t => {
   const f = await app(t, request => {

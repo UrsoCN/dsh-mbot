@@ -2,7 +2,7 @@
 
 > 状态：**历史跨 ABI HMR 文档（已归档）**。核心重构后停止扩展跨 ABI 原位热重载，推荐代码更新路径为优雅 drain → Host 重启 → 沿原 Session/Inbox 续用；现行恢复与关闭边界见 [Runtime 恢复](../runtime-recovery.md) 与 [核心架构重构方案](../core-refactor-plan.md)。
 
-> 2026-12-07 续跑阶段仍保留 ABI 1→2 原位升级分支。原运行超时及流断连不能证明 drain/退出/重启成功；须在本次源码与 tarball 实际验收后再删除。下文保留 rc.1 的历史说明。
+> 2026-12-07 开发分支在本次真实源码/tarball Host drain、旧 PID 退出与新 PID 同 Session/Inbox/历史证明恢复验收后删除 ABI 1→2 原位升级；旧 ABI 拒绝闸门及同 ABI 关闭重装仍保留。原超时/断连运行不作为本次证明。下文保留 rc.1 历史实现与验收，现行更新路径见 [Runtime 恢复](../runtime-recovery.md#代码更新与重启)。
 
 当前基线 `0.2.0-rc.1`。主 Session 保持同一 Bot ID、Agent 对象和原生日志。代码重载不能让旧闸门继续拦住新 Runtime，也不能通过新 Session 或清除错误绕过未完成审计。主 Session 的上下文归属见 [Session Runtime](../session-runtime.md)，恢复证明见 [Runtime 恢复](../runtime-recovery.md)。
 

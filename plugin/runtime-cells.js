@@ -6,6 +6,6 @@ if (registry === undefined) {
   registry = Object.freeze({ schemaVersion: 1, cells: new WeakMap() })
   Object.defineProperty(globalThis, key, { value: registry, configurable: false, enumerable: false, writable: false })
 }
-if (registry.schemaVersion !== 1 || !(registry.cells instanceof WeakMap)) throw new Error('Unsupported MBot Agent gate registry; preserve existing owners and reload a compatible Runtime')
+if (registry.schemaVersion !== 1 || !(registry.cells instanceof WeakMap)) throw new Error('Unsupported MBot Agent gate registry; preserve existing owners; drain with the original Runtime and restart the Host')
 export const runtimeCells = registry.cells
 export const gateSchemaVersion = 2

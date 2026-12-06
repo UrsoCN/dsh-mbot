@@ -28,17 +28,32 @@ botctl runtime --profile web --bot <稳定 bot-UUID>
 
 任何未结算 `active-turn.json` 都阻止新回合，无论其版本是否已知；不会将旧文件转换为新写入契约。恢复仍核对原 private ledger/header/快照和 Git/原生证明，改变版本不能跳过核验，失败保留原现场。升级前用原支持版本完成 `/mbot recover`，确认 journal 清除及 Session flush，再 drain 并重启 Host。
 
-统一 turn/Worker/维护 journal 仍未交付。虽然旧 Shell 模型/事务实现已删除，`bin/botctl` 在没有代理端点时仍可沿 `core/transaction/botctl-exec.js` 验证旧 permit 并执行受锁数据调用；这些活跃旧写者尚不能视为已下线。当前 Node 数据/Agent 事务仍实际写 v2–v6，compact/Dreaming 的 maintenance journal v1/v2 与 sleep v1/v3 也有独立原生与 Git 提交阶段；[Bash 范围 SDK 缺口](native-runtime.md#bash-写者归属的-sdk-依赖)及扫描器清理继续暂缓。下一阶段须先固定各生命周期允许的 policy/阶段组合、逐一替换上述写入与恢复调用者、验证统一提交意图/flush/结算，再启用新 codec；历史 reader 保留为单独分派，不扩展未知写者、缺失日志或 reserved 域准入。
+统一 turn/Worker/维护 journal 仍未交付。虽然旧 Shell 模型/事务实现已删除，`bin/botctl` 在没有代理端点时仍可沿 `core/transaction/botctl-exec.js` 验证旧 permit 并执行受锁数据调用；这些活跃旧写者尚不能视为已下线。当前 Node 数据/Agent 事务仍实际写 v2–v6，compact/Dreaming 的 maintenance journal v1/v2 与 sleep v1/v3 也有独立原生与 Git 提交阶段；[Bash 范围 SDK 缺口](native-runtime.md#bash-写者归属的-sdk-依赖)及扫描器清理继续暂缓。独立 `unified-journal` 任务须先固定各生命周期允许的 policy/阶段组合、逐一替换上述写入与恢复调用者、验证统一提交意图/flush/结算，再启用新 codec；历史 reader 保留为单独分派，不扩展未知写者、缺失日志或 reserved 域准入。
 
 历史 context reader 本身不静态加载 DSH SDK；Host 将官方 `foldSurface` 显式传给 `contextEvidence`，独立 Node 维护 helper 的原生 cut 认证仍沿 `native-context`/`dsh-adapter/storage` 的官方 SDK 定位器读取。类型、四项核心专项（含禁止任何 DSH 静态导入的 helper 检查）、域 v4/v5/v6 冻结 reader 对照及活动 journal v1–v7 改版本拒绝专项已在本次 Node 24.9.0 下通过。日志：`/tmp/mbot-core-handoff-ee66699f-types.log`、`/tmp/mbot-core-handoff-ee66699f-core.log`、`/tmp/mbot-core-handoff-ee66699f-reader.log`。
 
 ## 代码更新与重启
 
-当前 gate ABI 2 的既有 ABI 1→2 原位升级分支仍保留；真实 drain/进程退出/新 PID/同 Session 与 Inbox、checkpoint/reply/compaction 验收完成前不删除。代码更新的目标路径为 drain 后重启，停止为跨 ABI HMR 添加能力。
+开发分支只安装 gate ABI 2，在本次真实源码/tarball drain/退出/重启验收后删除 ABI 1→2 原位升级。不匹配的 cell/driver、缺失 LLM 闸门或变化的 prompt 布局均拒绝接管，保留旧所有者、关闭闸门与 Inbox，提示用原 Runtime drain 后重启 Host。共享 Agent-keyed registry 与同 ABI 关闭重装仍保证单次 effects 和配置重组，不扩展跨 ABI HMR；没有共享 marker 的旧闸门继续拒绝。
 
 顺序是先用原支持版本结算未完成 journal，再停止业务准入，等待 Agent/Worker/已接受代理调用/已登记子进程、审计和所有原生 flush 完成，最后退出旧 Host、更新代码并用原主 Session ID resolve/resume。drain 失败不能当作干净交接，Bash 未知范围仍按原恢复边界拒绝。重启不创建替代 Session，不清 Inbox 或历史，不制造唤醒消息；当前 SDK 在显式新输入后才驱动保留的队列，独立 cold wake 的缺口仍见 [睡眠模块](sleep-wake.md#原生生命周期依赖)。
 
-本次续跑先交付历史 reader 隔离。此前运行超时且日志流断连，旧检查不作为本次源码通过证据。真实 Host 重启、源码/tarball 调用与 ABI 分支删除另行验收。历史 reader 对照以校验归档 hash 的源码 `027551e` 为参考，只读取私人及域 v4/v5/v6 checkpoint/reply 与活动摘要证明，不激活旧 Host 或写原生日志/Git。
+`tests/drain-restart-host.mjs` 使用固定 rc.5 的真实 Cordis/AgentLoop/Session 持久层与本地模型，先由旧 Host 恢复已审计的私人 Session，运行已声明工具并排队两条原生输入；关闭立即停止准入，但必须等工具取消后的晚到写入、单次 Git 审计、journal 清除和 Session flush。父进程确认原 PID 已退出且 `/proc/<pid>/stat` 消失后，才启动新 PID，恢复同 Session 和两条 Inbox 完整对象（含 UTF-8/换行/空格）、原生有序事件前缀、checkpoint、reply 和 compaction catalog。重启本身零模型调用，显式新输入后原队列三条消息各自单次消费/审计。这里用真实进程退出，不将会丢弃 Inbox 的 `AgentHandle.dispose()` 当冷重启。
+
+源码和 npm pack tarball 的上述真实子进程调用均在删除 ABI 分支前通过：`/tmp/mbot-core-handoff-ee66699f-drain-source.log`、`/tmp/mbot-core-handoff-ee66699f-drain-tarball.log`。每次记录 old/new PID、Session、Inbox/hash、原生 prefix/hash、checkpoint/hash、reply ID、摘要数量和审计次数。删除后八项 gate/同 ABI 重装/Worker 恢复/冻结 reader/真实重启专项通过（`/tmp/mbot-core-handoff-ee66699f-gates.log`）；私人摘要 reader 对照也通过（`/tmp/mbot-core-handoff-ee66699f-private-reader.log`）。冻结 reader 对照校验源码 `027551e` 归档 hash，验证私人及域 v4/v5/v6 checkpoint/reply/活动摘要，参考 reader 不激活旧 Host 或写原生日志/Git。此前超时及流断连不作为本次通过证据。
+
+最终 Node 24.9.0 `npm test` 通过：404 项 Node 测试中 403 通过、1 项真实 API 跳过，Bash 64/64（`/tmp/mbot-core-handoff-ee66699f-full.log`）。Runtime 与 MBot Host 服务都关闭后，源码及 tarball 的真实进程交接复验各 1/1 通过，包含 UTF-8/换行/空格 Inbox；日志为 `/tmp/mbot-core-handoff-ee66699f-final-drain-source.log` 与 `/tmp/mbot-core-handoff-ee66699f-final-drain-tarball.log`。最终实际 tarball 中 151 个 core/plugin/bin 运行与类型资源和当前源码逐字节一致；测试包位于 `/tmp/mbot-handoff-final-pack.5wPjja`，SHA-256 为 `ac2e97a56892459ca4dfc3b6285da978aa17a27804de5a3fc5b2550185904bfe`。四类 source/tarball/Git/Web tarball 安装/激活/原生工具及维护/卸载全部通过（`/tmp/mbot-core-handoff-ee66699f-install.log`，产物 `/tmp/mbot-plugin-install.zSXDme`）。所有原生/恢复/安装验证共用 `.issueq/validation.lock` 串行；模型为隔离本地 scripted adapter，没有真实 profile、GUI 或 R5 验收。
+
+复跑 reader/gate/交接专项：
+
+```bash
+flock /home/u/code/open_source/dsh-mbot/.issueq/validation.lock \
+  node --test --test-concurrency=1 \
+  --test-name-pattern="graceful Host drain|isolated historical|a closed shared ABI 1" \
+  tests/runtime.test.js
+```
+
+设置 `MBOT_DRAIN_PACKAGE_ROOT` 为已解包的测试 tarball 根目录，可让同一交接夹具的旧/新 Host 从实际包加载模块；该目录的依赖须由隔离安装或测试 SDK 提供。默认从源码运行。生产更新仍按上面的原版本恢复 → drain → 退出 → 新版本同 Session resolve/resume 步骤执行。
 
 ## 写者与原生事件证明
 

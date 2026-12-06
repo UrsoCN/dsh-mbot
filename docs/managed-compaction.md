@@ -34,7 +34,7 @@ Web profile 可能关闭根层 compaction 后端。受管理 Agent 没有继承�
 
 已注销 Bot 没有活动 Runtime 状态；其恢复从原生日志和可达 Git 审计重建摘要索引，仍核对原生 surface fold 与知识/Worker 证明，不把它重新加入业务路由。重复摘要的来源不会因注销丢失，也不借恢复重开旧 Session。
 
-Agent 的共享 gate ABI 升为 2。已关闭且带共享 registry 的 ABI 1 Runtime 可以在原 Agent 上安装一次新的 LLM 闸门；首次/升级注册失败只回滚自己的 effects。没有共享 marker 的旧闸门仍不在支持范围内。
+Agent 的共享 gate ABI 为 2。开发分支在真实源码/tarball 重启交接验收后删除 ABI 1→2 原位升级；ABI、driver 或 LLM 闸门不匹配时保留原闸门并拒绝接管，须由原 Runtime 恢复/drain 后重启 Host。首次注册失败仍只回滚自己的 effects；同 ABI 关闭/重装保留单次注册与拒绝准入，见 [代码更新与重启](runtime-recovery.md#代码更新与重启)。
 
 ## 手动维护闭环与旧摘要退役
 
