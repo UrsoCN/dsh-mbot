@@ -127,3 +127,14 @@ GUI 夹具在 Host 启动前逐文件比较安装后的 core/plugin/bin/lib/temp
 旧完整日志 `/tmp/mbot-p2-gui-964-full.log` 的 Node 420 项为 417 通过、2 失败（孤立 writer 的 write-tree 子项及父项）、1 真实 API 跳过；Bash 与四安装没有完成。夹具在已打开的 `/proc/<pid>/stat` 读取过程中遇 ESRCH，原先只接受 ENOENT，直接终止了该测试。此续接仅修测试：在持锁期间捕获 Git writer 的 PID/startTime；读取 ENOENT/ESRCH 后必须由同 PID 的 signal-0 probe 确认 ESRCH，或随后读到同身份的 kernel zombie，才能继续。活 PID 继续等待，身份变化、格式损坏和权限不明拒绝。确定性分支验证覆盖 ESRCH/live/zombie/PID 复用和不可读取；真实 write-tree/update-ref 仍先要求公开恢复返回 lock busy，并比较 HEAD、tracked diff、index、状态及 maintenance journal 原字节，最终要求干净工作树和 journal 闭合。没有修改生产扫描器或其他 worktree 的证据 helper。
 
 该修复先阶段提交，再通过共享 `validation.lock` 运行孤立 writer 专项、完整 `npm test` 和四安装；结果与最终源/包字节绑定另行追加。此前已通过的 Chromium/18 项原生摘要证据仍保留原范围，只有最终产品字节一致才复用，不作为真实 API 评测。
+
+退出检测阶段提交 `df486704f9d8e09e174c63babdd90c12b884a34d`；四安装字节核验提交 `b504e7c0786b93cb31ee78a22fa69c5a9fb4a0f7`。后者在每类安装卸载前逐一比较 source 与实际安装的 core/plugin/bin/lib/templates、package/patch，生成 `<mode>.package-evidence.json`，包含源提交、逐文件 SHA-256、完整产品清单 hash 与本次 tarball hash。
+
+| 续接验证 | 实际结果与证据 |
+|---|---|
+| 孤立 writer 专项 | 4/4，退出码 0；确定性退出检测及真实 write-tree/update-ref 锁忙拒绝、退出后恢复；`/tmp/mbot-p2-gui-b9bc-target.log` |
+| 完整 `npm test` | 在 `b504e7c` 上退出码 0；Node 421 项，420 通过、1 真实 API 跳过、0 失败/取消；Bash 64/64（16 数据、15 Runtime、11 Dreaming、8 调度、14 ops）；`/tmp/mbot-p2-gui-b9bc-full.log` |
+| 类型、语法、模块链接、diff | 通过；`/tmp/mbot-p2-gui-b9bc-types.log`，32 个模块文件链接已核对 |
+| 既有 Chromium 与最终产品绑定 | 171 个产品文件、GUI fixture/harness 逐字节一致，原 GUI tarball hash 一致；产品 hash 仍为 `2642e6f57c41e08a4926e73087b08810a3dc5112e7f38e4815046428a39f8841`；当前未发现原 GUI 夹具浏览器进程。仅按产品未变复用之前五次审计对话和冷日志，不重新运行 Chromium；[机器可读证据](p2-gui-validation.json) |
+
+四安装已通过共享锁排队，待本次实际执行结果后补齐；上表完整回归无需重试，没有放宽任何 `/proc`、锁、原生日志或 Git 恢复条件。

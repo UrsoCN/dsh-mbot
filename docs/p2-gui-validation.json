@@ -1,0 +1,39 @@
+{
+  "sourceCommit": "df486704f9d8e09e174c63babdd90c12b884a34d",
+  "guiSourceCommit": "0233a7d96272175cb3e71da01b412e84c6061e19",
+  "verifiedProductFiles": 171,
+  "productSha256": "2642e6f57c41e08a4926e73087b08810a3dc5112e7f38e4815046428a39f8841",
+  "guiTarballSha256": "1cf53dadd4c1517fdc0afb7668ef727c2386dea659ddc972624b1359c31e7750",
+  "fixtureSha256": "5e42576448cceb767f7c9815a0470bd88202827ec33b9efaf13b1576837b751d",
+  "guiHarnessSha256": "93d37c7834773a89423f430adae47e5da125282b324b24cf4724c430653d9d85",
+  "guiBrowserPids": [],
+  "guiProductUnchanged": true,
+  "verificationCommit": "b504e7c0786b93cb31ee78a22fa69c5a9fb4a0f7",
+  "preservedSourceCommit": "e70fd367abb2e4652f1dade40e2d13120456e379",
+  "runId": "RUN-b9bc2a20",
+  "checks": {
+    "orphanedWriter": {
+      "log": "/tmp/mbot-p2-gui-b9bc-target.log",
+      "sha256": "e45bea7515a34a803b4f53682d324221b1ab52dfaf33d9d1f62a9fcbdced7d7d",
+      "exitCode": 0,
+      "tests": 4,
+      "passed": 4,
+      "failed": 0
+    },
+    "fullRegression": {
+      "log": "/tmp/mbot-p2-gui-b9bc-full.log",
+      "sha256": "b4cecdfe2ddc76809cdb9516d087b23b69303c356450f05689fbed7feb5d8c67",
+      "exitCode": 0,
+      "nodeTests": 421,
+      "nodePassed": 420,
+      "nodeFailed": 0,
+      "nodeSkipped": 1,
+      "bashPassed": 64
+    },
+    "types": {
+      "log": "/tmp/mbot-p2-gui-b9bc-types.log",
+      "sha256": "073ad974df3c68a5b2ff68b4f754c905ea5d0a891db08ad888c46f8c0e003b48",
+      "exitCode": 0
+    }
+  }
+}
