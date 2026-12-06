@@ -1,0 +1,16 @@
+{
+  "name": "mbot-maintained-host-rc5-security",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.9.0"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-http-proxy": "file:artifacts/dsh-http-proxy-0.2.2-rc.5-mbot-security.1.tgz",
+    "pnpm": "12.23.0",
+    "@deepseek-ai/dsh-web-fetch-http": "file:artifacts/dsh-web-fetch-http-0.2.2-rc.5-mbot-security.1.tgz",
+    "@deepseek-ai/dsh-experimental-liveshare": "file:artifacts/dsh-experimental-liveshare-0.2.2-rc.5-mbot-security.1.tgz"
+  }
+}

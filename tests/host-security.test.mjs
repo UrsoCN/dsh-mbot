@@ -1,0 +1,64 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
+import { join } from 'node:path'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { here, pins, patch, sha256, json, privateTmpPath } from '../ops/host-security/common.mjs'
+
+test('security layer pins the entire actual Host closure, changes only reviewed dependencies, and removes every old undici', async () => {
+  const original = await json(join(here, 'original-package-lock.json'))
+  const fixed = await json(join(here, 'package-lock.json'))
+  const manifest = await json(join(here, 'package.json'))
+  assert.equal(manifest.overrides, undefined)
+  const changed = new Set(patch.replacements.map(r => 'node_modules/' + r.package))
+  for (const [path, spec] of Object.entries(fixed.packages)) {
+    if (!path) continue
+    assert.ok(spec.integrity.startsWith('sha512-'))
+    assert.ok(!spec.link)
+    if (path.endsWith('/undici')) assert.equal(spec.version, '8.14.1')
+    else if (!changed.has(path)) assert.deepEqual(spec, original.packages[path], path)
+  }
+  for (const replacement of patch.replacements) {
+    const source = pins.packages.find(p => p.name === replacement.package)
+    assert.equal(source.version, '0.2.2-rc.5')
+    assert.equal(original.packages['node_modules/' + replacement.package].integrity, source.integrity)
+    assert.equal(fixed.packages['node_modules/' + replacement.package].resolved, 'file:' + replacement.artifact)
+    assert.equal(pins.sourceFiles[replacement.package]['package.json'], replacement.beforeSha256)
+    assert.equal(replacement.pointer, '/dependencies/undici')
+  }
+  for (const [file, digest] of Object.entries(pins.files)) assert.equal(sha256(await readFile(join(here, file))), digest)
+})
+
+test('preparation refuses existing directories, symlink ancestry and non-tmp paths without invoking npm', async t => {
+  const root = await mkdtemp('/tmp/mbot-host-security-refusal.')
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await assert.rejects(privateTmpPath('/home/mbot-not-authorized'), /fresh \/tmp/u)
+  await mkdir(join(root, 'real'))
+  await symlink(join(root, 'real'), join(root, 'linked'))
+  await assert.rejects(privateTmpPath(join(root, 'linked/new')), /real directories/u)
+  const existing = join(root, 'existing')
+  await mkdir(existing)
+  const command = spawnSync(process.execPath, [join(here, 'prepare.mjs'), '--output', existing], { encoding: 'utf8' })
+  assert.notEqual(command.status, 0)
+  assert.match(command.stderr, /EEXIST/u)
+})
+
+test('canonical repack is independent of extraction umask and permits only the declared JSON edit', async t => {
+  const root = await mkdtemp('/tmp/mbot-host-security-repack.')
+  t.after(() => rm(root, { recursive: true, force: true }))
+  // Independent local fixture tests the actual GNU archive flags. Official tar
+  // hashes, actual source byte comparisons and npm integrity are checked by prepare.
+  const { writeFile, chmod } = await import('node:fs/promises')
+  const outputs = []
+  for (const mode of [0o700, 0o775]) {
+    const path = join(root, String(mode))
+    await mkdir(join(path, 'package'), { recursive: true })
+    await chmod(join(path, 'package'), mode)
+    await writeFile(join(path, 'package/package.json'), '{"dependencies":{"undici":"8.14.1"}}\n')
+    await chmod(join(path, 'package/package.json'), mode === 0o700 ? 0o600 : 0o644)
+    const tar = execFileSync('tar', ['--sort=name', '--mtime=@0', '--owner=0', '--group=0', '--numeric-owner',
+      '--mode=u+rwX,go+rX,go-w', '--format=gnu', '-cf', '-', 'package'], { cwd: path })
+    outputs.push(sha256(tar))
+  }
+  assert.equal(outputs[0], outputs[1])
+})

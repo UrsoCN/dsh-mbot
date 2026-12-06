@@ -28,8 +28,17 @@ const http = JSON.parse(await readFile(httpFile, 'utf8'))
 const httpRequire = createRequire(httpFile)
 const undici = JSON.parse(await readFile(httpRequire.resolve('undici/package.json'), 'utf8'))
 assert.equal(http.version, host.version)
-assert.equal(http.dependencies.undici, audited.undici)
-assert.equal(undici.version, audited.undici)
+let expectedUndici = audited.undici
+let securityLayer
+if (get('--security-layer')) {
+  const { verifyPreparedHost, patch } = await import('../ops/host-security/common.mjs')
+  const verified = await verifyPreparedHost(resolve(get('--security-layer')))
+  assert.equal(verified.hostPackage, host.packageFile, 'Security receipt must belong to the supplied actual Host')
+  expectedUndici = patch.after
+  securityLayer = { id: patch.layerId, prefix: resolve(get('--security-layer')), packages: verified.packages.length }
+}
+assert.equal(http.dependencies.undici, expectedUndici)
+assert.equal(undici.version, expectedUndici)
 assert.ok(npmRequire('semver').satisfies(process.version, undici.engines.node))
 
 const root = get('--output') ? resolve(get('--output')) : await mkdtemp(join(tmpdir(), 'mbot-sdk-compat.'))
@@ -126,7 +135,7 @@ for (const mode of ['warm', 'cold', 'global-preset']) {
 }
 assert.equal(results[1].sessionId, results[0].sessionId)
 assert.deepEqual(results[1].pending, results[0].pending, 'Cold Host must retain the exact original Inbox bytes and identities')
-const report = { checkedAt: new Date().toISOString(), node: process.version, host: host.version,
+const report = { checkedAt: new Date().toISOString(), node: process.version, host: host.version, securityLayer,
   undici: { declared: http.dependencies.undici, installed: undici.version, node: undici.engines.node,
     advisorySnapshot: manifest.checkedAt, affected: manifest.advisories.filter(a => a.affectedVersions.includes(undici.version)).map(a => a.id),
     fixedVersion: manifest.fixedUndici }, sourceEvidence, results }

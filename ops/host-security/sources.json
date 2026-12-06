@@ -1,0 +1,2250 @@
+{
+  "schemaVersion": 1,
+  "checkedAt": "2026-12-06T18:38:56.933761+00:00",
+  "checkDate": "2026-12-07",
+  "officialHostTags": {
+    "next": "0.2.2-rc.5",
+    "latest": "0.2.2-rc.5",
+    "alpha": "0.2.3-alpha.4"
+  },
+  "officialHostProxyVersions": {
+    "0.2.2-rc.5": "8.11.2",
+    "0.2.3-alpha.4": "8.12.4"
+  },
+  "advisorySource": "https://api.github.com/repos/nodejs/undici/security-advisories?per_page=100",
+  "advisorySnapshotSha256": "d7d517bda1d33803e54350d0ab1f93af6a82a7a1db4c06e2cf4c45458d4d9aef",
+  "packages": [
+    {
+      "name": "@deepseek-ai/dsh",
+      "version": "0.2.2-rc.5",
+      "node": ">=24.9.0",
+      "url": "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.2.2-rc.5.tgz",
+      "integrity": "sha512-cNbp12tLYLUTXaVli7zwwMjzmmEVCD1PRldg4oKtXM4+lFYckcaliMS2PU/FoThB4iAN/fKOSID0nrtRZU4Gjw==",
+      "sha256": "67da5a3c458f46cd278e0eec6ad0e3a44e99fd13087c6f11a1b362268900a52c"
+    },
+    {
+      "name": "@deepseek-ai/dsh-http-proxy",
+      "version": "0.2.2-rc.5",
+      "node": null,
+      "url": "https://registry.npmjs.org/@deepseek-ai/dsh-http-proxy/-/dsh-http-proxy-0.2.2-rc.5.tgz",
+      "integrity": "sha512-pp97QIvdjQa27SEliG89miv1Z5pkZkhc+krwzDOSRUTSHgHFt8VWZ/rr7fJr6fhW1sbvKVsesxUTBJ3FOisSLg==",
+      "sha256": "7357b6eddc710e893f7443921075ebb18d2f3f9a3ba055551fd1b9ffe347e8a4"
+    },
+    {
+      "name": "undici",
+      "version": "8.14.1",
+      "node": ">=22.19.0",
+      "url": "https://registry.npmjs.org/undici/-/undici-8.14.1.tgz",
+      "integrity": "sha512-mZ8eZekRw1Cv94xAigmXNwZJqvLz8VSt4w61TYkf61twqjTMog818vNzOIbnnuUeyWE5VrKQHG3607WVwRHEGQ==",
+      "sha256": "9819815615cee4bb63cdab40ae6cc46b5956970c001ba6b27670338de42c1979"
+    },
+    {
+      "name": "pnpm",
+      "version": "12.23.0",
+      "node": ">=18",
+      "url": "https://registry.npmjs.org/pnpm/-/pnpm-12.23.0.tgz",
+      "integrity": "sha512-AtqU/68TP0YHQyKv5VL5DUC19xriWa77zNrMUIWx1hfpjWXgEx9XSLm2dEWXjuUFXX1ZpHPx7vDVBIVP781ZdQ==",
+      "sha256": "6501a897dcfe072e8df2957c94c46f27f71901b28f2e02a167f91e0ac7905859"
+    },
+    {
+      "name": "@deepseek-ai/dsh-web-fetch-http",
+      "version": "0.2.2-rc.5",
+      "node": null,
+      "url": "https://registry.npmjs.org/@deepseek-ai/dsh-web-fetch-http/-/dsh-web-fetch-http-0.2.2-rc.5.tgz",
+      "integrity": "sha512-mesbGo5CFaJJGDs/MuTsqI4G8W5GsiauCe62i/+tm+B01xiC4uxDdDM6cfWXBKT3qZf54QTD3iepH2ayFgjzUg==",
+      "sha256": "ed959a8170752bb947822afa9f662501b5e1cefcda207c84d1c5b5ea70b28686"
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-liveshare",
+      "version": "0.2.2-rc.5",
+      "node": null,
+      "url": "https://registry.npmjs.org/@deepseek-ai/dsh-experimental-liveshare/-/dsh-experimental-liveshare-0.2.2-rc.5.tgz",
+      "integrity": "sha512-uobz4nRQs2f5E7hfJQyLfrz6BWKxeaxzHWjP40l2w/xy/3q3zfpz41WkoRhDNx8lS4C/EWCmFQ79a8db9A90uA==",
+      "sha256": "43b627991b843362d72ef655a5cb898da7a26aef82e5f4ed1a2176d7938e5e92"
+    }
+  ],
+  "advisories": [
+    {
+      "id": "GHSA-qfv9-2fjm-5p4m",
+      "cve": "CVE-2026-144348",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-qfv9-2fjm-5p4m",
+      "publishedAt": "2026-12-04T18:11:20Z",
+      "summary": "undici vulnerable to proxy credential disclosure via a shared ProxyAgent headers object",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 5.16.0, < 6.29.2",
+          "patched_versions": "6.29.2",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.0.0, < 7.30.4",
+          "patched_versions": "7.30.4",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.14.1",
+          "patched_versions": "8.14.1",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-fgj4-8x8v-fqhm",
+      "cve": "CVE-2026-141996",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-fgj4-8x8v-fqhm",
+      "publishedAt": "2026-12-04T18:11:45Z",
+      "summary": "undici vulnerable to TLS certificate validation bypass via servername reused on cross-origin redirects",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.14.1",
+          "patched_versions": "8.14.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.0.0, < 7.30.4",
+          "patched_versions": "7.30.4",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 6.8.0, < 6.29.2",
+          "patched_versions": "6.29.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-h5rf-4xrf-76mc",
+      "cve": "CVE-2026-141997",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-h5rf-4xrf-76mc",
+      "publishedAt": "2026-12-04T18:12:12Z",
+      "summary": "undici vulnerable to Denial of Service via reachable assertion in the HTTP/1.1 response parser",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.26.0, < 7.30.4",
+          "patched_versions": "7.30.4",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 6.26.0, < 6.29.2",
+          "patched_versions": "6.29.2",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.3.0, < 8.4.1",
+          "patched_versions": "8.4.1",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-hx5c-5pjj-2548",
+      "cve": "CVE-2026-139839",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-hx5c-5pjj-2548",
+      "publishedAt": "2026-12-04T18:12:24Z",
+      "summary": "undici vulnerable to cross-user cache disclosure via Vary added on background 304 revalidation",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.14.1",
+          "patched_versions": "8.14.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.17.0, < 7.30.4",
+          "patched_versions": "7.30.4",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-4232-7jh5-4qqf",
+      "cve": "CVE-2026-138000",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-4232-7jh5-4qqf",
+      "publishedAt": "2026-12-04T18:12:36Z",
+      "summary": "undici vulnerable to Denial of Service via unhandled exception resuming tuple-array header requests",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.12.0, < 8.14.1",
+          "patched_versions": "8.14.1",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-5p8q-mfqp-v63m",
+      "cve": "CVE-2026-139849",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-5p8q-mfqp-v63m",
+      "publishedAt": "2026-12-04T18:13:05Z",
+      "summary": "undici vulnerable to improper certificate validation via EnvHttpProxyAgent dropping target TLS options",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 6.14.0, < 6.29.2",
+          "patched_versions": "6.29.2",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.0.0, < 7.30.4",
+          "patched_versions": "7.30.4",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.14.1",
+          "patched_versions": "8.14.1",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-mf4q-95qj-5v8f",
+      "cve": "CVE-2026-139829",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-mf4q-95qj-5v8f",
+      "publishedAt": "2026-12-04T18:13:18Z",
+      "summary": "undici vulnerable to Denial of Service via unhandled exception in stream() on request body errors",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.0.0, < 7.30.4",
+          "patched_versions": "7.30.4",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.14.1",
+          "patched_versions": "8.14.1",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-8gc2-q8ww-ghwg",
+      "cve": "CVE-2026-137980",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-8gc2-q8ww-ghwg",
+      "publishedAt": "2026-12-04T18:13:30Z",
+      "summary": "undici vulnerable to Denial of Service via unbounded cache memory from tiny response chunks",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.0.0, < 7.30.4",
+          "patched_versions": "7.30.4",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.14.1",
+          "patched_versions": "8.14.1",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-w33r-f3gw-3gch",
+      "cve": "CVE-2026-137987",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-w33r-f3gw-3gch",
+      "publishedAt": "2026-12-04T18:13:42Z",
+      "summary": "undici vulnerable to Denial of Service via unbounded HTTP/2 reconnection of held requests",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.14.1",
+          "patched_versions": "8.14.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.17.0, < 7.30.4",
+          "patched_versions": "7.30.4",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-g489-q6j6-rh55",
+      "cve": "CVE-2026-139823",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-g489-q6j6-rh55",
+      "publishedAt": "2026-12-04T18:14:15Z",
+      "summary": "undici vulnerable to cache poisoning and cross-host disclosure via a mismatched Host header",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.0.0, < 7.30.4",
+          "patched_versions": "7.30.4",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.14.1",
+          "patched_versions": "8.14.1",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-v75p-g438-v7rr",
+      "cve": "CVE-2026-133890",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-v75p-g438-v7rr",
+      "publishedAt": "2026-12-04T18:14:28Z",
+      "summary": "undici vulnerable to cache poisoning and cross-user disclosure via a protocol-relative redirect path",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.12.2, < 8.14.1",
+          "patched_versions": "8.14.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.30.1, < 7.30.4",
+          "patched_versions": "7.30.4",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-pj2v-wx4q-45vc",
+      "cve": "CVE-2026-135194",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-pj2v-wx4q-45vc",
+      "publishedAt": "2026-12-04T18:14:40Z",
+      "summary": "undici vulnerable to Denial of Service via unhandled error in the dump and retry interceptors",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.29.1, < 7.30.4",
+          "patched_versions": "7.30.4",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.10.2, < 8.14.1",
+          "patched_versions": "8.14.1",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-gc94-vjfp-fm7x",
+      "cve": "CVE-2026-132045",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-gc94-vjfp-fm7x",
+      "publishedAt": "2026-12-04T18:14:52Z",
+      "summary": "undici vulnerable to Denial of Service via quadratic Cache-Control and Vary header parsing",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.29.0, < 7.30.4",
+          "patched_versions": "7.30.4",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.9.0, < 8.14.1",
+          "patched_versions": "8.14.1",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-qpmw-hmf2-3j36",
+      "cve": "CVE-2026-129981",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-qpmw-hmf2-3j36",
+      "publishedAt": "2026-12-04T18:15:05Z",
+      "summary": "undici vulnerable to cross-user cache disclosure via mismatched-ETag 304 revalidation",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.17.0, < 7.30.4",
+          "patched_versions": "7.30.4",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.14.1",
+          "patched_versions": "8.14.1",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-7xg3-fphp-28hg",
+      "cve": "CVE-2026-120474",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-7xg3-fphp-28hg",
+      "publishedAt": "2026-11-05T10:25:43Z",
+      "summary": "undici vulnerable to cross-user cache disclosure via same-origin redirect",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.0.0, < 7.30.2",
+          "patched_versions": "7.30.2",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.12.4",
+          "patched_versions": "8.12.4",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-3g9m-rv3r-w5w2",
+      "cve": "CVE-2026-120222",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-3g9m-rv3r-w5w2",
+      "publishedAt": "2026-11-05T10:26:09Z",
+      "summary": "undici vulnerable to Denial of Service via unhandled exception in cache-interceptor response replay",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.0.0, < 7.30.2",
+          "patched_versions": "7.30.2",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.12.4",
+          "patched_versions": "8.12.4",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-5rm8-gv32-r954",
+      "cve": "CVE-2026-116630",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-5rm8-gv32-r954",
+      "publishedAt": "2026-11-05T10:28:24Z",
+      "summary": "undici vulnerable to cross-user information disclosure via cross-origin redirect revalidation",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.0.0, < 7.30.2",
+          "patched_versions": "7.30.2",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.12.4",
+          "patched_versions": "8.12.4",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-9v6h-8rgp-m69f",
+      "cve": "CVE-2026-120415",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-9v6h-8rgp-m69f",
+      "publishedAt": "2026-11-05T10:28:01Z",
+      "summary": "undici vulnerable to cross-origin credential disclosure via array-of-tuples headers bypassing redirect stripping",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.0.0, < 7.30.2",
+          "patched_versions": "7.30.2",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.12.4",
+          "patched_versions": "8.12.4",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-r4pc-4jcp-7pqc",
+      "cve": "CVE-2026-120423",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-r4pc-4jcp-7pqc",
+      "publishedAt": "2026-11-05T10:27:40Z",
+      "summary": "undici vulnerable to Subresource Integrity bypass via whitespace in integrity metadata",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.15.0, < 7.30.2",
+          "patched_versions": "7.30.2",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.12.4",
+          "patched_versions": "8.12.4",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-mqg3-3v4r-cm32",
+      "cve": "CVE-2026-116592",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-mqg3-3v4r-cm32",
+      "publishedAt": "2026-11-05T10:27:17Z",
+      "summary": "undici vulnerable to cache poisoning and cross-user disclosure via intermediate redirect hops",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.30.1, < 7.30.2",
+          "patched_versions": "7.30.2",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.12.2, < 8.12.4",
+          "patched_versions": "8.12.4",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-xjj6-f33q-929c",
+      "cve": "CVE-2026-109869",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-xjj6-f33q-929c",
+      "publishedAt": "2026-10-15T16:01:26Z",
+      "summary": "undici vulnerable to Denial of Service via unhandled error on excessive content-encodings",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 6.23.0, < 6.29.1",
+          "patched_versions": "6.29.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.18.0, < 7.30.1",
+          "patched_versions": "7.30.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.12.2",
+          "patched_versions": "8.12.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-4qv8-2p9j-2685",
+      "cve": "CVE-2026-109924",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-4qv8-2p9j-2685",
+      "publishedAt": "2026-10-15T16:01:04Z",
+      "summary": "undici vulnerable to Denial of Service via unbounded memory in the EventSource parser",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 6.5.0, < 6.29.1",
+          "patched_versions": "6.29.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.0.0, < 7.30.1",
+          "patched_versions": "7.30.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.12.2",
+          "patched_versions": "8.12.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-qq8j-7v2v-3rwp",
+      "cve": "CVE-2026-109855",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-qq8j-7v2v-3rwp",
+      "publishedAt": "2026-10-14T15:48:14Z",
+      "summary": "undici WebSocket client vulnerable to Denial of Service via failed HTTP/2 handshake",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.11.0 < 8.11.2",
+          "patched_versions": "8.11.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-f72v-6w45-q472",
+      "cve": "CVE-2026-109841",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-f72v-6w45-q472",
+      "publishedAt": "2026-10-15T15:59:40Z",
+      "summary": "undici vulnerable to Subresource Integrity bypass via non-lowercase algorithm tokens",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.15.0, < 7.30.1",
+          "patched_versions": "7.30.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.12.2",
+          "patched_versions": "8.12.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-4w7w-5xrc-9h26",
+      "cve": "CVE-2026-109829",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-4w7w-5xrc-9h26",
+      "publishedAt": "2026-10-15T15:59:22Z",
+      "summary": "undici vulnerable to cache poisoning and cross-user disclosure via cross-origin redirects",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.0.0, < 7.30.1",
+          "patched_versions": "7.30.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.12.2",
+          "patched_versions": "8.12.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-2m5v-pch6-74hx",
+      "cve": "CVE-2026-109383",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-2m5v-pch6-74hx",
+      "publishedAt": "2026-10-15T15:59:05Z",
+      "summary": "undici vulnerable to TLS certificate validation bypass via dropped tls options in Agent",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 4.0.0, < 6.29.1",
+          "patched_versions": "6.29.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.0.0, < 7.30.1",
+          "patched_versions": "7.30.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.12.2",
+          "patched_versions": "8.12.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-qrxm-fqhp-jwvm",
+      "cve": "CVE-2026-87018",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-qrxm-fqhp-jwvm",
+      "publishedAt": "2026-10-15T15:58:49Z",
+      "summary": "undici vulnerable to Denial of Service via TLS 1.2 certificate-changing renegotiation",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 4.2.1, < 6.29.1",
+          "patched_versions": "6.29.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.0.0, < 7.30.1",
+          "patched_versions": "7.30.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.12.2",
+          "patched_versions": "8.12.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-9fm3-97px-rjf6",
+      "cve": "CVE-2026-109932",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-9fm3-97px-rjf6",
+      "publishedAt": "2026-10-15T15:57:55Z",
+      "summary": "undici WebSocket client vulnerable to Denial of Service via unbounded automatic PONG buffering",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 5.15.0, < 6.29.1",
+          "patched_versions": "6.29.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.0.0, < 7.30.1",
+          "patched_versions": "7.30.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.12.2",
+          "patched_versions": "8.12.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-55wc-3pg8-jfw6",
+      "cve": "CVE-2026-87029",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-55wc-3pg8-jfw6",
+      "publishedAt": "2026-10-15T15:57:36Z",
+      "summary": "undici vulnerable to Denial of Service via unhandled exception in the decompress interceptor",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.15.0, < 7.30.1",
+          "patched_versions": "7.30.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.12.2",
+          "patched_versions": "8.12.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-3wwx-pv8p-q78v",
+      "cve": "CVE-2026-85024",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-3wwx-pv8p-q78v",
+      "publishedAt": "2026-09-04T14:20:33Z",
+      "summary": "undici vulnerable to Denial of Service via unhandled error in WebSocket permessage-deflate decompression",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 6.25.0, < 6.28.1",
+          "patched_versions": "6.28.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.28.0, < 7.29.1",
+          "patched_versions": "7.29.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.1.0, < 8.10.2",
+          "patched_versions": "8.10.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-rx4f-c7p8-82vq",
+      "cve": "CVE-2026-85014",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-rx4f-c7p8-82vq",
+      "publishedAt": "2026-09-04T14:20:50Z",
+      "summary": "undici vulnerable to Denial of Service via WebSocketStream unclean close",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.0.0, < 7.29.1",
+          "patched_versions": "7.29.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.10.2",
+          "patched_versions": "8.10.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-vp8m-p9jh-q5pm",
+      "cve": "CVE-2026-85152",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-vp8m-p9jh-q5pm",
+      "publishedAt": "2026-09-04T14:21:04Z",
+      "summary": "undici vulnerable to cross-origin cache poisoning via missing origin isolation in interceptors",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.10.0, < 8.10.2",
+          "patched_versions": "8.10.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-8436-99hf-9mmv",
+      "cve": "CVE-2026-85008",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-8436-99hf-9mmv",
+      "publishedAt": "2026-09-04T14:21:18Z",
+      "summary": "undici vulnerable to caching and replay of unsafe HTTP method responses",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.0.0, < 7.29.1",
+          "patched_versions": "7.29.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.10.2",
+          "patched_versions": "8.10.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-w293-vg96-wgc3",
+      "cve": "CVE-2026-84961",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-w293-vg96-wgc3",
+      "publishedAt": "2026-09-04T14:21:28Z",
+      "summary": "undici vulnerable to TLS certificate validation bypass via dropped connect options in BalancedPool",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.24.1, < 7.29.1",
+          "patched_versions": "7.29.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.10.2",
+          "patched_versions": "8.10.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-2gqq-gqf2-x968",
+      "cve": "CVE-2026-84947",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-2gqq-gqf2-x968",
+      "publishedAt": "2026-09-04T14:21:40Z",
+      "summary": "undici vulnerable to response truncation via oversized chunked responses in the dump interceptor",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.1.0, < 7.29.1",
+          "patched_versions": "7.29.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.10.2",
+          "patched_versions": "8.10.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-2jfj-6hjv-fm6j",
+      "cve": "CVE-2026-84933",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-2jfj-6hjv-fm6j",
+      "publishedAt": "2026-09-04T14:21:51Z",
+      "summary": "undici vulnerable to cross-user cookie disclosure via Set-Cookie caching in shared caches",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.0.0, < 7.29.1",
+          "patched_versions": "7.29.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.10.2",
+          "patched_versions": "8.10.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-3xpg-4rpp-hhhm",
+      "cve": "CVE-2026-84890",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-3xpg-4rpp-hhhm",
+      "publishedAt": "2026-09-04T14:21:59Z",
+      "summary": "undici vulnerable to Denial of Service via unbounded decompression of compressed responses",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.15.0, < 7.29.1",
+          "patched_versions": "7.29.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.10.2",
+          "patched_versions": "8.10.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-rfgv-xxqx-mfg5",
+      "cve": "CVE-2026-19534",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-rfgv-xxqx-mfg5",
+      "publishedAt": "2026-09-04T14:22:07Z",
+      "summary": "undici vulnerable to Denial of Service via unrequested WebSocket subprotocol",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 6.7.0 < 6.28.1; 7.0.0 < 7.29.1; 8.0.0 < 8.10.2",
+          "patched_versions": "6.28.1; 7.29.1; 8.10.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-r53p-7pc4-xj5r",
+      "cve": "CVE-2026-18540",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-r53p-7pc4-xj5r",
+      "publishedAt": "2026-09-04T14:22:21Z",
+      "summary": "undici vulnerable to downstream response splitting via retry interceptor",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "< 6.28.1; 7.0.0 < 7.29.1; 8.0.0 < 8.10.2",
+          "patched_versions": "6.28.1; 7.29.1; 8.10.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-pmjh-fq2x-6v4x",
+      "cve": "CVE-2026-18149",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-pmjh-fq2x-6v4x",
+      "publishedAt": "2026-09-04T14:22:29Z",
+      "summary": "undici vulnerable to Denial of Service via orphaned RetryHandler response body",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.11.0, < 7.29.1",
+          "patched_versions": "7.29.1",
+          "vulnerable_functions": []
+        },
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 8.0.0, < 8.10.2",
+          "patched_versions": "8.10.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-m8rv-5g2x-5cg5",
+      "cve": "CVE-2026-15157",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-m8rv-5g2x-5cg5",
+      "publishedAt": "2026-07-29T14:19:52Z",
+      "summary": "undici vulnerable to CRLF Injection via blob-like body 'type' property",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "< 6.28.0; 7.0.0 < 7.29.0; 8.0.0 < 8.9.0",
+          "patched_versions": "6.28.0; 7.29.0; 8.9.0",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-jr45-8vmc-qm54",
+      "cve": "CVE-2026-14643",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-jr45-8vmc-qm54",
+      "publishedAt": "2026-07-29T14:19:35Z",
+      "summary": "undici vulnerable to cross-user information disclosure via whitespace around equals in Cache-Control directives",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "7.0.0 < 7.29.0; 8.0.0 < 8.9.0",
+          "patched_versions": "7.29.0; 8.9.0",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-8xcm-r25x-g524",
+      "cve": "CVE-2026-16728",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-8xcm-r25x-g524",
+      "publishedAt": "2026-07-29T14:19:13Z",
+      "summary": "undici vulnerable to downstream response desynchronization via retry interceptor",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "< 6.28.0; 7.0.0 < 7.29.0; 8.0.0 < 8.9.0",
+          "patched_versions": "6.28.0; 7.29.0; 8.9.0",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-4cwx-7wf7-3272",
+      "cve": "CVE-2026-13697",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-4cwx-7wf7-3272",
+      "publishedAt": "2026-07-29T14:18:53Z",
+      "summary": "undici vulnerable to cross-user information disclosure and parse-time crash via degenerate private cache directives",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.0.0, < 7.29.0; >= 8.0.0, < 8.9.0",
+          "patched_versions": "7.29.0; 8.9.0",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-v3r7-h72x-cjcm",
+      "cve": "CVE-2026-16729",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-v3r7-h72x-cjcm",
+      "publishedAt": "2026-07-29T14:18:22Z",
+      "summary": "undici vulnerable to cookie attribute injection via unsanitized domain and unparsed setCookie fields",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "< 6.28.0; 7.0.0 < 7.29.0; 8.0.0 < 8.9.0",
+          "patched_versions": "6.28.0; 7.29.0; 8.9.0",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-g8m3-5g58-fq7m",
+      "cve": "CVE-2026-11525",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-g8m3-5g58-fq7m",
+      "publishedAt": "2026-06-17T12:37:50Z",
+      "summary": "undici vulnerable to Set-Cookie SameSite attribute downgrade via permissive substring matching",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "< 6.27.0; >= 7.0.0, < 7.28.0; >= 8.0.0, < 8.5.0",
+          "patched_versions": "6.27.0; 7.28.0; 8.5.0",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-vxpw-j846-p89q",
+      "cve": "CVE-2026-12151",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-vxpw-j846-p89q",
+      "publishedAt": "2026-06-17T12:37:40Z",
+      "summary": "undici WebSocket client vulnerable to denial of service via fragment count bypass",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "6.17.0 < 6.27.0; 7.0.0 < 7.28.0; 8.0.0 < 8.5.0 ",
+          "patched_versions": "6.27.0; 7.28.0; 8.5.0",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-vmh5-mc38-953g",
+      "cve": "CVE-2026-9697",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-vmh5-mc38-953g",
+      "publishedAt": "2026-06-17T12:37:14Z",
+      "summary": "undici vulnerable to TLS certificate validation bypass via dropped requestTls in SOCKS5 ProxyAgent",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "7.23.0 < 7.28.0; 8.0.0 < 8.5.0  ",
+          "patched_versions": "7.28.0; 8.5.0",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-pr7r-676h-xcf6",
+      "cve": "CVE-2026-9678",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-pr7r-676h-xcf6",
+      "publishedAt": "2026-06-17T12:36:30Z",
+      "summary": "undici vulnerable to cross-user information disclosure via shared cache whitespace bypass",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "7.0.0 < 7.28.0; 8.0.0 < 8.5.0  ",
+          "patched_versions": "7.28.0; 8.5.0",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-p88m-4jfj-68fv",
+      "cve": "CVE-2026-9679",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-p88m-4jfj-68fv",
+      "publishedAt": "2026-06-17T12:36:16Z",
+      "summary": "undici vulnerable to HTTP header injection via Set-Cookie percent-decoding",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "< 6.27.0; 7.0.0 < 7.28.0; 8.0.0 < 8.5.0  ",
+          "patched_versions": "6.27.0; 7.28.0; 8.5.0",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-38rv-x7px-6hhq",
+      "cve": "CVE-2026-9675",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-38rv-x7px-6hhq",
+      "publishedAt": "2026-06-17T12:36:02Z",
+      "summary": "undici WebSocket client vulnerable to denial of service via cumulative fragment bypass",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "8.0.0 < 8.5.0",
+          "patched_versions": "8.5.0",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-hm92-r4w5-c3mj",
+      "cve": "CVE-2026-6734",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-hm92-r4w5-c3mj",
+      "publishedAt": "2026-06-17T12:35:38Z",
+      "summary": "undici vulnerable to cross-origin request routing via SOCKS5 proxy pool reuse",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "7.23.0 < 7.28.0; < 8.2.0",
+          "patched_versions": "7.28.0; 8.2.0",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-35p6-xmwp-9g52",
+      "cve": "CVE-2026-6733",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-35p6-xmwp-9g52",
+      "publishedAt": "2026-06-17T12:35:26Z",
+      "summary": "undici vulnerable to HTTP response queue poisoning via keep-alive socket reuse",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "< 6.27.0; 7.0.0 < 7.28.0; 8.0.0 < 8.5.0  ",
+          "patched_versions": "6.27.0; 7.28.0; 8.5.0",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-2mjp-6q6p-2qxm",
+      "cve": "CVE-2026-1525",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-2mjp-6q6p-2qxm",
+      "publishedAt": "2026-03-12T18:12:01Z",
+      "summary": "Inconsistent Interpretation of HTTP Requests ('HTTP Request/Response Smuggling') in undici",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "< 6.24.0; 7.0.0 < 7.24.0",
+          "patched_versions": "6.24.0: 7.24.0",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-f269-vfmq-vjvj",
+      "cve": "CVE-2026-1528",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-f269-vfmq-vjvj",
+      "publishedAt": "2026-03-12T18:12:16Z",
+      "summary": "Malicious WebSocket 64-bit length overflows undici parser and crashes the client",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 6.0.0 < 6.24.0; 7.0.0 < 7.24.0",
+          "patched_versions": "6.24.0; 7.24.0",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-phc3-fgpg-7m6h",
+      "cve": "CVE-2026-2581",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-phc3-fgpg-7m6h",
+      "publishedAt": "2026-03-12T18:12:33Z",
+      "summary": "Unbounded Memory Consumption in Undici's DeduplicationHandler via Response Buffering leads to DoS",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 7.17.0 < 7.24.0",
+          "patched_versions": ">= 7.24.0",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-4992-7rv2-5pvq",
+      "cve": "CVE-2026-1527",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-4992-7rv2-5pvq",
+      "publishedAt": "2026-03-12T18:12:47Z",
+      "summary": "CRLF Injection in undici via `upgrade` option",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "< 6.24.0; 7.0.0 < 7.24.0",
+          "patched_versions": "6.24.0; 7.24.0",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-v9p9-hfj2-hcw8",
+      "cve": "CVE-2026-2229",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-v9p9-hfj2-hcw8",
+      "publishedAt": "2026-03-12T18:13:01Z",
+      "summary": "Unhandled Exception in undici WebSocket Client Due to Invalid server_max_window_bits Validation",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "< 6.24.0; 7.0.0 < 7.24.0",
+          "patched_versions": "6.24.0; 7.24.0",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-vrm6-8vpv-qv8q",
+      "cve": "CVE-2026-1526",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-vrm6-8vpv-qv8q",
+      "publishedAt": "2026-03-12T18:13:16Z",
+      "summary": "Unbounded Memory Consumption in undici WebSocket permessage-deflate Decompression",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "< 6.24.0; 7.0.0 < 7.24.0",
+          "patched_versions": "6.24.0; 7.24.0",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-g9mf-h72j-4rw9",
+      "cve": "CVE-2026-22036",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-g9mf-h72j-4rw9",
+      "publishedAt": "2026-01-14T18:50:04Z",
+      "summary": "Unbounded decompression chain in HTTP responses via Content-Encoding leads to resource exhaustion",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "< 6.23.0; > 7.0.0 < 7.18.2",
+          "patched_versions": "7.18.2; 6.23.0",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-cxrh-j4jr-qwg3",
+      "cve": "CVE-2025-47279",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-cxrh-j4jr-qwg3",
+      "publishedAt": "2025-05-15T05:39:26Z",
+      "summary": "Denial of Service attack via bad certificate data",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "< 5.29.0;  6.0.0 < 6.21.2; 7.0.0 < 7.5.0",
+          "patched_versions": "5.29.0; 6.21.2; 7.5.0",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-c76h-2ccp-4975",
+      "cve": "CVE-2025-22150",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-c76h-2ccp-4975",
+      "publishedAt": "2025-01-21T16:55:58Z",
+      "summary": "Use of Insufficiently Random Values in undici fetch()",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 4.5.0 < 5.28.5; >= 6.0.0 < 6.21.1; >= 7.0.0 < 7.2.3",
+          "patched_versions": "5.28.5; 6.21.1; 7.2.3",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-3g92-w8c5-73pq",
+      "cve": "CVE-2024-38372",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-3g92-w8c5-73pq",
+      "publishedAt": "2024-07-08T19:34:36Z",
+      "summary": "Data leak when using response.arrayBuffer()",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= v6.14.0 < v6.19.2",
+          "patched_versions": ">= v6.19.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-m4v8-wqvr-p9f7",
+      "cve": "CVE-2024-30260",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-m4v8-wqvr-p9f7",
+      "publishedAt": "2024-04-04T08:32:11Z",
+      "summary": "Proxy-Authorization header not cleared on cross-origin redirect for dispatch, request, stream, pipeline",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "< 5.28.3; > 6.0.0 < 6.11.0",
+          "patched_versions": ">= 5.28.4 < 6.0.0; >= 6.11.1",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-9qxr-qj54-h672",
+      "cve": "CVE-2024-30261",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-9qxr-qj54-h672",
+      "publishedAt": "2024-04-04T08:33:10Z",
+      "summary": "fetch with integrity option is too lax when algorithm is specified but hash value is in incorrect",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "< 5.28.3; > 6.0.0 <= 6.11.0",
+          "patched_versions": ">= 5.28.4 < 6.0.0; >= 6.11.1",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-3787-6prv-h9w3",
+      "cve": "CVE-2024-24758",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-3787-6prv-h9w3",
+      "publishedAt": "2024-02-16T09:07:50Z",
+      "summary": "Proxy-Authorization header not cleared on cross-origin redirect in fetch",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "<= v5.28.2, >= v6.0.0 <= v6.6.0",
+          "patched_versions": "v5.28.3, v6.6.1",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-9f24-jqhm-jfcw",
+      "cve": "CVE-2024-24750",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-9f24-jqhm-jfcw",
+      "publishedAt": "2024-02-16T09:08:00Z",
+      "summary": "Backpressure request ignored in fetch()",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= 6.0.0 <= 6.6.0",
+          "patched_versions": "6.6.1",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-wqq4-5wpv-mx2g",
+      "cve": "CVE-2023-45143",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-wqq4-5wpv-mx2g",
+      "publishedAt": "2023-10-12T16:21:39Z",
+      "summary": "Cookie header not cleared on cross-origin redirect in fetch",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "< 5.26.2",
+          "patched_versions": ">= v5.26.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-5r9g-qh6m-jxff",
+      "cve": "CVE-2023-23936",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-5r9g-qh6m-jxff",
+      "publishedAt": "2023-02-16T16:01:55Z",
+      "summary": "CRLF Injection in Nodejs \u2018undici\u2019 via host",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "nodejs/undici"
+          },
+          "vulnerable_version_range": ">=2.0.0 < 5.19.1",
+          "patched_versions": "5.19.1",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-r6ch-mqf9-qc9w",
+      "cve": "CVE-2023-24807",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-r6ch-mqf9-qc9w",
+      "publishedAt": "2023-02-16T16:02:17Z",
+      "summary": "Regular Expression Denial of Service in Headers",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "<= 5.19.0",
+          "patched_versions": "5.19.1",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-f772-66g8-q5h3",
+      "cve": "CVE-2022-35948",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-f772-66g8-q5h3",
+      "publishedAt": "2022-08-09T09:41:26Z",
+      "summary": "CRLF Injection in Nodejs \u2018undici\u2019 via Content-Type",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "=< 5.8.1",
+          "patched_versions": "5.8.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-8qr4-xgw6-wmr3",
+      "cve": "CVE-2022-35949",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-8qr4-xgw6-wmr3",
+      "publishedAt": "2022-08-09T09:42:01Z",
+      "summary": "`undici.request` vulnerable to SSRF using absolute URL on `pathname`",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "=< 5.8.1",
+          "patched_versions": "5.8.2",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-3cvr-822r-rqcc",
+      "cve": "CVE-2022-31150",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-3cvr-822r-rqcc",
+      "publishedAt": "2022-07-18T08:32:21Z",
+      "summary": "CRLF injection in request path, method, and headers",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "< v5.7.1",
+          "patched_versions": ">= v5.8.0",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-q768-x9m6-m9qp",
+      "cve": "CVE-2022-31151",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-q768-x9m6-m9qp",
+      "publishedAt": "2022-07-18T08:32:26Z",
+      "summary": "Cookies uncleared on cross-host / cross-origin redirect",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": "< 5.7.1",
+          "patched_versions": ">= v5.8.0",
+          "vulnerable_functions": []
+        }
+      ]
+    },
+    {
+      "id": "GHSA-pgw7-wx7w-2w33",
+      "cve": "CVE-2022-32210",
+      "url": "https://github.com/nodejs/undici/security/advisories/GHSA-pgw7-wx7w-2w33",
+      "publishedAt": "2022-06-13T14:44:24Z",
+      "summary": "ProxyAgent vulnerable to MITM",
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "undici"
+          },
+          "vulnerable_version_range": ">= v4.8.2 <= 5.5.0",
+          "patched_versions": ">= v5.5.1",
+          "vulnerable_functions": []
+        }
+      ]
+    }
+  ],
+  "sourceFiles": {
+    "@deepseek-ai/dsh-http-proxy": {
+      "LICENSE": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
+      "README.i18n.yaml": "f00518a4c61d4dac164e2f1b3bc17b979a217ed662b7e397ab3f9e142500fe87",
+      "README.md": "5facbcc050067a75aee9baa60d3f9b5b7b81a3e459fe1f686e51dcf922dc24c2",
+      "README.zh.md": "04b135975d977eb7303df56d4baf3e6a8b73212da8928a245f43e6b2d1e11426",
+      "lib/index.js": "240d85213233dc3a7b058656ee3daacc5b1636deca6a6ff94e2203a51c7482e2",
+      "lib/types/index.d.ts": "31dd4d0e1e0e895f2465c029f75b5e83763297b8631fb97f4751cbcd615538b6",
+      "lib/types/index.d.ts.map": "6880c13ce4e4d3ba8865ed7671accdd1f6f9777b092ef9ae790fa7bf1b44dd95",
+      "lib/types/index.js.map": "a99818f8d0653b2c50175278c5440f52ecd56b6b8e2909660bab888aad6f89e5",
+      "lib/types/install.d.ts": "da32acb5ddd4e137053d4a1e32746200453eee31a149c29830dac5f007fca70b",
+      "lib/types/install.d.ts.map": "39261979e5221f05f7eda86c01292826857e7078abb41cdcd2b4265dce5d30ec",
+      "lib/types/install.js.map": "94c7fd371641b75c8b24041987f093cc553e6c6f74af66a5a790875e7f0f2029",
+      "lib/types/policy.d.ts": "9bb25b4dcacfca7b44687f7c789a8f9e183bad1a901cd42876cb5abee8026d30",
+      "lib/types/policy.d.ts.map": "4fcb892949cb1e7887f81f2f4d02b9c324adb3a5b5be3c645d65b9e1ab2efbf0",
+      "lib/types/policy.js.map": "49c7730ad027ebb1141a383d7c481f5238f77bb449226046cd3287e27debfaab",
+      "package.json": "feddbcf4034d63c8606272aa73822b56009d6af1a64e8a4f8d3b9c35005d2802",
+      "src/index.ts": "ec187c4423adde1262f82e6a327b17dc34f0288db51a2ffb96f3e5462ef70594",
+      "src/install.ts": "5049f442fe3b8b0d786295001e295546a9719e386a25410ab535b7ce70f96680",
+      "src/policy.ts": "4827eabf9fac440298fa38e1bdc4189bafa9a7d98852a25848d62b03ecc6aacf"
+    },
+    "@deepseek-ai/dsh-web-fetch-http": {
+      "LICENSE": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
+      "README.i18n.yaml": "0de3699f3d263d7547074e91adb53a26412deb8761320ffc55058b25f2ce00b9",
+      "README.md": "cabe2275a96a62675c3f64bb317683ceddb0011058f30b65fdf188672202d557",
+      "README.zh.md": "50914bb3ec4b25d5a55e59f6be072939dc7fe3abca2660d8e3fe15ca3d663ed0",
+      "lib/index.js": "cdc3113ead633e628ecddf806d4bba9a1173692238558cd34e5bc944a8439575",
+      "lib/types/index.d.ts": "d20f2f5a64b89eb97fdd7687b9dc919f48a02af1e3ce948ce880549ef862f144",
+      "lib/types/index.d.ts.map": "2d00b484282de7a75a831ae38dea166f6aa20870078a88752bd37430577e92ad",
+      "lib/types/index.js.map": "bfca4b195ed80e6089e4f013144525912d775767e025ae7770f126d76f9cc6df",
+      "lib/types/policy.d.ts": "a85b11e4e5008dc0694a4ab8b565f8290bf736ee8e836b75487e3e24496d7513",
+      "lib/types/policy.d.ts.map": "b8e6c6285011d5940a189e936a819d0834d60a864d4a11301bc86cc757f75a64",
+      "lib/types/policy.js.map": "1a8b40782b42534d64326530fe00a05ccab2ee4d12bb63004a7456ad4856680c",
+      "lib/types/provider.d.ts": "4976637a5bcf0d24e541d78c33179ae85094002c5bf98cdc77daedb8f516cb2e",
+      "lib/types/provider.d.ts.map": "ac7b7815b6a9ea4c96f40a48abd33f0bd77e8978ed6db7e1d90c0c7f4bbecf5b",
+      "lib/types/provider.js.map": "589358ca3bf231fb858c1cde845a7294959b88c7acadce381230b1e68710e4c0",
+      "locale/de.json": "9d1aef2aba6a7d53156f48e25ee9eb0eaebca0b9664aee256510f80ab3ca54c7",
+      "locale/en.json": "0edf51ff7a1556458ac6db40f54041318e6c61774e5be7a819c1790b9575b5a1",
+      "locale/es.json": "3924104df789c523bb1dffe9287d185e14c896a39645e469143a62d798ad40ab",
+      "locale/fr.json": "22fb413c4e6450a80588e3637bc478a17eca96ae764569cdd40d079ee9adc499",
+      "locale/ja.json": "a0fbfe3ee306216a2d6ba3ceb617d8238daefd4bc991560f7280f330275fa597",
+      "locale/pt.json": "c7c760f336210c5d1ae82d5c78129f7c5d01573445ff4ecd53d6c3fec4ec7924",
+      "locale/ru.json": "93a6cda219778d6ee4277f4a7b14f27f1d9d22101cf856f7f1fe261be2922da1",
+      "locale/zh.json": "6f46f644a863dc884f5811a009f5ac365327369d733032a11d8ee65abab44587",
+      "package.json": "5b17550b0a7391695ecb55cb0de95850849f46239dc0110e6186dee1951ac85b",
+      "src/index.ts": "eeef35fabf4230e20e14813f0c5e6e41005d2e3d1e7c48137d78fbf5fdf616e2",
+      "src/policy.ts": "e1ccb7a0b5a4ef2aa06779713b710e943c2f2055a1ed216b39824ba31b3bd749",
+      "src/provider.ts": "39e9fd6cbe09c00adf55bb0296b6df37a4aaae4a9302b0b59188718da849739d"
+    },
+    "@deepseek-ai/dsh-experimental-liveshare": {
+      "LICENSE": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
+      "README.i18n.yaml": "d42b338de9340c0a3d1a5a55a853b6af6849ccdd85b51935d465311e5e5f2f52",
+      "README.md": "b3989eb8720023909a5cd8ebaa817b8a48b1d0379daf38b51140e2947b57f0bd",
+      "README.zh.md": "072c30d297c1b29a97785bbfded6a35cb544a19cec65ad09a56f904875c1bc28",
+      "cordis.patch.yml": "4a3f3de1f02c86ecde43c29733a4c2d4c065264bf04e1abb6e1d39e8ab6f2b1e",
+      "icon.svg": "13af8704c9b02b50b2d6530f10e8d6a0601de5920d60cb077129387db9fc86b2",
+      "lib/client.js": "47acd0ffa52510e88d120c8233355f5ba1b4c0890dc9c76c6e8e045ad4cd1e1f",
+      "lib/client.js.map": "fc8d7371b3fb07c9693172c43a77b29e9d12b2cad9bc3d9e7580890b32ea4f87",
+      "lib/index.js": "dfc9c4002016ab7a4f94ac3684641dd3b9267c2928f69fee0da586b4c676f423",
+      "lib/owner-gateway/cli.js": "d904484ef7cd73696480fa4d9f0fdaa0ae8b4310105f82816dd5c620695dd646",
+      "lib/retry-backoff-ccJYtzOj.js": "7e2535aeac90d5ebe1ae27f4f0c7e9a1ff2662f4ce3a129c53f4d99066612c72",
+      "lib/typert.host.d.ts": "5e2d26ee86d0fe170dac8cd3f5854e67bdea334c57f40a5766ace57b8304c17d",
+      "lib/typert.host.js": "f8ada4276cf3057287b6179395ecf587033cda64f21ddef13158afa0b1e242bd",
+      "lib/typert.remote-client.d.ts": "0e43e25d666e417081a57f5bd123fc69d990e1cd5b28be254e8ffa747a3cb6a6",
+      "lib/typert.remote-client.d.ts.map": "15b578cdecab3a92f6387658aa6c9fa031d038a44622f74659ed029599506ab2",
+      "lib/typert.remote-client.js": "f715446e4569061864902c6155b51d32f4a9355193ce39741048a5488abba924",
+      "lib/types/client/ManageSharesDialog.d.ts": "71a4995eef47aabca9207cc73aaadf9973347725388a08d5ab0e5b3e0c3de4c9",
+      "lib/types/client/ManageSharesDialog.d.ts.map": "faa1b74750bd25309a6aceaa38a808bcbf35a21fdcc262a82527427157405035",
+      "lib/types/client/ManageSharesDialog.js.map": "57d887dd12e953204238c2967a59708335ac9b8d06ac819c825b633488fd2ef5",
+      "lib/types/client/ShareAction.d.ts": "e21710043a3810dd35eef02d42c61d7e6c0ec7643e6cea81131401fbdf00b82e",
+      "lib/types/client/ShareAction.d.ts.map": "fea7e785e4c4d6d5dada1c281a9f1d3deb7c2f2ef543fb7a86e1d0123d910f2b",
+      "lib/types/client/ShareAction.js.map": "f05c12210eaf9255a76a9364ad37c144779eb7b3d86787adc9c565973768d76b",
+      "lib/types/client/ShareCapabilitiesPicker.d.ts": "fa821d4652231cfa10f6374e11e13cc6580d341a933a23a40c97368159a70354",
+      "lib/types/client/ShareCapabilitiesPicker.d.ts.map": "6c61d015e4602519d8017345c62f51810a4ec3713f32f19b3e9857b998f6e33b",
+      "lib/types/client/ShareCapabilitiesPicker.js.map": "6682f5e38eb28a7b9384df1301ee9374041f5f0bf70e6881dc1077a6f542a76a",
+      "lib/types/client/ShareCreateForm.d.ts": "0de3e9e1fbf09a60ce305f0725ca93d21642ad760b81315e9a37cabe244d2155",
+      "lib/types/client/ShareCreateForm.d.ts.map": "63e2f59a97bd9d5747b254f81c979e33c59ac51820603f9e36e38a4ada76aa8f",
+      "lib/types/client/ShareCreateForm.js.map": "1aa0f89b765deb137cfb970e410f8a33504b70bebb67e8b10068816d31b6e246",
+      "lib/types/client/ShareDialog.d.ts": "17f5c7d89b1233403a27e5863319932aa4f37986d1c531bdf7755cc71e309add",
+      "lib/types/client/ShareDialog.d.ts.map": "882ebadcd74f3a8b00179ffb988bea7f595dbd480057833496d80fd0a0737c5c",
+      "lib/types/client/ShareDialog.js.map": "490b9b4a005bd9ab6baaf6ea875f4045a3cb9fc3dffe0ff5a4524e1f4da6b9a8",
+      "lib/types/client/ShareEditPanel.d.ts": "88123b9fb61a72a7f4d7efcddafca2d97e8901c423712016a6a3c07ae5dc4b84",
+      "lib/types/client/ShareEditPanel.d.ts.map": "8e50b17480c83852dcd22d815372951aaae214aa7dfe3645509f351554c6feba",
+      "lib/types/client/ShareEditPanel.js.map": "37274b47749b5916881aef86af99d6fe1dcac9ab7e50356a8af3bd6bfee0bc27",
+      "lib/types/client/SharePermissionFields.d.ts": "0a985965d442218ced8cfe2f7aacfb120f96344627ab2f577965921fd4de4b75",
+      "lib/types/client/SharePermissionFields.d.ts.map": "ed234f5ac1978b21328d45d99cd2e33778539ba3808c594372d1eea0acd4d88b",
+      "lib/types/client/SharePermissionFields.js.map": "194691e97fa55c1d1e72a92ab6081e9f75aec5fd8536b250df649f1386d04cd7",
+      "lib/types/client/endpoint-classification.d.ts": "778eb4466e06da824b5196886b3c47de03af9dbb0b6536f5306783a5764a2381",
+      "lib/types/client/endpoint-classification.d.ts.map": "8f1ddc1410ae45e4afec096fc728d872b72ef7ee44073a37ffd8bcc351b10939",
+      "lib/types/client/endpoint-classification.js.map": "39e81c2ad0bd8795fd5cec8c8e24c5ad4cb6470384be873ab7e706e32bed3c8e",
+      "lib/types/client/index.d.ts": "0d1f3b2f91da0bfec5cc128185731473e7310a6d4c6ad8acacadbee0c90a547d",
+      "lib/types/client/index.d.ts.map": "1499b754e218ac3d153de9cd22d53e522b5896d1f36e978bb3e1d12460796857",
+      "lib/types/client/index.js.map": "d181dfc55ef0a895da660da29c637b964a00b4094f95a1eb7fc23c24f4568f12",
+      "lib/types/client/locales.d.ts": "0b022c997bcf08450e964209056db444bb45dd9894689ce16217a42371719d0a",
+      "lib/types/client/locales.d.ts.map": "51322607fd7d59bd81d2e089a551fa416fca7d2cef17051f5108262bcd3fcc7b",
+      "lib/types/client/locales.js.map": "a9ced690e312b3540ac06f17be863185903883a9cb8bf6cb7f2f678cb67d392e",
+      "lib/types/client/owner-display.d.ts": "2e806555be5a344635ff8e4f9d9f11e220221cc18d279c613061d3983d4a2b30",
+      "lib/types/client/owner-display.d.ts.map": "14737a9bc48d3416ba14fdbf4354c61742dd88b63404bdc122f0caa90ab3c83e",
+      "lib/types/client/owner-display.js.map": "2c2c16164be61248af15e624f1f37c6401109457ccea2d3b0935d97c1d6b872d",
+      "lib/types/client/owner-identity-login.d.ts": "bc0da08b6589e3e8f6eee4ea301ac9333a7430994d361e5fcde2e203e87b84e5",
+      "lib/types/client/owner-identity-login.d.ts.map": "beed51cf526f3cf3543cf0a39e317d87a742f51482c4e894a9b2a9017c44b1ae",
+      "lib/types/client/owner-identity-login.js.map": "5befdccb0bd04f881395da448d88a13b8caaf7519440282c432221ac009c55e1",
+      "lib/types/client/owner-identity.d.ts": "2a009a071dac74ca677b587af4739370e02db0192657482c6af1003fd2886586",
+      "lib/types/client/owner-identity.d.ts.map": "dc61a53c79a998de59f2d08ddd7c04dfa58d54045cbd9821e7a10c78da0287d8",
+      "lib/types/client/owner-identity.js.map": "d1610ac4b31ec08d2a302ec73eee062f2bd870f9929b8ba8a5d34c919b67e636",
+      "lib/types/client/owner-login.d.ts": "5125acbae1155b4fb18670a081ecbd69a5f2c80022bdc58500e4a63511f0c6c6",
+      "lib/types/client/owner-login.d.ts.map": "05a545edb4d6402784ccf011f9beae66fc02c0baa7ef344c06fab271315f05ef",
+      "lib/types/client/owner-login.js.map": "e06a0a702fe8ecedf7d7ad06ce5a928aad1ac0ec224296fb314d2289a36e7471",
+      "lib/types/client/owner-routes.d.ts": "a757de269892cd3cf6c2fffa17276709d975b815ad1e614e07057a35b2599e18",
+      "lib/types/client/owner-routes.d.ts.map": "3d732264e256d82e68ebb95aa117e5bd6d04bc6221e9ab3f237353c8dc7ff9fd",
+      "lib/types/client/owner-routes.js.map": "55e99f0735b0e8edd7c5b3f09a66ccf61e84e9e26928703d4fe934363f2796e5",
+      "lib/types/client/owner-shares.d.ts": "90fb4ed0430d3a78dcba6a472a31fab441868806dec8d99c69ce1d6820c34eb5",
+      "lib/types/client/owner-shares.d.ts.map": "bf3388e3083db242b675861db59b90853a7e2c6c7754658842b8ca76a3f637ea",
+      "lib/types/client/owner-shares.js.map": "3a223d1845687e33fe876feba86060e70ee75b682f0892ae2c0315276fbae1f6",
+      "lib/types/client/share-navigation.d.ts": "ec81a3c328f7baede5e3de73d6b103ba4bd508392ac80c48172c06a9a04713e3",
+      "lib/types/client/share-navigation.d.ts.map": "780f07d3d0ad25fd76d0ebdcf1170e034c5dd18da03a090dc84495b96e53b574",
+      "lib/types/client/share-navigation.js.map": "0209c8c798c4a3045777775de0a81280bc3a97b68ede09db021e6e297dc6db01",
+      "lib/types/client/share-options.d.ts": "27841663dc36f974d191875c00c3e3fb089f566e70c8030e75430457dc25be8b",
+      "lib/types/client/share-options.d.ts.map": "e0aacc8fc8d63ec84f889c2a11b62acbb652d97d707b1066612122d94088427c",
+      "lib/types/client/share-options.js.map": "498af65d24d5c9625a3d419ff815f9c11280054c8527d3d3b407b3b8310a74a2",
+      "lib/types/client/share-relay-address.d.ts": "bd6b15ccaba85c358ce5c4ed2d9618991a5f05a26b38a038f7ddc6adc031a5bb",
+      "lib/types/client/share-relay-address.d.ts.map": "ded45f54186525a2885f44f37f7c1c15618207ea8b784f5ac92c22967075ddd4",
+      "lib/types/client/share-relay-address.js.map": "2933a50adcbac4cd7f9496d0248343b28893721a63646a548423352efa653922",
+      "lib/types/client/share-types.d.ts": "17d92882688725ac8742924d78e77d467a6ec22ac8a389e58cdaabf8b15117fe",
+      "lib/types/client/share-types.d.ts.map": "f0d7c4837eacd7988e3e6bf66447277fcec5e097f63e0048b66f4716969d682f",
+      "lib/types/client/share-types.js.map": "c51c2223490842907b943b3f9ba04a2944945940a08c4720a237970c035cb6b3",
+      "lib/types/client/user-origin.d.ts": "43bdc4d7ef773389adb907ca7c59f7608528dd6864894e50d6ea305a479ff47a",
+      "lib/types/client/user-origin.d.ts.map": "85e34901ae4f1e9a92f4bdb9be33780b7f5df20b8ca863d567dc1b36dc202f53",
+      "lib/types/client/user-origin.js.map": "81c40c807c1d44f3b29cb1a3250d48fcba65b0ca667ce434521fb31c5461e1b1",
+      "lib/types/client/viewer-brand.d.ts": "8792900881fd6eebae8932817ea15f6be388c08aded10ed82f1992a810390e4c",
+      "lib/types/client/viewer-brand.d.ts.map": "5c8bae4a33467d1a95e3e8d521b609ec75ac5a647eedfa9ccab61de1c02c4bbb",
+      "lib/types/client/viewer-brand.js.map": "58633e5e70543c5eb667d22a2ad3701cd126bc9eff9f7abac21ab26e7386602e",
+      "lib/types/client/viewer-capabilities.d.ts": "5f4287ee963a1f59db75ae31ead721164b9cf0e793931d8bb874b4bd1423e1d0",
+      "lib/types/client/viewer-capabilities.d.ts.map": "0ef9772ad42a5800ae106a81a92a54359fcf9207745efd640ef673ea4c744684",
+      "lib/types/client/viewer-capabilities.js.map": "76029e873ac5ee008bb20232f91b50b5c9ffb53e04a5c4cdf73e3db7ae403b5d",
+      "lib/types/client/viewer-context.d.ts": "e916dcc830251384589b6e494c10496782e34c386b97465e8eeca8297ce5feeb",
+      "lib/types/client/viewer-context.d.ts.map": "a79dbd6cd87b42a7b82c84bb7e2a4b8e45356fa134a3e93b4844e087e853ce9a",
+      "lib/types/client/viewer-context.js.map": "f1629df1a5f44a98d82ba8f765e095e7c5313c6792b268d5f3e86e610535ce9d",
+      "lib/types/client/viewer-model.d.ts": "a898b6095f0884aea14427265fb4affa34e6e67f485115866eb0b21e55f7370a",
+      "lib/types/client/viewer-model.d.ts.map": "654defe701c79897c6718b3264b6c6be5dd77838862e9b0464de5396e9966a55",
+      "lib/types/client/viewer-model.js.map": "b2521a6b44657bd930515a76a636edc22cb47f075838f71adce1139679130013",
+      "lib/types/client/viewer-permission.d.ts": "149f0ea47a02f428ec0b1f6a0765c496e136ba312a5165f5581048bd93a8cf3a",
+      "lib/types/client/viewer-permission.d.ts.map": "77940d6b9049fba6cfbbae608cf34c55357c399ce3b0f8846dcabe96fbe53e69",
+      "lib/types/client/viewer-permission.js.map": "1659d6b344e013cf3dea989393671ce8538f2614118c912e366f9674b6d58c4b",
+      "lib/types/client/viewer-plugin-warning.d.ts": "7332f6ea1af113c0129a68c5dee196ff403baa4feecb1353b7a953dbedf43423",
+      "lib/types/client/viewer-plugin-warning.d.ts.map": "71930804be1db2deeda0218992832b3bce01d354a2410c0094c90ca3392faea2",
+      "lib/types/client/viewer-plugin-warning.js.map": "022af8a001d4a1b28cfb7cda5dec7b346673592fce53034af197415529cc39aa",
+      "lib/types/client/viewer-seat.d.ts": "6cbc2be294c425dc52e1b256c4a2e0f3e070d3d49f9b6374e8b0351d01fc7983",
+      "lib/types/client/viewer-seat.d.ts.map": "44f5aa3baab8c5656edc7f2d8ac97374861204378415b6a09a91e3049825f81e",
+      "lib/types/client/viewer-seat.js.map": "9d2aa49614fd736affd8d4471e42a5f47c2d096348c6f0d65ac9e03361611480",
+      "lib/types/client/viewer-session-plugin.d.ts": "c3c1f5f2be5cc93818265403e7c901923db0cd44baf5d5ffddfa8a8f6d332e46",
+      "lib/types/client/viewer-session-plugin.d.ts.map": "39f23b592cb12b45185e12b1b59489c67dc07eb5e6eab3f99af5990254d08d00",
+      "lib/types/client/viewer-session-plugin.js.map": "05080e275cec4bb65af2d28d9a184b3cc21d617382022baa137482fad4e4618a",
+      "lib/types/client/viewer-session-row.d.ts": "1b6dfcd34f07f592946850492f2c182e210183a5449b540298db9e9409d342d1",
+      "lib/types/client/viewer-session-row.d.ts.map": "91b5a8c05e8c8ab8caf25b3e4baca6e06415b4c0c5b5280e0347a25fccf0bb10",
+      "lib/types/client/viewer-session-row.js.map": "7a4ba446ede6cfec13473e2a06aa187cf33dace605cd4de570f122dc9346bd14",
+      "lib/types/client/viewer-session.d.ts": "81eab4eda75738f253482f67f2ebac6818f900324521895855975cd1daa284e6",
+      "lib/types/client/viewer-session.d.ts.map": "995cc05a63e2b812fae4c6c0d0761af02d296b90964cc74b92f8765523d74fc7",
+      "lib/types/client/viewer-session.js.map": "ee2140887352ae74a93ae25601ff290b98d3abff6919f2a995bcba1098099c35",
+      "lib/types/client/viewer-share-path.d.ts": "ba35636a5467db433ced0b2cadd6f2bb9191199b75b3c9d6bd3eb6071bbc7859",
+      "lib/types/client/viewer-share-path.d.ts.map": "50da16fa9dab5ad4044014aa039de7daf92fe2ac31e323c0ce58591c14aff4b1",
+      "lib/types/client/viewer-share-path.js.map": "ac07eb630bc98f61761544eeab84efdaf8c15faad5cf968a1a1bc6d618616d43",
+      "lib/types/client/viewer-status-banner.d.ts": "0319b0f3baaf7a36e8bdf9d8789ff97daa59a8ebdf0a0f9520ff3de5052c2784",
+      "lib/types/client/viewer-status-banner.d.ts.map": "42fb7db1dc4f1b57b6b1b302bd0f444e16c345f50c14f795c5ba00c66d9a58a5",
+      "lib/types/client/viewer-status-banner.js.map": "14e1439f4ae81f991df67a4e25bf71225e2f430ebdfdfe6422335a6d02b8dd59",
+      "lib/types/client/viewer-status.d.ts": "d98377a8f17a80ad675c2c688a1125b0577a148179ece9d40656adefc7befc75",
+      "lib/types/client/viewer-status.d.ts.map": "4140049ad94635237140685598996ad9614f184b663ac73a333728bdeb0e8d61",
+      "lib/types/client/viewer-status.js.map": "f2c3220897a6333f07db7eb7c8234a7b0b4d00b8f510f8baecf36ba952aeb4d1",
+      "lib/types/endpoint-classification.d.ts": "4e635cee68a34b1a7ce5cc08d1a371b541caf7d0079f1055dcdf0d9dab5d37fc",
+      "lib/types/endpoint-classification.d.ts.map": "956239ed2e0ea96ad1e8e9c585c495ed9f67ea3d924c0412e40b1ff0e925ba89",
+      "lib/types/endpoint-classification.js.map": "3bd3a83ed55fa4fa46eeb814d497684ac397292c6487b084c3682634bd1c54e5",
+      "lib/types/fork-lineage.d.ts": "1da98b9517e10005f95794f2b871cb600b94166dff9c40225fb90ba05082d22d",
+      "lib/types/fork-lineage.d.ts.map": "65f0fc70280852c8900ecf98659482df9c64e1ab2e36cb2ce881c898cb869249",
+      "lib/types/fork-lineage.js.map": "3186c98e06847b3c69ef50715e1a17644b31a19700f46c33f7c2bc6a9d6a0f6c",
+      "lib/types/host/base64-url.d.ts": "151ad0802849d7a89b631f7dd7e088c57fbdf3bddcb54ee206acd00afcb0d88e",
+      "lib/types/host/base64-url.d.ts.map": "658375fdb62e2a2a3d3600cfedb9f9019ffd780fdf576662dc18faa900ba6ed8",
+      "lib/types/host/base64-url.js.map": "62f1b86d73c4e66ac5fcf66ce89554df59d924f7cf1580958bd23e7468b31e29",
+      "lib/types/host/bundle-titles.d.ts": "b9f6935e568d6926e63583f141c833be1bc2a6390f78c23ec101e7831886cdf6",
+      "lib/types/host/bundle-titles.d.ts.map": "1d320d4121f28ef38190d090820a5bf084f99476686d223cabc762f6bf43bef3",
+      "lib/types/host/bundle-titles.js.map": "30b2250f3bf06ba735a39b915850eee3fc84efc6cbadbb01e186b4c918246bb1",
+      "lib/types/host/fork-ceiling.d.ts": "364f3bb68f9ddf6037005d2a1a64fe2f39ab9facb4e5a82ee651e5ce774f665d",
+      "lib/types/host/fork-ceiling.d.ts.map": "85e0caf94c800bc42eb1c01c140eed25c5b7e300660441e311916a9a2c0ec2b9",
+      "lib/types/host/fork-ceiling.js.map": "e3e1330badb588f87b822b3f32627e23ddf715ca83990840487a75bddb6f1db0",
+      "lib/types/host/fork-enforcement.d.ts": "9fa6716dded791f55912eb8af27f4da2bc6dc14d7ec8d56018d6913b68b0f5cd",
+      "lib/types/host/fork-enforcement.d.ts.map": "0a1e27de526c4894a3903f685ccae6b8006aa43cb57f2421124aab0d7eb829d9",
+      "lib/types/host/fork-enforcement.js.map": "73dfc152c2128d1542d7eab03453cdb2bf87c9445eee97d9a156a4de97bed507",
+      "lib/types/host/fork-policy.d.ts": "fa80486fe1614da94807ea36473b0cf47b27b95909498fa58090fede92d13ff6",
+      "lib/types/host/fork-policy.d.ts.map": "fb11acd3cd1196e61d725874868e1862fc8234a01b80bc2bce63cc86cdc64092",
+      "lib/types/host/fork-policy.js.map": "190346cf0b1d53f3e70421cb171a66b750c42ade8c77a6995922a29aa9b0946c",
+      "lib/types/host/fork-registry.d.ts": "4c2a90c2d41d33d55f1cb9c78f291dca8e77cd5609fd4ca8eae03adfbceea8b8",
+      "lib/types/host/fork-registry.d.ts.map": "3d69dd5d65b725d8a03436168b6cf3a8572bb09fa3fdbd91561add1bebcfa330",
+      "lib/types/host/fork-registry.js.map": "64803f52464569a5d154e1e66f7d527427ad452d488b34ef01ef0f012ffb5a67",
+      "lib/types/host/fork-tool-guard.d.ts": "ee127f38e45b0d8bbbccc6e03fa9c1a87ccc50c242fbe2c946213ef1b6d10ec5",
+      "lib/types/host/fork-tool-guard.d.ts.map": "35fb4da9f050a4683a43d8e1263c8d778142b54f0ca7a07c1a069e901bf5a99e",
+      "lib/types/host/fork-tool-guard.js.map": "745fb708bc7cc6c67ff9e01b24b8e97c0426bdb37317f01ed9a320cdbe4af2de",
+      "lib/types/host/owner-authorization.d.ts": "7fa08e78d12d7f7d9c8c782b956651699104a0388ecd7cbadf654075e54f4c9b",
+      "lib/types/host/owner-authorization.d.ts.map": "c2a7fbfd859bf204fee77f4b7529604b238b0cd6f9e7c788c3159238f5f56ce1",
+      "lib/types/host/owner-authorization.js.map": "183068dcd63958b6ad01cb76be9827e3871e94d9cc846989dc315bf76ffff474",
+      "lib/types/host/owner-credential-file.d.ts": "421b63a9a0718f7c3454614b7fa1569c88976bbb69fd82f1f965236c4f16a782",
+      "lib/types/host/owner-credential-file.d.ts.map": "3b098dc01fa71a2b577cabf9da412f0f11dc1e0e39d868271ebcd9039624218e",
+      "lib/types/host/owner-credential-file.js.map": "039caa6de1d8572e5ca91c066f511ebc1feb002606514bc26be4312824bbb9f5",
+      "lib/types/host/owner-http-routes.d.ts": "94fa2b983d3187d09b3bfbf3001ea0b61c967cad00cbc4e73cabd8a94389ca46",
+      "lib/types/host/owner-http-routes.d.ts.map": "09f7a7db854cd472392d416901b6de1ecd377175c9a4249710c357cc05e9ec8f",
+      "lib/types/host/owner-http-routes.js.map": "4994779939b60c48b70e4f6672fd655ddb24994f8d471ae678aa4309236e2890",
+      "lib/types/host/owner-persistence.d.ts": "a0ba74b63ffa197afa5834ad4db3fa4545cc58d692b9e78323cd86fd0d8bdb97",
+      "lib/types/host/owner-persistence.d.ts.map": "66bcc964b417028756223c73c0856d68b6dc7c6f2e7940cb860298281cd43a32",
+      "lib/types/host/owner-persistence.js.map": "6d7f00399f0a90903b3f916adf69eeae61ec4ff7c08344b5f0a2f58fddab277b",
+      "lib/types/host/owner-share-operations.d.ts": "fb7ba7be359db29b79fbb6935043fecbae6bd8a5422d72009b7c719c9b468561",
+      "lib/types/host/owner-share-operations.d.ts.map": "edbade5d019d4ad7a4a4601beca382b8ee398044c150d9d2a6e898d1f7fcacd5",
+      "lib/types/host/owner-share-operations.js.map": "ff2ebea3a658249bbe580dcea44dbdd1a29b946fa405f75f186d0d01b20c21a3",
+      "lib/types/host/owner-types.d.ts": "66f0e25b0f0044ee1a65c7fda102611e718ab6077f62293bdbd1bf06f9efd64c",
+      "lib/types/host/owner-types.d.ts.map": "46d1bc1ea954169a70b06b57e0d052d5827856855fc5b9102d762c9eea3f49c6",
+      "lib/types/host/owner-types.js.map": "5618bdca21116c18ea591cccedfb55e70fce35051449b733886a0350af01b155",
+      "lib/types/host/relay-authority.d.ts": "6f02ea4d57ae6a36ba511cbc66d868d859b1371bee0be4423dd9f7271fcd71d0",
+      "lib/types/host/relay-authority.d.ts.map": "fb292677d20ed39e66683b33d491b3aae3caaacbe77a070432861e6c8fea4f47",
+      "lib/types/host/relay-authority.js.map": "9293de2a215aefba9963da70265629bde440cbe86deb4ac91c34447a465e7dc2",
+      "lib/types/host/relay-fetch.d.ts": "6877067e25c494485a5728a30afc54771bd1eb107e21bc53ee699c15c1f14e7f",
+      "lib/types/host/relay-fetch.d.ts.map": "610fa34a7dc53d619ee4a8910deeb9d95c7af0ef5fa0421e4f37ea2e9c1b1306",
+      "lib/types/host/relay-fetch.js.map": "4b4cb447a95f3e3302148af6570c73c27730cdba280c748087b3ff352e006b7e",
+      "lib/types/host/relay-h2-idle.d.ts": "6f1607ba0cd64e73710bfbe6d66ac4558a1ee48f897e7dc0a93c98f357f1a7f0",
+      "lib/types/host/relay-h2-idle.d.ts.map": "17332c52ba51dc2ea23d6f7717eef2390eec65fe7a8acdc1faf591bcc2456980",
+      "lib/types/host/relay-h2-idle.js.map": "dff4e53dc35561d1744366f987eaa75c4f89ad1892f90b581f9111558103490f",
+      "lib/types/host/relay-url.d.ts": "0cb6861c500844b2b288de7e089bf61141f3c91ec945ce3f4b302b1d41027900",
+      "lib/types/host/relay-url.d.ts.map": "12e133ce2e039fbe0adac7fca26b440e6fd35a3357961decc1bbadb82aeaa776",
+      "lib/types/host/relay-url.js.map": "ca097e0b476d0ed873f7cfbb0dd3018868cceda884957ac50ebed2f010350592",
+      "lib/types/host/share-host.d.ts": "77971b1a1a6a881c3c0db6ce77a80e5f80771611c1733fe0e60971507d41e601",
+      "lib/types/host/share-host.d.ts.map": "7c6e1bcb4411f9fc835ec31d21d299da65240d28533aefeb9d06a38c88f90371",
+      "lib/types/host/share-host.js.map": "02eae368dc2dc6a30aad99932dd507def15cefe93dc3e4c84664bd50ce7bd670",
+      "lib/types/host/share-operations.d.ts": "f00cb5cc5c49fa7c7eebf122b0ed50b542cca1614aa990178e3e19c21df1adbe",
+      "lib/types/host/share-operations.d.ts.map": "cb6830f2b306f56ba8a887eb504d3b22d01b92d17da917aa92076224f1173144",
+      "lib/types/host/share-operations.js.map": "0b31daa9c5d264796bbc87f345e1b42cf81d07026e9475623fb3b6a0d35c042e",
+      "lib/types/host/share-remote.d.ts": "1dbfdde3b4040cd54b7112250325001ca9ba797955ff8cf9afece7b64c8236ca",
+      "lib/types/host/share-remote.d.ts.map": "d87c65b58c41a57fffc30edc2491a80e347e74fcc20cd479ca4ec1c1b04b48c6",
+      "lib/types/host/share-remote.js.map": "c61dfd89027765acd6db1a9b509495eaa8c2559729c51c866160c6b508f78348",
+      "lib/types/host/shareable-catalog.d.ts": "00917795bc3e911bf977f20458dc0e204d7b9626d42f16345a1a00c3c11b1c9f",
+      "lib/types/host/shareable-catalog.d.ts.map": "eb66884df460bf2bbd23f870e3b3d7315347ede494012f2f12950601fc576fb5",
+      "lib/types/host/shareable-catalog.js.map": "90ce614808b9cf6af511ddfdb6eee0226cd3e7462a18528a32817582a9e9f200",
+      "lib/types/host/shared-tools.d.ts": "9a4e40583425eccc18d246cfe080e44d239aed339473afd1a85df7f80d850d7f",
+      "lib/types/host/shared-tools.d.ts.map": "95a31ab1052adcb384a05e9081150129e90dfc1cb2ed53ffadfdd451d86325bf",
+      "lib/types/host/shared-tools.js.map": "2b4e070b7db31b339eaa03497e26c72a9675df2077626c91ed24dce358468466",
+      "lib/types/host/source-access.d.ts": "7ceaae491697642276bb24c2d4c97088187e7ded3d6d8f743936c9372cde4279",
+      "lib/types/host/source-access.d.ts.map": "dd3d15c130e073462af282d64b79e47669b70c5e267d0d8822ecf917187767d4",
+      "lib/types/host/source-access.js.map": "d321e5226c8db83638ed0b6acf76abfd5e5570bf863f722d627e69b855d2632c",
+      "lib/types/host/source-sessions.d.ts": "b44a6d8398f4ba63941c19a2d949628451033f037e85f37186dcef86301b4245",
+      "lib/types/host/source-sessions.d.ts.map": "c4829225a05ac9e4390c15b83384bc1a08b4b250beed6bc5a249a037f000f263",
+      "lib/types/host/source-sessions.js.map": "fa09b0d7f568266badbffcb193e9301156ef474ffc6f8c61775c22b078fc2aed",
+      "lib/types/host/tunnel-supervision.d.ts": "b4394d26bf95a55e1263fb288a3dff16c97fc7ea639f75de91c4f83fc203345d",
+      "lib/types/host/tunnel-supervision.d.ts.map": "0a8c4cf52ffa1cf66c1c8023707e370b24e5bd50e6467f8bc30bdb89ba1c1eda",
+      "lib/types/host/tunnel-supervision.js.map": "893a6c745561cdf2fb2222a17b5edca46b13657ecc446470a11dfc3d89ffc231",
+      "lib/types/host/tunnel-worker.d.ts": "05b8701d01439f53d18c416224d79537520335981a8e0679168052dfd623b0fc",
+      "lib/types/host/tunnel-worker.d.ts.map": "dda61e8eefc3162f3e92791e04dbb1397f0cb9e09a2991bd758f98f596a2085c",
+      "lib/types/host/tunnel-worker.js.map": "cb0567862baa5f4190c775e4fcb3a0ee32e8780d779cae6761348b6aea33ca8d",
+      "lib/types/host/viewer-access-policy.d.ts": "76a45fbae1a80492dbacab9706931d2be2ead97f88d04f305aa5c3a46553aece",
+      "lib/types/host/viewer-access-policy.d.ts.map": "9b4c45abb23c76d979be13528e0472f36e37004f3929aad3619f01d91bee65d0",
+      "lib/types/host/viewer-access-policy.js.map": "dd465b3ba929ed1ab45a3d65387f6904f7ea954dbda3c681d129e6b450522397",
+      "lib/types/host/viewer-assets.d.ts": "c7fb1bd48aa80b2226cd9abeb0d86c65b453216187040c3dce7fbf28369227ae",
+      "lib/types/host/viewer-assets.d.ts.map": "e15079fea4fa299e9c7bdd0fcf1fd15db7efee0f60ebaf9b7f24006c1e712fdf",
+      "lib/types/host/viewer-assets.js.map": "be6b26ce7c51d5f183c66924c78dd36d936debccc092093487af4de4e4ab5403",
+      "lib/types/host/viewer-capability-selection.d.ts": "007a142d18617c145da45ffb41fbe9a7f22090fb867bfcce3e17c2a3c92d9dd3",
+      "lib/types/host/viewer-capability-selection.d.ts.map": "77c53aacbda44785846fa3330b57a24078bc34cd9e76cfbb8bcfabc17334ce19",
+      "lib/types/host/viewer-capability-selection.js.map": "a739e56235f71c75a8eda10fc55585bf722a8f69346a3631cfcab0c31255ea4b",
+      "lib/types/host/viewer-capability-types.d.ts": "0664dc3d33248adcb71108eae6787c60317a5e7531cc2b7f43e8dcc7e0c1d920",
+      "lib/types/host/viewer-capability-types.d.ts.map": "f2afb62b9d848acc1b21f95bae40b19eca7c7a968f69974642790fcf74b49da4",
+      "lib/types/host/viewer-capability-types.js.map": "a41d66ad5e8d8d34f6f4ce9e1552f9a5d3d1baf7b2f2b0ec5db60a67b3862baa",
+      "lib/types/host/viewer-dispatch.d.ts": "af62ab97b95a666bbee2e97b3cf50b54ca2674c41219bccfe10d0a4abd4e3f9b",
+      "lib/types/host/viewer-dispatch.d.ts.map": "507a859248f6d1536749d6202c7a1ae393b5640045b51e1656f36b8802212512",
+      "lib/types/host/viewer-dispatch.js.map": "f05d71c80561f554c9459a607892487840bd9100d53937b00a77049f3d0e669b",
+      "lib/types/host/viewer-fork.d.ts": "0a19ba5d348c564ae861ec2f674c9fc9484665c35924e51e6aa05601a1fca74d",
+      "lib/types/host/viewer-fork.d.ts.map": "bf199e99bf43581019a429979d9c1e4fa05806011f0d68b7b293fdc946d5be2b",
+      "lib/types/host/viewer-fork.js.map": "92b6b532b61c80d7bc0adfcd5c53ffb56d275301c95aa9f572af4e7499ef2a14",
+      "lib/types/host/viewer-lifecycle.d.ts": "4b9c0c5e921332a390837becf7263cd1ab56c8fe1be6b0bb71dd43d679d1c95a",
+      "lib/types/host/viewer-lifecycle.d.ts.map": "c00a15c5acedaa3963f0a0ef412e506b2413af022ef0a794e3922d1c5f6c6abe",
+      "lib/types/host/viewer-lifecycle.js.map": "5a0e58e5698e83f6c65a9762bc31b13dfc0eeba4db12d1cfbdbfbd0302430371",
+      "lib/types/host/viewer-principal.d.ts": "1e6b0658ab230022fbe83465c294ac337981e57c509a6f147cbf1bce7e17c4e9",
+      "lib/types/host/viewer-principal.d.ts.map": "a85f0d4b0062e7b33f454189884fbfb615e35aeacd8f257110c64394e165cbc9",
+      "lib/types/host/viewer-principal.js.map": "45c5c7bae3e3279e06b60d30dd2db22d4d8738329adb27d26b6d13dc0031ceeb",
+      "lib/types/host/viewer-read.d.ts": "d88182da0f47f0956c44b0e383c6911f60ea71655b52ccdf621bfbf9d6e95f1d",
+      "lib/types/host/viewer-read.d.ts.map": "7195c4ec356973aaf67c22fd77cdb5c424622a5cb06829faad6f5ced3c4a9f8e",
+      "lib/types/host/viewer-read.js.map": "27e66be830c7379cccf8224b7b5aa07d76b79cd1751b0314ade0c809c319d1b5",
+      "lib/types/host/wire-json.d.ts": "c7321c310786c41877487ddefbe9352eddacf94402fb38d3cd7966b1721d4527",
+      "lib/types/host/wire-json.d.ts.map": "377d6ef9bc4b139d1e0712c61ce9c3652ad16f43915edd48cfd2f1e92edcd0a1",
+      "lib/types/host/wire-json.js.map": "8002594e0b7cb2f0cfb166d48c87733fcf529227b0b924a3df9d099dd1988017",
+      "lib/types/index.d.ts": "bd4716810d898cde55d379047ed5402c012f39bbdcbff4126f92ca68e983fece",
+      "lib/types/index.d.ts.map": "f0ebd2f7dc3a28f9a5e6460805147dd584603913c2f3380cddc24d5f42755253",
+      "lib/types/index.js.map": "ac7fbadd648ca9de165a314ac4f8a08b3913527ce732ab14e07510e317159a75",
+      "lib/types/owner-gateway/cli.d.ts": "7d00280e6343e448e151959f30b5a875a3557f8473f9aad1a2727e6291166c62",
+      "lib/types/owner-gateway/cli.d.ts.map": "d0d5d77ea97c09c1c592237b189846895e147e73106ab7b6db4f74ee827b1dfd",
+      "lib/types/owner-gateway/cli.js.map": "a26cb719b04d4cbffe73ef859474f38191b8b114d8faee1faac2cec7a18de660",
+      "lib/types/owner-gateway/pending-rpc.d.ts": "2fd29810b43fd67034db8b244e96a16e97874c0a820bdc86e7accf02faf8a65c",
+      "lib/types/owner-gateway/pending-rpc.d.ts.map": "d4f26c37a668f044416181c624407a871f181324e19c17bb313e783ac7624d19",
+      "lib/types/owner-gateway/pending-rpc.js.map": "45e8990eb963754dbf6f224b320c5f7b2f996afcc662981442ec1676a5de3254",
+      "lib/types/owner-gateway/registration-url.d.ts": "bc79b939cc58933d4e18a5e2a405273ccf75cdd084f07b8884f9b2d38bc6f351",
+      "lib/types/owner-gateway/registration-url.d.ts.map": "00bc77eb879e8c9e43ae3ab6a0cb792b407263696d64efbb83d044b961b5b676",
+      "lib/types/owner-gateway/registration-url.js.map": "5313340a6b23776a605baa6cecb076df4228d9d7311c065ae85e63ee5a2cbf25",
+      "lib/types/owner-gateway/relay-refusal.d.ts": "bc8200bfdeea82085d79384e76155c6cfe67915f93d90bb0ad1080f20454eb15",
+      "lib/types/owner-gateway/relay-refusal.d.ts.map": "7d0158b3e15818c784dbe0f8f21d363ad9dcbc4fee03f18bf79cebac381c8e1d",
+      "lib/types/owner-gateway/relay-refusal.js.map": "e0eb04c60dd264fb2fa06d3b5e31e036185a4ed426c7219d0bbdcc082b7705c9",
+      "lib/types/owner-gateway/retry-backoff.d.ts": "06c9a5a77a169af5bb394d2aa71b1e62861f4de6f945a2af5024a25cf32130c4",
+      "lib/types/owner-gateway/retry-backoff.d.ts.map": "ca48b3e744b37fdc682bb06d3dc4af4800eaa6f67831ced53119aa1f1760678c",
+      "lib/types/owner-gateway/retry-backoff.js.map": "af621bcd028801de0d5bfb92b48ed3c4a3f5679a534f8f787f6f8d84ee5c5cbf",
+      "lib/types/owner-gateway/worker.d.ts": "3bf31e7c05cfc987aeefdd884bcb4273af21a04fe3e408178b597625237abbbe",
+      "lib/types/owner-gateway/worker.d.ts.map": "8923119f411666e18188dfb9f722dd580e25f47e051b2694bfcd2da7297a0581",
+      "lib/types/owner-gateway/worker.js.map": "e27a21c911ad14787424a690fb75a43bc909d2751a2b88ac487ec754c04e1058",
+      "lib/types/owner-identity.d.ts": "6dfec6907f738a0d22e0d6d8a190391f0a137e1678a971f5541531a3edef509c",
+      "lib/types/owner-identity.d.ts.map": "e44fe6ba1b2d418771f6af79e77f122f32e17e707ad65a7a34c8f7629d9bdac5",
+      "lib/types/owner-identity.js.map": "88c3f5b90acd2289a9fa2cbfc2f877caf220edc0c309c8c914393f3a1030c78e",
+      "lib/types/read-budgets.d.ts": "de0636f38c29c40a51b6fcd22bb554cb62599d7316b385abe626fe6967f2f671",
+      "lib/types/read-budgets.d.ts.map": "51daeb4979d3d0111684a6163726daf7d334b2e403b4d4c39ef68873366aa229",
+      "lib/types/read-budgets.js.map": "6d5471c262ea55f7cd7ce3775f2705ceb12fbff1d017ea3eec34ddee8c478f70",
+      "lib/types/share-api-types.d.ts": "550ab58b2d8e35b666461cd692f161e00cb53aab802354decf6f63e17d2ed6ef",
+      "lib/types/share-api-types.d.ts.map": "72b94aa7e7ea41b04627b10b7d23a169c07fa89f2a8f69cf05092becd2053c43",
+      "lib/types/share-api-types.js.map": "b2ff2533af78ce3e3d44b2841622464fa345775d181a4e61c7edaea5b1790806",
+      "lib/types/viewer-channel.d.ts": "4fdfbb4f9099382571ed1174b417ad3f49c07f748d45064895b1f00c5ae90faa",
+      "lib/types/viewer-channel.d.ts.map": "fe4fcc76784035e6a9487826443f4f3eb6d2a23aa91959bddb64d78bf8d1b2c2",
+      "lib/types/viewer-channel.js.map": "15634d3e40f998034e0328c7b8030720f3c7f6015101a9c83f6720c56ec05929",
+      "locale/de.json": "5ed42a0483f762b70b66fe1a623d821dd407e2ba0cea37cea1638f527384c99b",
+      "locale/en.json": "830fe19db6d0b9e1dfc2b5d21a453fc56251cfcc49054d0a080838230512d79d",
+      "locale/es.json": "61485e3384500f8c92ba05929b49b64336977a46f66650655bd40c4e3cc44c74",
+      "locale/fr.json": "dfcea5a57477c7cf9482180fd5f174376f5ca5154a59cd96669f30f7617ec05f",
+      "locale/ja.json": "bba2a8fb9dc7d271a19b25d6e3c53c31758d027f0ee61a12b65a6c4212d5e42f",
+      "locale/pt.json": "11ada17462f17767ab7b14920705581e93afa0aeaf3477e75d717a6472522d8f",
+      "locale/ru.json": "382f608636ffda0c50fadb02ebebb12035764bb4ecbe95ee5f3bab6fc71e2fe0",
+      "locale/zh.json": "8f5ba68e0e53bfb3bddb673e6f4ecf77d42cf12eb8c5b165257d882d1d908cdd",
+      "package.json": "1decb938c2710a33a1440df07ec6f7f52aa21b9de7b009a66e7094e7d8438d53",
+      "src/client/ManageSharesDialog.tsx": "2e1ba4dd3a8e8e788687dc93ba5a424a1fe5756851cab11068db78f3ea42f947",
+      "src/client/README.i18n.yaml": "8fa7139e7ec855118558e37b01423de7bfd9be805d3aa826d9a31cebc62f1d30",
+      "src/client/README.md": "805384ea67a26ed24c86a0730946348557166e9e609ce221bc04e64e4958b962",
+      "src/client/README.zh.md": "d4f3fa0bce3d10e28d66a0aed76abde7d6909388c7ea67c5ab3c258a9937d089",
+      "src/client/ShareAction.module.css": "d462157149ed494df0eb5cfe951fd3c2c31dd8ab8fad5b737ead6bb6dde21210",
+      "src/client/ShareAction.tsx": "f0993a4fca1178cc7915102f48e796fe44f67844223b98c3febfb120942e545b",
+      "src/client/ShareCapabilitiesPicker.tsx": "23c07f55452da32545019c08a8440598ff8900179dd3e1050446f216b9fd9d02",
+      "src/client/ShareCreateForm.tsx": "1a5b73ef235f6a0cdd5bd00772008f115144a2217c0d3f9081e3c2c461c1c097",
+      "src/client/ShareDialog.module.css": "efdde156f732c35f17b49ade41b8c9d17f3e8239e9c6e7eee96ea93a27cf8c1f",
+      "src/client/ShareDialog.tsx": "1f4998bffa6b8b6698db8f1c3960c7d4c8fa5c92a37a584268459d7e1baba741",
+      "src/client/ShareEditPanel.tsx": "caa45b02505c51581a67aae1e245c5a4831356145d569a59d74b3647927e60a6",
+      "src/client/SharePermissionFields.tsx": "0009774dde4de8ac3a7de50dbafe37069bcfa9a9cb004878959896060913cc86",
+      "src/client/endpoint-classification.ts": "03fbba6597a66c4e891089daf2d2f4d86b4e019a0f4f0aceb1d68d37f128e949",
+      "src/client/index.ts": "1de518fe74c1070f89e60f623278de4ec2991d3d2f9769e7d6914d3c144cddea",
+      "src/client/locales.ts": "a63c71d63ed55418757ddd15f94f2ae46f7496a97af779b22fa186c2febb5f3e",
+      "src/client/owner-display.ts": "ece5fad0ae632519c815125302d2362a08dcd4f3dafbbdb6ca2108767ef7c88b",
+      "src/client/owner-identity-login.ts": "32b752da4769efa06307a7328b2dfdcde87ec3ea018a44c3d2fe56115af5dd1f",
+      "src/client/owner-identity.ts": "e869581d74e84591b8854901afed687819cd5c70fb27286b304d8ba3e86c8f92",
+      "src/client/owner-login.ts": "47f7f8fb294a20937d660675e95e90de2fdb40fbb9fab6daab8794a338e8fcff",
+      "src/client/owner-routes.ts": "ea22ecaeac56ea4bdd79f31b86fea6a12dcb465be2adef180ccd190f6cd0b084",
+      "src/client/owner-shares.ts": "acc9652f0cb01d3879cbff923940221d9c5c559154067a9cc9d9e44227cbdca2",
+      "src/client/share-navigation.ts": "3501dc68cbb9ae3462c1b1655dd003a7eefceaff5551b5658a488f4a946baab3",
+      "src/client/share-options.ts": "e31a9c4c89e94414924994c94ebbcc251ef68ce59e4ba8fb717ea3a0e81df9b5",
+      "src/client/share-relay-address.ts": "621c9e055fcdb887eb6216de7dc63dbc8ad26ca654e99143b216812326ddaf43",
+      "src/client/share-types.ts": "9bc79fe63b4f11d98db070d73525e48ca9ede83b8fafd4daf44dd2eeba88e8d6",
+      "src/client/user-origin.module.css": "5410784a3066aee97bdd52861d245e29f4f52b9c0d61454666cb8fda2e92c90f",
+      "src/client/user-origin.tsx": "42df3bd25d7c70ff0e033a27af4b5cf77b0870445a6d0f2eb45665d1b4a48c11",
+      "src/client/viewer-brand.module.css": "eb9d80ff246ddaa107aa93820dfcbef0cc2c5538185308114a196bfc6bd968a0",
+      "src/client/viewer-brand.tsx": "da01e185d903de30618777df6f58c25ca41a12c3df9ca9bcc648404b85b9a6b8",
+      "src/client/viewer-capabilities.ts": "08f83126d030626e94bcb66d08444f2fb74a548ee9c5600ab802acff9dffc120",
+      "src/client/viewer-context.ts": "bab1af692b78f058cde182b39605c51deafccd36cb9c202de66c8badc63c8b2a",
+      "src/client/viewer-model.tsx": "c564eabb82fcad33e3cea07ef7a6c8ee78cebb068a8e5f78594edf7daf90f48e",
+      "src/client/viewer-permission.tsx": "edcf9a75abe9c5ed19771a27dea465e0b1ee0e00ed879d888877fcd2eb8e0221",
+      "src/client/viewer-plugin-warning.ts": "1923edb98b3b04bb7490f999d29e58c46070a25dc86b3609033631f2e48d3f2e",
+      "src/client/viewer-seat.module.css": "36e099e2a5dfcd1d71dde1dd952a00a0911c50099dd53db9b1507af8a328d8e6",
+      "src/client/viewer-seat.tsx": "a7382b6e33a895ddbb39ed465279c259fd04d05e15efaab6fa17f26f1ac5b83f",
+      "src/client/viewer-session-plugin.ts": "443d61a08d965fad637bfd3464be18ee3e87d6eaa514d78bc385be6483cc920a",
+      "src/client/viewer-session-row.tsx": "bc8fb450cdb5c469f50f85104ed0a5340c100c8a0b5fcfbf4bb0c610df9b4406",
+      "src/client/viewer-session.ts": "6f3efcf2d96abcd75a31e3c5a1b4686535341185b11e2cdc0d141c5a9356fc22",
+      "src/client/viewer-share-path.module.css": "4b0f98dd02e30d21882523d69be0e6c53e1f162e9cf4e1948d974d370e57c340",
+      "src/client/viewer-share-path.tsx": "a18cc8039a33699422790da2f632a0688fe451445a08f171cb8102d3a412ea78",
+      "src/client/viewer-status-banner.module.css": "6d3546979bf132c67fa45fffea006828fa393cb6a0bef5987e1842c7a67330cb",
+      "src/client/viewer-status-banner.ts": "c2f71c6aa38ad320aa58fe16b5947d47a33b4ff4498d79b435b7cf9c1355121a",
+      "src/client/viewer-status.ts": "a89c2b0a8afc69e6678642a08ffa050bc1bd7063f8f78588ce27837d55e86a82",
+      "src/css-modules.d.ts": "e28410d74a0d763364c04fa690c2ca2202ad3019c74f8f5205e8dc6cba69c02f",
+      "src/endpoint-classification.ts": "a72481014e6b461aa420fae479db9f6592f3eebc9a535f439a43e76ec5d36362",
+      "src/fork-lineage.ts": "6bf5dcdd4ad51c475cb8f4ab700b1417690d2de940b5777c82bbe8986a2ebf87",
+      "src/host/base64-url.ts": "e5a45bda41f47ae16ceef8b9e3710303786c53a3a58fdb7b89fac719d927ccec",
+      "src/host/bundle-titles.ts": "3d38dd6c6fd2c985a3e61895d199fe751c29303075ce662d2bbaeff5aae3ded1",
+      "src/host/fork-ceiling.ts": "5982689acf4a1e8dfa4bb81a54f26622f8c3d6f157a641227174091171eb5ad9",
+      "src/host/fork-enforcement.ts": "40ab13fb5bdb592c0060060d129dcb0f8fd8fd0f1e76033d3a11740b98856043",
+      "src/host/fork-policy.ts": "ad9af60882005ad976669ccd418aa4fd4ab9d631a502500b49b2d24abed018af",
+      "src/host/fork-registry.ts": "a530caf97a4d336c98a7b707bd5818a3341bbee763a8e4e65b89b8f066d234fa",
+      "src/host/fork-tool-guard.ts": "2abda88fc956b77a81e6f87093dd1abc3f8859477471fb17333d84623a5a07a1",
+      "src/host/owner-authorization.ts": "b36c779b4f5a3dac434553c8d7bef84024e009543b594b161c50b54ceeb6d023",
+      "src/host/owner-credential-file.ts": "545cfa8e46d255c875702f60e6817496b6a2d2bb029558a88131fe18be1dbdac",
+      "src/host/owner-http-routes.ts": "eeeb2a3d957bca5fa21407bc32eefe155af6215cd7cac39284c60d423661fcc1",
+      "src/host/owner-persistence.ts": "24926adc7a2af505e0eceeba5b78c5b78b46514c49537557801523c4801edf6c",
+      "src/host/owner-share-operations.ts": "a0268a7dca00d0ffe097d45e5749a144b8a0d8e8282478945313191e7665537c",
+      "src/host/owner-types.ts": "7a9ff32f76d808efb814746beb33c398f40f73e4a24e6cd0e997b697083e3dca",
+      "src/host/relay-authority.ts": "92be975f9341d32ac3f2724592a7202e6f3f9e7a38b18269048becee4a85c698",
+      "src/host/relay-fetch.ts": "017a87d443dccd5fb3355ce1f8bc4c59eeea4b821d72588a25d272b99decfdfb",
+      "src/host/relay-h2-idle.ts": "b282ba2afda5b24493f91a9a91451d0c5cf494f3822e3143ce7b508311de6fb2",
+      "src/host/relay-url.ts": "f51cc5e8c5f8c860cda71a96f0e3c7116979bdce35545b404a4bf1e943141e67",
+      "src/host/share-host.ts": "34cd1e2235cc555e3094824ff4078e284b45443a01de080c04cfe7d6fcd60616",
+      "src/host/share-operations.ts": "748c00151c5adf4232a0d7d2f124b25ee97572bfe63770a358df1205e84f7a46",
+      "src/host/share-remote.ts": "52413faf2a57ce6a6ecc2ca5da32b90bf157e50f53e2470c2aadf70a9be8e74d",
+      "src/host/shareable-catalog.ts": "580490668e9fb84596cae13e072628962a3a9fa4382931414cf77c719a535b2b",
+      "src/host/shared-tools.ts": "2fb569a29d383b64954d9b2945e04996d4858bf68b2e7b5dbc1069762d71e6d4",
+      "src/host/source-access.ts": "a55ecdcc7d0e6d07f4c52a28762ab4ec4ce329faaf2f7e46c33ccfc958cb7141",
+      "src/host/source-sessions.ts": "833cfc77cd7f7cebc9e67af6aad86ce646e6ddda767ab521b698283d59faf601",
+      "src/host/tunnel-supervision.ts": "f4307ef8cd645788e54d8dc81923c3ab1eee90b3f3f25ba0d4d64c3740dc7a7e",
+      "src/host/tunnel-worker.ts": "75a11f5b6922772fdd3800c5fc725668ceea652b5c6a62d9ae3ba46a103f8c2f",
+      "src/host/viewer-access-policy.ts": "85898b9626f33d9922095cd07b8a9f7783951dbf10269fe4aef44ad4cdd840ef",
+      "src/host/viewer-assets.ts": "4ad01d065fd655694e9f49c01b9dfa94362413c2cd014e4b3116218d01d3a6fb",
+      "src/host/viewer-capability-selection.ts": "71449764d359ae08aac1ada82925d9e4bdfbc81e257eccb63bab51d5b41d82fe",
+      "src/host/viewer-capability-types.ts": "2d0fc2ad0192586edaf7560c0df059da093e3019921c6f8141cb1e07a3b95efd",
+      "src/host/viewer-dispatch.ts": "501b6e0fa620db011743bd82a6197862a95e8430e56cc4b5f2ff67b1aec540d4",
+      "src/host/viewer-fork.ts": "53e309351a61dbde53b5e6e1283f88fecc08c5353cfb53ce6d40e149717a4de9",
+      "src/host/viewer-lifecycle.ts": "e0e976b3ad8bb583aced6df5cd81d370b4415a735478078369b3182ba3c6c5ae",
+      "src/host/viewer-principal.ts": "a7200b07801c3bb2f25b5b9a8c3f3c3768d6d46a3b9ec75a52b56def5ee50fd1",
+      "src/host/viewer-read.ts": "356f9f65e75b2f9a2fe419e875bd46382b1785a6daa3cb51be596142da870620",
+      "src/host/wire-json.ts": "5cbe5ee78e7c41ff3dd5a8005abb6a046fff4c71e6f4f443175ed5898cae6c78",
+      "src/index.ts": "31f7ff71a7213c2e0c30b894f3b8c0f3af9181413dc903b7d475038cfabde1b1",
+      "src/owner-gateway/cli.ts": "72f24a5ff0d8d856108840de52bd3ed53be69cceb0c2c452031f76fe27069681",
+      "src/owner-gateway/pending-rpc.ts": "6bedb71cbe80bc3c8ac444e37a94cd9a75d96ea7209f0ee2ab3643d4cf45ae3e",
+      "src/owner-gateway/registration-url.ts": "4d39c4770b6e2b0a9147ad205d56b8cd2d56e88a52597e10353ce49d7b1455e8",
+      "src/owner-gateway/relay-refusal.ts": "e5da1212e3bc48711a60918ff08b32b58dd3f4bb7154be0544d8a41b42b7869e",
+      "src/owner-gateway/retry-backoff.ts": "448c89be8916358e8a3d1fe649994aebb7a0eccfe7c0044de4cbd9c0bdf578d3",
+      "src/owner-gateway/worker.ts": "e7786af60654283b5478e38515bd69c2594d2329abf7e886cace4db249c09faa",
+      "src/owner-identity.ts": "ddb6d9a4820d3f53d3dfbe32d263c03fff4500aa6a9d053458ec4a6cf7686368",
+      "src/read-budgets.ts": "b36725b7bd7c8a045312268e7fb09643a15ec3326f25a9546c8c52f505e1e672",
+      "src/share-api-types.ts": "6a4f340e44c61d1e5462e37e42b13a1b6ad645a1c071667acc1533dc3d5a64b6",
+      "src/viewer-channel.ts": "1360263acf2803909280203e7728749e5162e4861320d05b65209e9c34282358"
+    }
+  },
+  "files": {
+    "patch.json": "962c904751629799a061afeabda0d6812c023f665da15de707b632da31b6370a",
+    "package.json": "f11136d1e33cb20fc7fc277d14762fe0571a6eccd6ffe270ef05b551bba4b342",
+    "package-lock.json": "a4653092f2ed46c40b7b253ffc90f94a2c9d5787fa50de31603abe9fe2e094c6",
+    "original-package.json": "3c73a5c765bd7f235142c48b49adcf2a3c158089157f618da33c1c9d17d71db6",
+    "original-package-lock.json": "16a102bb82616ac04a931d4ece4f085d6e24cf9b4b267af179fe7bd3fb19b15e"
+  }
+}
