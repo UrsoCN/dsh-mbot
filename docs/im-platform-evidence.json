@@ -1,9 +1,36 @@
 {
   "passed": true,
+  "version": "5.12.0-mbot.2",
   "upstreamIntegrity": "sha512-Hica+fHIfBrWWx+O0AXYOQKx98/6nyQ/co55umBe3tHUNOd7cqBQMFKht3sYmE3aP1A+qZY57ggmlzhRLuRn9w==",
-  "artifactSha256": "f9d31d47eeee5df84100d3a172ab39c21e69b80283e942d65867c60775f6d992",
-  "hostBundleSha256": "37beb8ba5a931e6822f1fe6facf29454b940505f5f8bfb25152959b8b6b26205",
-  "sdk": "@tencent-connect/qqbot-nodejs@1.0.4",
+  "artifactSha256": "6719550048e1e53a1b43875d69b8e84a543ac484a3bdec430397b41de76c8336",
+  "hostBundleSha256": "11c9bfeaa9252e282e54c05858fde73115c118635388f7578e9daffebc735255",
+  "artifactResult": "/tmp/mbot-im-repair-eb9e-final-artifact/result.json",
+  "sdk": "@tencent-connect/qqbot-nodejs@1.0.4-mbot.1 (maintained from official 1.0.4)",
+  "qqSdkIntegrity": "sha512-gU5HySLplczZXMUjM7NtiUACY7YfX9YlI/R9PKzCLMgLmHvwsX9L2sitsrYPMentGUr9b8NLfSaSTsndF77NBA==",
+  "qqLifecycleVersion": 1,
+  "qqSdkManifestSha256": "c20a4e876b1706ab33e20d550bc3f0679bf65848e14ed738c79315996b1c3943",
+  "qqSdkSourceFiles": {
+    "src/QQBot.ts": {
+      "before": "056974832c216b4d481c33edab2d82ab62b26ef32a3b3f9b23f0585f42cc990e",
+      "after": "1b52dd39ca2947553dccd047624da4aff936c67046652051e5da814693c10fda"
+    },
+    "src/protocol/gateway/gateway-connection.ts": {
+      "before": "c369f322b77801d5f6d2127079743098bb9f9468e360e2caf78f203b2a32f15c",
+      "after": "b3ba33a0fdd91b7031cdb9afa3db521d34c04b13a4e59551d8b562ec250d26fe"
+    },
+    "src/protocol/api/token.ts": {
+      "before": "3d0b659227657fe75d86ca96db8f9609e15ff0358197fb772b0366765f96666d",
+      "after": "7e504c65e650099b18d8c2017edb5972bcc4aa5ade1f4042612f5350ddad156e"
+    }
+  },
+  "qqSdkDistSha256": {
+    "dist/QQBot.js": "f5ebf9c8a95fa00c8c313ad88895cab5e81dee72b2e6a80c941b00f2397f92f1",
+    "dist/QQBot.d.ts": "1fabd98201519f7b0ce7d2085a042ada4487f889de6ad8c316079ee399151be9",
+    "dist/protocol/gateway/gateway-connection.js": "422b083c8241bc7cebb1072130f5af3227d56a0d7cdb3e205ee9564789005942",
+    "dist/protocol/gateway/gateway-connection.d.ts": "73f88c0b03a3364f94729b78deae3603dea1b27b34b70547ffc862c13a2c30bd",
+    "dist/protocol/api/token.js": "aed75c12fb798f61a4a15a7e582d2691a5d3c8aa131514aff5590c365b475cc7",
+    "dist/protocol/api/token.d.ts": "3256fb9939715ca0ed2525a3101f4a7e5bad2410368188e9439ae27925e3609c"
+  },
   "telegram": {
     "capture": true,
     "cursorAfterAccepted": true,
@@ -22,32 +49,342 @@
   "externalMessagesSent": false,
   "unitTests": 9,
   "lifecycleTests": 13,
+  "naturalDrainTests": 8,
+  "installedNaturalDrainTests": 8,
+  "projectTypesPassed": true,
+  "artifactDeclarationsChecked": true,
+  "sdkReport": "/tmp/mbot-im-sdk-L4p1fO/report.json",
+  "qqDrain": {
+    "passed": true,
+    "tests": 8,
+    "sdkStartStopUnreplaced": true,
+    "localHttpAndWebSocket": true,
+    "externalTraffic": false,
+    "reports": [
+      {
+        "path": "/tmp/mbot-im-qq-natural-drain-6tbS5U/report.json",
+        "passed": true,
+        "connections": 3,
+        "gatewayQueries": 4,
+        "tokenQueries": 3,
+        "closeAcks": 2,
+        "standalone": 0,
+        "delayed": "gateway",
+        "oldRuntimeRetainedWhilePending": true,
+        "noLateOldSocket": true,
+        "sdkStartStopUnreplaced": true,
+        "localHttpAndWebSocket": true,
+        "externalTraffic": false,
+        "source": "/tmp/mbot-im-sdk-L4p1fO/installed-package"
+      },
+      {
+        "path": "/tmp/mbot-im-qq-natural-drain-TsCIpe/report.json",
+        "passed": true,
+        "connections": 3,
+        "gatewayQueries": 3,
+        "tokenQueries": 4,
+        "closeAcks": 2,
+        "standalone": 0,
+        "delayed": "token",
+        "oldRuntimeRetainedWhilePending": true,
+        "noLateOldSocket": true,
+        "sdkStartStopUnreplaced": true,
+        "localHttpAndWebSocket": true,
+        "externalTraffic": false,
+        "source": "/tmp/mbot-im-sdk-L4p1fO/installed-package"
+      },
+      {
+        "path": "/tmp/mbot-im-qq-natural-drain-7aFlwV/report.json",
+        "passed": true,
+        "connections": 6,
+        "gatewayQueries": 6,
+        "tokenQueries": 6,
+        "closeAcks": 6,
+        "standalone": 0,
+        "socketCloseAwaited": true,
+        "lateReadyAndMessageRefused": true,
+        "coldExclusiveConsumer": true,
+        "unsupportedAttachmentRefusedBeforeCallback": true,
+        "coldProcess": {
+          "passed": true,
+          "freshOsProcess": true,
+          "persistedExternalMode": true,
+          "exclusiveConsumer": true,
+          "sdkStartStopUnreplaced": true,
+          "standalone": 0,
+          "externalTraffic": false
+        },
+        "sdkStartStopUnreplaced": true,
+        "localHttpAndWebSocket": true,
+        "externalTraffic": false,
+        "source": "/tmp/mbot-im-sdk-L4p1fO/installed-package"
+      },
+      {
+        "path": "/tmp/mbot-im-qq-natural-drain-yJTGBF/report.json",
+        "passed": true,
+        "connections": 3,
+        "gatewayQueries": 3,
+        "tokenQueries": 3,
+        "closeAcks": 2,
+        "standalone": 0,
+        "actualApplicationCallbackAwaited": true,
+        "sdkStartStopUnreplaced": true,
+        "localHttpAndWebSocket": true,
+        "externalTraffic": false,
+        "source": "/tmp/mbot-im-sdk-L4p1fO/installed-package"
+      },
+      {
+        "path": "/tmp/mbot-im-qq-natural-drain-lG0AnA/report.json",
+        "passed": true,
+        "connections": 2,
+        "gatewayQueries": 2,
+        "tokenQueries": 2,
+        "closeAcks": 1,
+        "standalone": 0,
+        "failedCallbackRetainsOriginalRuntime": true,
+        "sdkStartStopUnreplaced": true,
+        "localHttpAndWebSocket": true,
+        "externalTraffic": false,
+        "source": "/tmp/mbot-im-sdk-L4p1fO/installed-package"
+      },
+      {
+        "path": "/tmp/mbot-im-qq-natural-drain-sJCMaS/report.json",
+        "passed": true,
+        "connections": 1,
+        "gatewayQueries": 1,
+        "tokenQueries": 2,
+        "closeAcks": 0,
+        "standalone": 0,
+        "startupDelayed": "token",
+        "nativeStartupDrain": true,
+        "noLateSocket": true,
+        "sdkStartStopUnreplaced": true,
+        "localHttpAndWebSocket": true,
+        "externalTraffic": false,
+        "source": "/tmp/mbot-im-sdk-L4p1fO/installed-package"
+      },
+      {
+        "path": "/tmp/mbot-im-qq-natural-drain-fpWUem/report.json",
+        "passed": true,
+        "connections": 1,
+        "gatewayQueries": 2,
+        "tokenQueries": 2,
+        "closeAcks": 0,
+        "standalone": 0,
+        "startupDelayed": "gateway",
+        "nativeStartupDrain": true,
+        "noLateSocket": true,
+        "sdkStartStopUnreplaced": true,
+        "localHttpAndWebSocket": true,
+        "externalTraffic": false,
+        "source": "/tmp/mbot-im-sdk-L4p1fO/installed-package"
+      },
+      {
+        "path": "/tmp/mbot-im-qq-natural-drain-eWf9bU/report.json",
+        "passed": true,
+        "connections": 3,
+        "gatewayQueries": 3,
+        "tokenQueries": 3,
+        "closeAcks": 2,
+        "standalone": 0,
+        "captureWithoutTransitionDeadlock": true,
+        "queuedReplyCancelledBeforeDispatch": true,
+        "sdkStartStopUnreplaced": true,
+        "localHttpAndWebSocket": true,
+        "externalTraffic": false,
+        "source": "/tmp/mbot-im-sdk-L4p1fO/installed-package"
+      }
+    ]
+  },
+  "installedSdkReport": "/tmp/mbot-im-repair-eb9e-accepted/natural-report.json",
   "officialInstallation": {
     "installedViaOfficialDsh": true,
-    "version": "5.12.0-mbot.1",
-    "artifactSha256": "f9d31d47eeee5df84100d3a172ab39c21e69b80283e942d65867c60775f6d992",
-    "hostBundleSha256": "37beb8ba5a931e6822f1fe6facf29454b940505f5f8bfb25152959b8b6b26205",
+    "hostVersion": "0.2.2-rc.5",
+    "version": "5.12.0-mbot.2",
+    "artifactSha256": "6719550048e1e53a1b43875d69b8e84a543ac484a3bdec430397b41de76c8336",
+    "hostBundleSha256": "11c9bfeaa9252e282e54c05858fde73115c118635388f7578e9daffebc735255",
     "sourceAndTypesMatch": true,
-    "modifiedSourceFiles": 11,
+    "modifiedSourceFiles": 15,
     "addedFiles": 2,
+    "sdkFiles": 295,
     "allPackageFilesMatch": true,
+    "allPackageFilesCompared": 822,
+    "installedSdkNaturalTests": 8,
+    "independentNpmCi": true,
+    "artifactBytesIdentical": true,
+    "rebuildResult": "/tmp/mbot-im-repair-eb9e-final-rebuild/result.json",
     "liveProfileModified": false,
-    "evidenceRoot": "/tmp/mbot-im-repair-00ca-dsh-install"
+    "evidenceRoot": "/tmp/mbot-im-repair-eb9e-accepted",
+    "recordedAt": "2026-12-06T20:21:22.402967+00:00"
   },
   "rebuild": {
     "independentNpmCi": true,
     "artifactBytesIdentical": true,
-    "result": "/tmp/mbot-im-repair-00ca-build-clean/result.json"
+    "result": "/tmp/mbot-im-repair-eb9e-final-rebuild/result.json",
+    "compiler": "typescript@5.9.3",
+    "verifiedSdkFiles": 295
   },
   "repair": {
-    "credentialRebind": true,
-    "qqQrActivation": true,
+    "taskId": "im-platform-contracts",
+    "runId": "RUN-eb9e4229",
+    "targetCommit": "8dafb9f4bb02dbbff29f1ee0886f27a79c882c8b",
+    "codeCommit": "9594666aa1ec0f049110d188187233764f84b83c",
+    "backgroundConnectRegisteredAndDrained": true,
+    "tokenAndGatewayAwaitAbortChecks": true,
+    "realSocketCloseAwaited": true,
+    "sdkCallbacksDrained": true,
+    "actualApplicationCallbackDrained": true,
+    "failedDrainRetainsSdkRuntimeController": true,
+    "reentrantCaptureAndReplyDrained": true,
+    "naturalReconnectAndRepeatedRebind": true,
+    "freshOsProcessColdConsumer": true,
+    "credentialRebindPreserved": true,
+    "qqQrActivationPreserved": true,
     "undefinedOrOmittedModePreserved": true,
     "queuedStaleDowngradeRejected": true,
-    "staleReconnectRejected": true,
-    "drainFailureRetainsRuntime": true
+    "nativeSdkStartStopUnreplacedInNaturalTests": true,
+    "maintainedSdkSourceExplicitlyModified": true,
+    "upstreamCapabilityClaimed": false
   },
-  "recordedAt": "2026-12-06T19:20:29.613374+00:00",
+  "logs": {
+    "build": {
+      "path": "/tmp/mbot-im-repair-eb9e-work/build-final-artifact.log",
+      "sha256": "c94a6b898f0c4aba4eb0cb53be06ac5f6746d9b3787725a7ad9f762462280b0f"
+    },
+    "independentBuild": {
+      "path": "/tmp/mbot-im-repair-eb9e-work/build-final-rebuild.log",
+      "sha256": "a4bbf58470182c7acb3b0a384e6028be1eb447036a107c58b7d296c58afd3977"
+    },
+    "projectTypes": {
+      "path": "/tmp/mbot-im-repair-eb9e-work/project-types.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "sdk": {
+      "path": "/tmp/mbot-im-repair-eb9e-accepted/sdk.log",
+      "sha256": "efdef4dcb31b67c1d6383704253dde6688d18d69e9a32c5677adb983117b1e7b"
+    },
+    "officialInstallation": {
+      "path": "/tmp/mbot-im-repair-eb9e-accepted/install.log",
+      "sha256": "1e89899bb39c309f3075591430f34ea1ae44ebbe2225d5f6d2ade59729e234e8"
+    },
+    "installedSdk": {
+      "path": "/tmp/mbot-im-repair-eb9e-accepted/natural.log",
+      "sha256": "5dba985efd17521c55bd347b840a0adb9dbf1ef469c8fc6801bb6bd656e3a08e"
+    },
+    "verification": {
+      "path": "/tmp/mbot-im-repair-eb9e-accepted/verified.json",
+      "sha256": "aa6c2f9962aa8a63f230b53f18e99405b783a8d7416f867aaf31f9dccc2b3dc3"
+    },
+    "taskInput": {
+      "path": "/tmp/mbot-im-repair-eb9e-work/input-verification.json",
+      "sha256": "2860bd570c4b25560e5090e2f4113b3bb2d535a3ffc02d78fc6beb357c888c63"
+    }
+  },
+  "previousQaFailure": {
+    "qaRunId": "QA-cd32c3e0",
+    "targetCommit": "8dafb9f4bb02dbbff29f1ee0886f27a79c882c8b",
+    "verdict": "FAILED",
+    "naturalProbe": "/tmp/mbot-im-qa-cd32c3e0.IurZiV/sdk-natural-drain.mjs",
+    "probeHashesVerifiedAndRetained": {
+      "/tmp/mbot-im-qa-cd32c3e0.IurZiV/queued-boundaries.mjs": "a3cfc6aa400e5253f2def9cabc94fdf6ec0486c268314e5f811144db025de5ba",
+      "/tmp/mbot-im-qa-cd32c3e0.IurZiV/sdk-drain.mjs": "9f7b41641ea54c7d5019dde84974a7f38cfc1b756031f68be5bbe25812731666",
+      "/tmp/mbot-im-qa-cd32c3e0.IurZiV/sdk-natural-drain.mjs": "f6e07c362d8f776968010ea961ae2f8ff1f2b252054a395a724c7a16d376541c"
+    },
+    "naturalDrainEvidence": {
+      "creations": 2,
+      "reconnectSettled": true,
+      "pendingOldGatewayRequest": true,
+      "oldAborted": true,
+      "connectionsAfterRelease": 3,
+      "oldSocketOpenedAfterAbort": true,
+      "nativeSdkStartAndStopUnmodified": true,
+      "naturalReconnectOpcode": true,
+      "externalTraffic": false,
+      "source": "/tmp/mbot-im-sdk-DWCfhX/installed-package"
+    },
+    "previousResultRetained": "/tmp/mbot-im-repair-00ca-build-clean/result.json",
+    "previousOfficialInstallRetained": "/tmp/mbot-im-repair-00ca-dsh-install/verified.json"
+  },
+  "previousVerification": {
+    "passed": true,
+    "upstreamIntegrity": "sha512-Hica+fHIfBrWWx+O0AXYOQKx98/6nyQ/co55umBe3tHUNOd7cqBQMFKht3sYmE3aP1A+qZY57ggmlzhRLuRn9w==",
+    "artifactSha256": "f9d31d47eeee5df84100d3a172ab39c21e69b80283e942d65867c60775f6d992",
+    "hostBundleSha256": "37beb8ba5a931e6822f1fe6facf29454b940505f5f8bfb25152959b8b6b26205",
+    "sdk": "@tencent-connect/qqbot-nodejs@1.0.4",
+    "telegram": {
+      "capture": true,
+      "cursorAfterAccepted": true,
+      "fixedReply": true,
+      "coldMode": true,
+      "sends": 1
+    },
+    "qq": {
+      "officialDispatcherAndSdk": true,
+      "unmodifiedRaw": true,
+      "passiveReply": true,
+      "coldMode": true,
+      "sends": 1
+    },
+    "liveAccountConnected": false,
+    "externalMessagesSent": false,
+    "unitTests": 9,
+    "lifecycleTests": 13,
+    "officialInstallation": {
+      "installedViaOfficialDsh": true,
+      "version": "5.12.0-mbot.1",
+      "artifactSha256": "f9d31d47eeee5df84100d3a172ab39c21e69b80283e942d65867c60775f6d992",
+      "hostBundleSha256": "37beb8ba5a931e6822f1fe6facf29454b940505f5f8bfb25152959b8b6b26205",
+      "sourceAndTypesMatch": true,
+      "modifiedSourceFiles": 11,
+      "addedFiles": 2,
+      "allPackageFilesMatch": true,
+      "liveProfileModified": false,
+      "evidenceRoot": "/tmp/mbot-im-repair-00ca-dsh-install"
+    },
+    "rebuild": {
+      "independentNpmCi": true,
+      "artifactBytesIdentical": true,
+      "result": "/tmp/mbot-im-repair-00ca-build-clean/result.json"
+    },
+    "repair": {
+      "credentialRebind": true,
+      "qqQrActivation": true,
+      "undefinedOrOmittedModePreserved": true,
+      "queuedStaleDowngradeRejected": true,
+      "staleReconnectRejected": true,
+      "drainFailureRetainsRuntime": true
+    },
+    "recordedAt": "2026-12-06T19:20:29.613374+00:00",
+    "host": "DSH 0.2.2-rc.5",
+    "node": "24.9.0"
+  },
+  "retainedIntermediateFailures": [
+    {
+      "path": "/tmp/mbot-im-repair-eb9e-work/natural-first.log",
+      "reason": "Fixture read a nonexistent Controller status.runtime field; fixed the assertion to the public Runtime status. SDK start/stop not replaced."
+    },
+    {
+      "path": "/tmp/mbot-im-repair-eb9e-work/build-final-ws.log",
+      "reason": "Initial direct ws declaration differed from the fixed lock; npm ci refused. Final declaration pins the actual locked ws@8.23.1."
+    },
+    {
+      "path": "/tmp/mbot-im-repair-eb9e-work/sdk-delivery.log",
+      "reason": "An older queued artifact was rejected against the newer source manifest while implementation changed. Final current artifact and manifest verified together."
+    },
+    {
+      "path": "/tmp/mbot-im-repair-eb9e-final-validation/sdk.log",
+      "reason": "Superseded queued artifact failed strict source-hash validation; retained. Final stable commit received a new build and isolated installation."
+    }
+  ],
+  "limitations": [
+    "Natural drain tests use actual maintained QQBot/GatewayConnection with local HTTP and RFC6455 WebSocket; start/stop/token/gateway methods are not replaced. Fixture READY is not real account authentication.",
+    "Generic captured-contract/config lifecycle fixtures still use scripted transport. They are separate from the 8 natural lifecycle tests.",
+    "No real account, external messages, Polaris deployment or actual business Host/Runtime recovery verification. Those remain for the main agent.",
+    "Full npm test is assigned to the Integration candidate by the user. R5, Bash SDK gaps and scanner cleanup remain deferred.",
+    "All SDK Runtime and official installation checks ran under the shared validation flock. No main/other worktree, real profile, tag, push or publication was changed.",
+    "Independent re-QA is owned by Supervisor; this is worker verification, not a QA verdict."
+  ],
+  "recordedAt": "2026-12-06T20:22:39.702626+00:00",
   "host": "DSH 0.2.2-rc.5",
   "node": "24.9.0"
 }

@@ -110,9 +110,25 @@ start/stop 的源码属于上述显式受维护补丁，不宣称仍是未修改
 实际 polaris 安装与 MBot 绑定必须在补丁独立 QA、Host 修复、域准入和 outbox
 交付后用官方安装/ConfigEditor 执行；现有服务仍保持原样。R5 不在本阶段范围。
 
-实现阶段已通过 8 项真实 QQ SDK drain 专项，覆盖自然重连、迟到查询、真实 close、
-回调/回复重入和新 OS 进程冷启动。最终包的独立 npm ci、官方 rc.5 隔离安装及
-全部文件 hash 核验正在串行执行；完成后更新 [平台验收记录](im-platform-evidence.json)。
-该 JSON 当前保留上一轮较窄的验证记录；QA-cd32c3e0 已发现并持久记录旧版后台
-connect 未 drain 的失败，不将旧 `passed` 记录当作本次 repair 的完整验收。
-真实账号连接、生产投递和 polaris 安装仍未执行；R5 暂缓。
+当前证据见 [平台验收记录](im-platform-evidence.json)：9 项契约、13 项原有生命周期、
+8 项真实 QQ SDK drain 专项及实际产物声明通过。固定产物为 `5.12.0-mbot.2`：
+
+- tarball SHA-256：`6719550048e1e53a1b43875d69b8e84a543ac484a3bdec430397b41de76c8336`
+- Host bundle SHA-256：`11c9bfeaa9252e282e54c05858fde73115c118635388f7578e9daffebc735255`
+- 主构建：`/tmp/mbot-im-repair-eb9e-final-artifact/result.json`
+- 独立 npm ci 重建：`/tmp/mbot-im-repair-eb9e-final-rebuild/result.json`，tarball 字节一致。
+- 官方 rc.5 隔离安装：`/tmp/mbot-im-repair-eb9e-accepted/verified.json`；15 个修改源文件、
+  2 个新增模块、295 个维护 SDK 文件、全部 822 个包文件、声明与 bundle 均匹配。
+  安装后的 8 项真实 SDK 专项也通过，包含新 OS 进程重新加载持久配置/状态和独占 consumer。
+
+8 项自然专项不替换维护 SDK 的 start/stop/token/gateway 方法；通用契约/配置夹具的
+scripted transport 验证与它们分别记录。SDK 的 start/stop 源码属于显式维护补丁，
+不宣称上游已有 drain。入站显式拒绝继续阻止不支持的附件进入应用回调；真正的
+回调/关闭失败保留原 SDK/Runtime/Controller，不能用取消收据代替静止证明。
+
+旧 QA-cd32c3e0 的自然 RECONNECT 失败探针、非自然探针及 hash 原样保留；
+旧 `/tmp/mbot-im-repair-00ca-build-clean/result.json` 与
+`/tmp/mbot-im-repair-00ca-dsh-install/verified.json` 未覆盖。初次夹具字段错误、
+依赖 lock 不一致和排队旧产物的 hash 拒绝也保留，最终验证只使用上述稳定新产物。
+真实账号连接、外部投递与 Polaris 部署交主代理后续；完整 npm test 交 Integration，
+独立 re-QA 由 Supervisor 安排。R5、Bash SDK 缺口及扫描器清理继续暂缓。
