@@ -82,3 +82,5 @@ flock /home/u/code/open_source/dsh-mbot/.issueq/validation.lock \
 首次 HTTP 夹具仅接受 CONNECT，而 undici 8.14.1 的默认 HTTP 代理改为 forward，返回 405；夹具接通标准 HTTP forward 后通过，并仍验证 HTTPS CONNECT，不修改 Host API 来迁就夹具。早期确定性 archive 的 umask、npm 双配置路径及历史公告语法拒绝均在成功前修正；失败目录和首次完整回归日志保留，不将失败记为通过。
 
 固定来源、官方 Node 二进制 SHA-256、实际结果路径/hash 和当前状态见 [验收证据](host-security-evidence.json)。失败产物均保留，没有移除原生日志、写者、锁、Git 或恢复证明来放行。当前仅准备隔离安装，尚未独立 QA、远端 ARM64/真实 IM 或生产部署；部署仍交主代理审查。
+
+Worker 已封存完整验收并提交 `ec5f0e3`，随后触及 IssueQ 一小时时限，未发布 Completion。Supervisor 在新隔离工作树恢复该确切提交，逐项核对准备、两版本 HTTP/SDK、完整回归与四类安装报告的 SHA，再执行类型及实际安装字节/回执验证。未重复不变的完整矩阵；新检查通过后交回独立 QA。
