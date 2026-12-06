@@ -48,12 +48,16 @@ export async function recoveryScene(workspace) {
   }
   await walk(workspace)
   const gitDir = git(workspace, 'rev-parse', '--absolute-git-dir').toString().trim()
+  const commonDir = resolve(workspace, git(workspace, 'rev-parse', '--git-common-dir').toString().trim())
   const gitStat = await lstat(gitDir)
   const journalBytes = await optionalRead(join(workspace, '.mbot/runs/active-turn.json'))
   return { head: git(workspace, 'rev-parse', 'HEAD').toString().trim(),
     statusHash: hash(git(workspace, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=matching')),
     diffHash: hash(git(workspace, 'diff', 'HEAD', '--binary')),
     indexHash: hash(await optionalRead(join(gitDir, 'index')) ?? ''),
+    headBindingHash: hash(await readFile(join(gitDir, 'HEAD'))),
+    refsHash: hash(git(workspace, 'for-each-ref', '--format=%(refname) %(objectname)')),
+    configHash: hash(await optionalRead(join(commonDir, 'config')) ?? ''),
     gitIdentity: { path: gitDir, inode: `${gitStat.dev}:${gitStat.ino}` },
     worktreeHash: hash(JSON.stringify(entries)), journalHash: journalBytes === null ? null : hash(journalBytes) }
 }
