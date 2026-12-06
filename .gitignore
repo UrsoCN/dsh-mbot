@@ -3,3 +3,4 @@
 .m0-outside.*
 node_modules/
 *.tgz
+.issueq/
