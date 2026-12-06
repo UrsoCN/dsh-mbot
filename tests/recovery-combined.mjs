@@ -24,5 +24,17 @@ async function run(args) {
   if (code !== 0) throw new Error(`Combined recovery acceptance failed (${code})`)
 }
 await run(['--test', '--test-concurrency=1', `--test-name-pattern=${cases}`, 'tests/plugin.test.js', 'tests/runtime.test.js'])
+// The dependency changed the persisted wire contract. Exercise its actual
+// publication/clear crash windows, current proof rejection and frozen readers
+// in the same locked entry point as the exact-PID recovery acceptance.
+const journals = [
+  'maintenance publication anchor', 'maintenance anchor authenticates',
+  'current durable proof cannot become historical', 'unsettled historical journal',
+  'delegated journal downgrade', 'isolated historical',
+  'checkpoint capture failure after lease acquisition',
+  'managed manual compact runs under barrier', 'sleep/wake blocks turns',
+].join('|')
+await run(['--test', '--test-concurrency=1', `--test-name-pattern=${journals}`,
+  'tests/core.test.js', 'tests/plugin.test.js', 'tests/runtime.test.js'])
 await run(['tests/recovery-entities.mjs'])
-console.log('Combined recovery acceptance passed: /proc, writer ownership, Inbox/config, entities and real Host restart')
+console.log('Combined recovery acceptance passed: /proc, current journal/proof and historical readers, writer ownership, Inbox/config, entities and real Host restart')

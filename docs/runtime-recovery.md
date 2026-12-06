@@ -124,3 +124,7 @@ Runtime 的前台 turn 保存 runtimeOwnership v1：foreground-only、workerDept
 本次 Run `RUN-59b25419` 的有效 Action 输入固定为 root/target `b0e388e914d1f79e79473e9c9c6814cd2c1d8528`，依赖 unified-journal source `6254bf1f0f72320e0701cc48047568481efb960b` 与 core-handoff source `1fb87582802b7bdf6a3782b9f8808810f3eba47d`。原 recovery source `1b9ad308a286ceb3b6cbe31e02b557fb119a50ef` 的 QA `QA-3f3abe42` 保留；原 Integration `INT-11d2aa39-5e05-4b01-b9bf-a1dc1f2b95a7` 因两个测试文件的内容冲突失败，没有候选或 CI，本次不提升原结果。
 
 已在分配 worktree 合并原 source，并逐块保留两侧 imports、统一 journal 的完整 lifecycle/proof/冻结历史 reader 与真实维护 publisher 退出检查，同时接入准确 PID/start/boot 退出和完整数据现场指纹的公开恢复重试。安装 probe 保留当前 journal schema 与域 context proof 检查，再复用同一个 recovery helper。下文将另记本次合并源码的实际类型、完整回归、联合入口、四安装与 Runtime GUI 证据；前述原 source 日志不作为新输入的验收结果。R5、Bash SDK 缺口及生产扫描器清理继续暂缓。
+
+新重试现场还包含原 journal 指向的工作树外私有快照目录身份、权限与全部常规文件/链接指纹，覆盖当前 `journal-contract.json`、ledger/header、原生事件、Worker 和恢复派生证明；不打印原文或 token。真实不可读 writer 退出期间修改私有 contract 的用例确认只调用公开恢复一次，拒绝重试。新专项 11/11 已通过（`/tmp/mbot-recovery-59b25419-focus.log`）；两次公开类型检查通过（`/tmp/mbot-recovery-59b25419-types.log`、`/tmp/mbot-recovery-59b25419-types-final.log`）。
+
+联合入口另串行运行当前 journal 的完整阶段 publication/clear SIGKILL、proof 防降级、冻结历史 reader、context capture failure、原生 compact/sleep 恢复用例，保留原 recovery/Host/Inbox/config/实体矩阵。Runtime GUI 改为等待 Chromium 关闭后通过已安装 `botctl recover`，再以原 Session 重开浏览器检查审计与回复；当前 Worker 用 `format/schemaVersion/lifecycle/policy/journalProof` 核验，不沿用旧 v3 断言。GUI 的子进程清理等待 stdio close。完整回归、联合与 GUI/安装结果仍按实际运行另行结算。
