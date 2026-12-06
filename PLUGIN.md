@@ -2,7 +2,7 @@
 
 当前基线 `dsh-mbot@0.2.0-rc.1`，Linux/WSL、Node 24.9+，实测 DSH `0.2.2-rc.5`。本文件维护插件安装、公开入口、生命周期和验证方式；用户操作见 [README](README.md)，架构/规划见 [DESIGN](DESIGN.md)，版本记录见 [RELEASE_NOTE](RELEASE_NOTE.md)。
 
-2026-12-07 [SDK/安全核验矩阵](docs/sdk-compatibility.md) 确认 rc.5 的 undici 8.11.2 尚有未修复公告；alpha.2 和当前 alpha.4 仍固定 8.12.4，而当前修复要求为 8.14.1。alpha Host 还要求 Node `^24.22.3 || >=26.13.1`。本仓库保留 rc.5 的兼容声明，尚无经过核验的安全升级 Host；候选不进入 peers/engines/CI 支持范围，不以开发 override 替代宿主修复。额外域所需原生贡献者排除、暂停和 cold wake 仍缺失。
+2026-12-07 [SDK/安全核验矩阵](docs/sdk-compatibility.md) 确认 rc.5 的 undici 8.11.2 尚有未修复公告；alpha.2 和当前 alpha.4 仍固定 8.12.4，而当前修复要求为 8.14.1。alpha Host 还要求 Node `^24.22.3 || >=26.13.1`。本仓库保留 rc.5 的兼容声明，alpha 候选不进入 peers/engines/CI 支持范围。开发分支已有独立验收的 [受维护安全 Host](docs/host-security-install.md)，在导入宿主前执行修复版 undici.install；原生贡献者隔离、暂停和无消息 cold wake 由另一个 [Host 原语补丁](docs/host-primitives.md) 提供。两层组合/ARM64 与公开域完整流程仍待验收，不能以开发 override 或单层证据替代。
 
 ## 安装与资源
 
@@ -35,9 +35,9 @@ dsh plugin --profile web add /tmp/dsh-mbot-0.2.0-rc.1.tgz
 | `dsh-mbot/client` | 附着 bare 包根行的 DSH 浏览器 half，Host 不导入它 |
 | `mbot` / `botctl` bin | 安装到 profile 的 `node_modules/.bin`；保留独立 CLI |
 
-`dsh.client` 声明客户端注入和 external；`dsh.bundle` 声明 patch 与 Linux/WSL 平台。关闭/卸载通过 Cordis effects 释放注册和监听，等待已转交操作；数据仓库保留。已有进程按实际 HMR 路径接管或重启，不能把修改同模块开关当作真实模块替换验证。
+`dsh.client` 声明客户端注入和 external；`dsh.bundle` 声明 patch 与 Linux/WSL 平台。关闭/卸载通过 Cordis effects 释放注册和监听，等待已转交操作；数据仓库保留。代码更新走 drain、实际旧进程退出与新 Host 恢复，保留原 Session/Inbox/审计；组件开关的 effect 生命周期与代码更新分别验证。
 
-核心重构按 [实施方案](docs/core-refactor-plan.md) 逐条迁移调用链：共享配置、outcome、repo/workspace/board、Host 常规数据命令和部分资料/证明读取已使用 `core/`。HostWriteProxy、统一 ConversationProfile、Node guard/render 和 Session/Agent/Tool adapter 仍为待集成原型；Bash 主事务与私人/域维护继续执行。代码更新以 drain + Host 重启为准，旧 ABI 与历史 reader 暂保留，不追加新能力。
+核心重构按 [实施方案](docs/core-refactor-plan.md) 逐条迁移调用链：共享配置、outcome、repo/workspace/board、Host 常规数据命令和部分资料/证明读取已使用 `core/`。HostWriteProxy、统一 ConversationProfile、Node guard/render、Session/Agent/Tool adapter 和 Node 主事务已接入主调用链，历史 reader 已独立冻结；Bash 模型桥与无生产调用者 helper 已退役。代码更新以 drain + 实际 Host 重启为准，跨 ABI 原位升级已删除；统一 journal 仍在验收，已暂缓的 Bash 写者归属/扫描器保持原边界。
 
 ## Host、工具与客户端边界
 

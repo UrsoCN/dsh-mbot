@@ -4,6 +4,14 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### IssueQ 已交付的 Host 与 IM 维护层（2026-12-07）
+
+- 历史 reader 隔离与 drain/真实进程重启交接 source `1fb87582802b7bdf6a3782b9f8808810f3eba47d`，独立 QA `QA-bc3b21a1` 与集成 `INT-e44ce11c` 已交付；source/tarball 验证原 Session、Inbox、checkpoint、回复和摘要证明，跨 ABI 原位升级分支删除。统一 journal 仍待交付。
+- Host 原语 source `bb0e40a215f19c034703b5b65528087d9684263a`，独立 QA `QA-ab4c2523`、集成 `INT-a182ff5c`；公开暂停/无消息 wake/每 Session contributor 隔离及实际 SIGKILL 恢复通过，见 [固定来源与证据](docs/host-primitives.md)。
+- Host 安全层 source `6d7a499c5a3dca5d1a98ee0e5506174875c393d6`，独立 QA `QA-586cd7e0`、集成 `INT-176bff14`；全部 npm undici 固定 8.14.1，强制 exec launcher 在 Host 导入前调用公开 install() 替换 Node 内置 Web APIs。新 Node 24.9/24.22.3 HTTP forward、HTTPS CONNECT、SDK/Inbox 与完整安装字节通过；旧完整维护 Host 回归/四安装证据 hash 已复核，未冒称重新执行。公告刷新受 GitHub 403 限速，依据已验证的日期快照；见 [安全安装与证据](docs/host-security-install.md)。两层组合产物和 Polaris ARM64 仍待验收。
+- IM source `9e2a7480d9cd45608b74c9c37e1bb04d77bd6f77`，独立 QA `QA-61178624`、集成 `INT-b1d99b78`；维护 IM `5.12.0-mbot.2` 与 QQ SDK `1.0.4-mbot.1` 保持持久 external 模式，只有 token/gateway、socket 与真实应用回调全部 drain 后才替换 Runtime。9 契约、13 生命周期、8 本地真实 SDK 专项和独立重建/rc.5 安装后 822 文件一致通过，见 [IM 契约](docs/im-platform-contracts.md) 及 [证据](docs/im-platform-evidence.json)。未执行真实账户投递或 Polaris 部署。
+- 每个上述 source 均由确切候选的真实完整 npm test CI 验证，并经 IssueQ delivery receipt 更新本地集成分支。开发包版本仍为 rc.1，新 tag/推送/npm 发布尚未执行。完整 P2 GUI、真实安全数据转换、域维护/公开准入、outbox/peer 与私有实际模型评测仍在 TODO；R5、Bash SDK 缺口和扫描器清理继续暂缓。
+
 ### DSH 生命周期与 undici 修复兼容核验（2026-12-07）
 
 - 独立 IssueQ QA 复核官方来源、公告及 rc.5/alpha.4 原生矩阵，并纠正 alpha.4 sessionAutoResume 的启用范围：它是默认关闭的可选项，此次默认 Host 未启用。修复提交 `e93a9da` 保留 SDK 实现/固定清单字节，重新 QA 的类型与核心 43/43 通过；确切候选完整 CI 为 Node 397 通过、1 真实模型跳过，Bash 64/64，通过后由 IssueQ delivery receipt 交付并快进本地 dev。未部署 polaris、未创建发布 tag 或发布。

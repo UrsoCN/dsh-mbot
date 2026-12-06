@@ -17,6 +17,8 @@ DeepSeek Harness 的 Cordis 插件，以 Markdown/Git 管理任务和长期记�
 | [模块文档](docs/README.md) | 数据、Runtime、恢复和运维的详细契约 |
 | [AGENTS](AGENTS.md) | 框架维护约定 |
 
+开发分支已通过 IssueQ 独立 QA 和确切候选 CI 交付历史 reader 隔离与 drain/真实进程重启交接，以及两层独立的受维护 Host 补丁：原生暂停、无消息 wake、每 Session 贡献者隔离见 [Host 原语](docs/host-primitives.md)，加载前安装 undici 8.14.1 Web APIs 见 [安全安装](docs/host-security-install.md)。两层组合产物及 Polaris ARM64 验收仍待完成。 [Telegram/QQ 外部消费补丁](docs/im-platform-contracts.md) 已验证固定包与真实本地 SDK 生命周期；生产账户绑定、域准入和 outbox 仍待接齐。统一 journal 与完整 P2 GUI 仍在实现/验收中，未计为交付。
+
 ## 安装
 
 支持 Linux/WSL 本地环境，Node.js 24.9+；当前实测 DSH `0.2.2-rc.5`。`dsh plugin` 需要 PATH 中有 pnpm（CI 固定 `12.23.0`）；通过 npm 安装 DSH 时需另行安装 pnpm，见 [安装依赖](PLUGIN.md#安装与资源)。还需要 Bash 4.3+、Git、jq、flock、awk、GNU coreutils 和 C.UTF-8，先配置 Git 姓名/邮箱。

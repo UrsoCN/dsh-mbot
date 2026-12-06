@@ -26,6 +26,8 @@
 | [核心架构重构方案](core-refactor-plan.md) | 进行中的核心迁移：共享 Node 核心、Host 代理写、统一 Conversation 与 DSH 行为适配；范围以根 DESIGN 为准 |
 | [原生 Runtime](native-runtime.md) | Agent 组装、前台工具、准入和结束边界 |
 | [DSH SDK 兼容核验](sdk-compatibility.md) | rc.5/alpha 候选的 undici、Node、公开域原生前置能力与隔离 Host 证据 |
+| [受维护 Host 原语](host-primitives.md) | 固定来源补丁、公开暂停/无消息 wake/每 Session 贡献者隔离与真实进程恢复 |
+| [受维护 Host 安全安装](host-security-install.md) | undici 8.14.1 固定锁、加载前 Web APIs 安装及真实 HTTP/SDK 验收；组合/ARM64 待完成 |
 
 ## 消息、事务与维护
 

@@ -31,9 +31,9 @@
 ## 发布与配套交付
 
 - [ ] 排查完整回归中 `/proc` 写者检查的间歇拒绝（cancelled commit 恢复、legacy header Runtime 恢复）；重试须先证明 PID 已退出且 Git/工作树/journal 未变，保留活写者与未知写者的拒绝边界，并复验 CI。
-- [ ] 基于已交付的 [DSH SDK/漏洞核验](docs/sdk-compatibility.md)，完成实际 Host 的修复依赖与安装验收：rc.5 固定 undici 8.11.2、alpha.2/alpha.4 固定 8.12.4，截至 2026-12-07 的维护者公告要求 8.14.1。优先核验已修复的官方版本；否则按 [显式 Host 补丁](DESIGN.md#核心架构重构) 准备固定来源/hash 的受维护安装方案，验证实际 HTTP proxy、Node/SDK、source/tarball/git/Web 安装与恢复，不以开发 override 结算宿主修复。
+- [ ] 组合已独立交付的 [Host 原语](docs/host-primitives.md) 与 [undici 安全安装](docs/host-security-install.md)：使用固定来源、新完整锁与组合产物 proof，联合验证真实 HTTP/HTTPS CONNECT、同 Session/Inbox 恢复、无消息 wake 和 Polaris ARM64 隔离安装；不得用单层回执证明组合或生产部署。
 - [ ] 核心重构阶段验收后重新确认发布范围与版本，在获授权的新 tag 上核验远端 CI 与候选产物 job，发布规则见 [发布检查](docs/plugin-standard-review.md)。
-- [ ] 将“源”/“u”作为真实 Bot 恢复并接入 tether 等共享消息门面，保存实际历史迁移与恢复证据。
+- [ ] 在 `ssh polaris-debian` 完整扫描 `/root/backups` 的“源”/“u”凭据来源格式，保留旧转换并生成新私有安全转换；只有全来源/Git blob 检查通过才部署。经官方导入/恢复绑定真实 Bot 与共享消息门面；Hermes 历史保留为私有来源参考，不合成原生 Session/Inbox/checkpoint。
 - [ ] 建立 50–100 条私有记忆评测，再决定全文索引/检索方案。
 
 P3 的身份、记忆治理、自演进、平台参与及多主体研究保留在 [DESIGN](DESIGN.md#远期研究p3)；选定具体实验后再拆出执行待办。
