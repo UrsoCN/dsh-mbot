@@ -65,7 +65,11 @@ Git 归档不加载或复制源 config/hooks，不启用源 include、fsmonitor�
 
 同路径同 SHA 的重叠资料在计划中列出每个身份/源根的归属，但各归档与数据仓库仍独立。共同祖先或同一工作区备份不授予共享记忆权限。工具不创建 `memory/shared`、域 VIEW、Bot registry、候选/业务 transcript 或新的原生审计。
 
-原始 SQLite、Markdown 和历史 Git 对象可能继承旧敏感内容；它们仅保存在 Git 外 `0700/0600` 私有归档，不连接 remote、不打包、不进入模型上下文或输出日志。`.env` 和常见凭据文件本身仍只留在原备份。显式进入新数据 Git 的 Markdown 会使用源 dotenv/配置中解析的凭据值及常见 key/Bearer/私钥/URL 模式脱敏，绝不执行 dotenv。无法安全处理的短凭据拒绝。旧 wikilink 转为普通文本，源指令明确标为参考。私有归档不能作为公开发布材料。
+原始 SQLite、Markdown 和历史 Git 对象可能继承旧敏感内容；它们仅保存在 Git 外 `0700/0600` 私有归档，不连接 remote、不打包、不进入模型上下文或输出日志。`.env` 和常见凭据文件本身仍只留在原备份。显式进入新数据 Git 的 Markdown 会使用源凭据文件中解析的值及常见 key/Bearer/私钥/URL 模式脱敏，绝不执行配置。凭据排除与收集共用同一文件规则：`.env*`、credentials/secrets/token/password/cookie/private-key、api-keys/keychain/keystore、config/auth/oauth、常见私钥与凭据配置均须安全解析或拒绝；命名的 Git 元数据文件同样检查，普通历史对象仍只作为私人归档。
+
+固定凭据策略为 `credentialPolicyVersion: 2`，随 plan 的完整框架 hash 冻结。支持 UTF-8 dotenv 的字面赋值、严格 JSON（拒绝重复键/非有限数字）、YAML 的缩进映射/序列、JSON flow 值、引号/普通标量和确定的 literal/folded block，以及完整 PEM 私钥文本。YAML tag、alias、merge、复杂 flow/折行与其他未支持语法拒绝；未知格式（包括命中排除规则的代码文件）、非文本/控制字节、超过 4 MiB、格式错误、过深结构和不能安全处理的短/非字符串凭据均返回固定错误码，不静默跳过。空配置、空字符串、null/布尔配置不生成凭据。字符串 `"null"`/`"false"` 仍按真实字符串处理。秘密字段向嵌套映射/列表传播；独立凭据 store 的普通字段名也不能隐藏值。
+
+`plan` 在创建输出前检查每个凭据来源，`apply` 在任何新数据 Git 创建前重新检查全部身份；每份 payload 和初始化模板都在 Node 初始化/提交前检查。源文件通过 no-follow 打开，并核对读前/读后身份、大小和固定源 SHA。`verify` 按同一冻结规则重推文档并检查实际工作树和全部可达 Git blob，包含初始化提交。规则/工具变化需要新目录重新计划，不能改旧 receipt hash 或用新核心重封旧证明。旧 wikilink 转为普通文本，源指令明确标为参考。私有归档不能作为公开发布材料。
 
 根 MEMORY 与 Chief MEMORY 同时检查合并的 150 行/配置字符预算，SOUL 5000 字符，wiki 按 180 行分片并执行当前 lint。超预算拒绝，保留全量私有来源；不截断事实或暗中增大运行预算。退出信息只含状态、数量和固定错误码，不转发 Git/SQLite/Node stderr 或私有正文。
 
@@ -95,7 +99,7 @@ IssueQ 续跑从 `polaris-migration-20261206T180600Z` 检查点恢复本模块�
 
 续跑使用与工具提交 `7765da5` 完全一致的 v3 冻结框架，通过共享 `validation.lock` 只读复验原转换，没有重新执行 `plan/apply`、全量转换或修改原目录。原 helper PID 28973/28975 已不存在；不凭消失的 PID 推断原出生身份，也未终止未知进程。检查到 v1/v2 使用不同 Python 工具版本，保留为原阶段证据，仅 v3 用于本次验收。
 
-三份原始备份压缩包 SHA256 与设备清单一致；源文件清单全部匹配（u：profile 1105、workspace 2801；yuan：profile 908、workspace 2800）。两份 SQLite 的 integrity 均为 `ok`、orphan 均为 0，消息/Session 全列有序内容 hash 与归档一致。每个身份保存三个旧 Git 仓库：可用主历史 26 个提交，另两个浅克隆分别为 1 个；六个仓库的完整对象 fsck、refs/HEAD/提交数和 shallow cutoff 均通过，未 fetch。输出逐文件 SHA/权限、数据 Git HEAD/tree、当前模板协议与 lint 均匹配；verify 前后结果字节不变，新增数据 Git 的已解析凭据值检查通过。
+三份原始备份压缩包 SHA256 与设备清单一致；源文件清单全部匹配（u：profile 1105、workspace 2801；yuan：profile 908、workspace 2800）。两份 SQLite 的 integrity 均为 `ok`、orphan 均为 0，消息/Session 全列有序内容 hash 与归档一致。每个身份保存三个旧 Git 仓库：可用主历史 26 个提交，另两个浅克隆分别为 1 个；六个仓库的完整对象 fsck、refs/HEAD/提交数和 shallow cutoff 均通过，未 fetch。输出逐文件 SHA/权限、数据 Git HEAD/tree、当前模板协议与 lint 均匹配；verify 前后结果字节不变，当时规则已解析的凭据值检查通过；这不是新策略下完整凭据扫描的证明，后续 QA 缺陷与修复复验见下节。
 
 | 原身份 | Sessions | Messages | 原文评测 | 来源清单 SHA256 |
 |---|---:|---:|---|---|
@@ -115,3 +119,13 @@ IssueQ 续跑从 `polaris-migration-20261206T180600Z` 检查点恢复本模块�
 远端验证使用既有独立 Node 24.22.3；设备记录的 `stagedNode.path` 是安装目录，初次将其当作二进制导致桥前失败，改用 `bin/node` 后才计为通过。二进制 SHA256 为 `8f9c2a55879e9705cb285b6cdd649d95df642c6720f052cb30f300d2677da99f`。本地验证保持 Node 24.9.0 / DSH 0.2.2-rc.5 的维护基线。此次没有安装或登记真实 Bot，live profile、服务、账户、IM 绑定和 cron 保持原样；真实部署与所有者语义/模型评测继续由主代理独立安排。
 
 本地包/安装复验：Node **24.9.0** 下 `npm pack` 确认 Python 工具可执行、Node 桥/核心/模板/模块文档齐全，且 tests、IssueQ、评测、私有归档和 Python 缓存不入包；解包后使用包内框架重新跑 16/16 迁移测试，夹具 `/tmp/mbot-hermes-package-f80e127f-823cjzzo`。四类实际 DSH 0.2.2-rc.5 安装/运行/卸载均通过，`flock /home/u/code/open_source/dsh-mbot/.issueq/validation.lock` 串行覆盖 source、tarball、Git、Web tarball；隔离安装产物 `/tmp/mbot-plugin-install.lGeHTn`，日志 `/tmp/polaris-install-f80e127f.log`。当前工具未改变 SDK/Runtime；类型与语法检查沿用本次工具子阶段结果，最终文档链接和 `git diff --check` 再次通过。完整业务回归、浏览器、真实模型与 R5 未在本任务执行，独立 QA 以最终提交及上述来源/包证据为准。
+
+## 凭据收集缺口修复与部署阻塞（2026-12-07）
+
+Repair 输入绑定 `RUN-8ffff9ef / polaris-migration / QA-487600cc`，基准 HEAD `ef72ea8c1216dbb1e63ff71acb97a62c9d46e031`；只修复 `HERMES-CREDENTIAL-COLLECTOR-GAP`，没有合入 QA 文档提交 `e751e3d`。原 QA 用合成 `credentials.json` 复现：文件虽被排除，值仍进入 SOUL/wiki Git。上述策略使这类来源和嵌套 store 参与脱敏，未知解析明确阻止 plan/apply；Git 写前检查与实际 blob 回归覆盖该缺口。
+
+首轮增强只读扫描确认真实源中有凭据值命中，未输出值或正文。旧 v3 的原框架/plan/receipt/源清单与结果 SHA/私有权限保持一致；对已成功解析的值，实际工作树和可达新 Git blob 没有命中。但两个身份均存在命中凭据排除规则的未知格式及不支持的 YAML，完整新规则无法通过，**旧 v3 不再作为可部署候选**。此前来源/SQLite/Git/60 案例验收是历史证据，不能覆盖这项失败。
+
+新框架只放在另一个明确的私人设备目录，先核验完整框架与工具 hash，再从原封存 plan 的确切 spec/source 试建新 v4；plan 返回 `CREDENTIAL_SOURCE_UNSUPPORTED_FORMAT`，尚未生成转换目录、数据 Git 或新 receipt。没有重跑/覆盖旧 v3 apply，没有改写旧框架/core、原 plan/receipt 或备份文件。不能声称真实 v4 的 SQLite/Git/权限/60 案例和新 tracked 凭据排除已经验收。
+
+剩余执行顺序：由 Supervisor 独立 re-QA 此修复；再对扫描拒绝的确切来源准备固定、仅当数据的解析规则或经独立认证的离线数据导出，保留全部原来源与字节。所有来源通过后，以另一个全新私人目录冻结最终框架并重新 plan/apply，核验原压缩包及逐文件 SHA、SQLite 全表内容、旧 Git/新 Git/私有权限、60 条真实原文与权限期望、实际工作树/可达 blob 和重复 verify。未闭合前不激活真实 Host/Bot，不将原文匹配当作模型质量或 native Session/Inbox/checkpoint 证明。

@@ -25,6 +25,8 @@ class MigrationTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(prefix='mbot-hermes-test-', dir='/tmp')
         self.base = Path(self.tmp.name)
         self.addCleanup(self.tmp.cleanup)
+        previous_mask = os.umask(0o077)
+        self.addCleanup(os.umask, previous_mask)
         self.spec = {'schemaVersion': 1, 'memoryMaxChars': 3500, 'evaluationCount': 60, 'identities': []}
         self.hook_marker = self.base / 'unexpected-hook'
         self.secret = 'disposable-fixture-credential-0123456789'
@@ -251,6 +253,167 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(before, {suffix: migration.hash_file(Path(str(p) + suffix)) for suffix in ('', '-wal', '-shm')})
         with sqlite3.connect(self.output / 'result/archives/alpha/history.sqlite') as db:
             self.assertEqual(db.execute('select content from messages where id=2').fetchone()[0], 'WAL-only response')
+
+    def assert_no_tracked_credentials(self, data, values):
+        for rel in filter(None, self.git(data, 'ls-files', '-z').decode().split('\0')):
+            self.assertFalse(migration.excluded(Path(rel)))
+            body = (data / rel).read_bytes()
+            for value in values: self.assertNotIn(value.encode(), body)
+        for line in self.git(data, 'rev-list', '--objects', '--all').splitlines():
+            oid = line.split(b' ', 1)[0].decode()
+            if self.git(data, 'cat-file', '-t', oid).strip() == b'blob':
+                body = self.git(data, 'cat-file', 'blob', oid)
+                for value in values: self.assertNotIn(value.encode(), body)
+
+    def test_credential_stores_nested_json_yaml_and_dotenv_are_redacted_before_git(self):
+        profile = Path(self.spec['identities'][0]['profile'])
+        values = ['opaque-fixture-store-%02d-0123456789' % n for n in range(10)]
+        files = {
+            'credentials.json': json.dumps({'accounts': [{'api_key': values[0]}, {'value': values[1]}]}),
+            'secrets.json': json.dumps({'providers': {'first': {'keys': [values[2]]}}}),
+            'auth.yaml': 'accounts:\n  - provider: fixture-provider\n    credentials:\n      accessToken: "' + values[3] + '"\n  - refresh_token: \'' + values[4] + "'\n",
+            'api-keys.yml': 'services:\n  fixture-provider:\n    value: ' + values[5] + '\n',
+            'keychain.json': json.dumps([{'value': values[6]}]),
+            'nested/credentials/config.json': json.dumps({'providers': [{'value': values[7]}]}),
+            'config.json': json.dumps({'empty': {}, 'flags': False, 'providers': [{'credentials': {'value': values[8]}}]}),
+            '.env.extra': 'export REFRESH_TOKEN="' + values[9] + '" # data only\nEMPTY_CONFIG=\n',
+        }
+        for rel, body in files.items():
+            p = profile / rel; p.parent.mkdir(exist_ok=True, parents=True); p.write_text(body)
+        soul = '# Identity\n' + '\n'.join(values) + '\n'
+        (profile / 'SOUL.md').write_text(soul)
+        originals = {rel: (profile / rel).read_bytes() for rel in files}
+        self.build()
+        data = self.output / 'result/bots/alpha'
+        self.assert_no_tracked_credentials(data, values + [self.secret])
+        archive = self.output / 'result/archives/alpha'
+        self.assertEqual((archive / 'originals/profile/SOUL.md').read_bytes(), soul.encode())
+        report = migration.sealed_read(archive / 'manifest.json')
+        for rel, body in originals.items():
+            self.assertEqual((profile / rel).read_bytes(), body)
+            entry = next(e for e in report['sources'] if e['root'] == 'profile' and e['path'] == rel)
+            self.assertIsNone(entry['archive']); self.assertEqual(entry['sha256'], hashlib.sha256(body).hexdigest())
+        before = migration.inventory(self.output)
+        for _ in range(2): self.assertEqual(self.cli('verify')['status'], 'verified')
+        self.assertEqual(before, migration.inventory(self.output))
+        self.assert_no_tracked_credentials(data, values + [self.secret])
+
+    def test_named_credential_source_inside_git_metadata_is_not_silently_skipped(self):
+        item = self.spec['identities'][0]
+        value = 'opaque-fixture-git-metadata-credential-0123456789'
+        credential = Path(item['workspace']) / '.git/credentials.json'
+        credential.write_text(json.dumps({'api_key': value}))
+        (Path(item['profile']) / 'SOUL.md').write_text('# Identity\n' + value + '\n')
+        self.build(); self.cli('verify')
+        self.assert_no_tracked_credentials(self.output / 'result/bots/alpha', [value])
+        report = migration.sealed_read(self.output / 'result/archives/alpha/manifest.json')
+        entry = next(e for e in report['sources'] if e['root'] == 'workspace' and e['path'] == '.git/credentials.json')
+        self.assertIsNone(entry['archive'])
+        self.assertEqual(migration.hash_file(credential), entry['sha256'])
+
+    def test_empty_configuration_and_literal_dotenv_do_not_execute(self):
+        samples = [('config.yaml', '{}\n'), ('config.json', '{"providers":{},"api_key":"","enabled":false,"max_tokens":1024}'),
+                   ('credentials.json', '{}'), ('secrets.yml', 'null\n')]
+        for name, text in samples:
+            with self.subTest(name=name):
+                p = self.base / name; p.write_text(text)
+                entry = {'path': name, 'bytes': p.stat().st_size, 'sha256': migration.hash_file(p)}
+                secrets, report = migration.scan_credential_sources({'profile': str(self.base)}, {'profile': [entry]})
+                self.assertEqual(secrets, []); self.assertEqual(report['errors'], {})
+        marker = self.base / 'never-executed'
+        text = 'API_KEY="$(touch ' + str(marker) + ')"\nTOKEN=literal-fixture-token\n'
+        result = migration.credential_dotenv(text)
+        self.assertEqual(result['API_KEY'], '$(touch ' + str(marker) + ')')
+        self.assertFalse(marker.exists())
+
+    def test_unknown_binary_large_malformed_or_ambiguous_credential_source_refuses_plan(self):
+        profile = Path(self.spec['identities'][0]['profile'])
+        samples = [
+            ('credentials.toml', b'api_key="fixture-opaque"\n', 'CREDENTIAL_SOURCE_UNSUPPORTED_FORMAT'),
+            ('credentials.json', b'\x00\xffbinary', 'CREDENTIAL_SOURCE_NON_TEXT'),
+            ('secrets.json', b'x' * (4 * 1024 * 1024 + 1), 'CREDENTIAL_SOURCE_TOO_LARGE'),
+            ('credentials.json', b'{bad-json}', 'CREDENTIAL_SOURCE_INVALID_JSON'),
+            ('credentials.json', b'{"api_key":"first-fixture","api_key":"second-fixture"}', 'CREDENTIAL_SOURCE_DUPLICATE_KEY'),
+            ('config.yaml', b'api_key: [broken-flow,\n', 'CREDENTIAL_SOURCE_INVALID_JSON'),
+            ('secrets.yaml', b'value: !!python/object/apply:os.system [echo]\n', 'CREDENTIAL_SOURCE_UNSUPPORTED_YAML'),
+            ('secrets.yaml', b'value: &anchor fixture-value\nother: *anchor\n', 'CREDENTIAL_SOURCE_UNSUPPORTED_YAML'),
+            ('credentials.json', b'{"api_key":12345678}', 'CREDENTIAL_VALUE_UNSUPPORTED'),
+            ('credentials.json', b'{"api_key":"abc"}', 'CREDENTIAL_TOO_SHORT_FOR_SAFE_IMPORT'),
+            ('.env.extra', b'API_KEY="unterminated\n', 'CREDENTIAL_SOURCE_INVALID_DOTENV'),
+            ('.env.extra', b'API_KEY=first-fixture\nAPI_KEY=second-fixture\n', 'CREDENTIAL_SOURCE_DUPLICATE_KEY'),
+            ('private-key.pem', b'not-a-complete-private-key', 'CREDENTIAL_SOURCE_INVALID_PEM'),
+        ]
+        for name, body, code in samples:
+            with self.subTest(name=name, code=code):
+                p = profile / name; p.write_bytes(body)
+                self.assertEqual(self.cli('plan', ok=False)['code'], code)
+                self.assertFalse(self.output.exists())
+                p.unlink()
+
+    def test_yaml_blocks_plural_keys_and_json_escapes_collect_effective_values(self):
+        text = 'providers:\n  - credentials:\n      values:\n        - fixture-first-token\n        - fixture-second-token\n    api_keys: {"primary":"fixture-flow-token"}\n  - private_key: |-\n      -----BEGIN PRIVATE KEY-----\n      fixture-multiline-key-body\n      -----END PRIVATE KEY-----\n'
+        parsed = migration.credential_yaml(text)
+        self.assertEqual(parsed['providers'][0]['credentials']['values'], ['fixture-first-token', 'fixture-second-token'])
+        self.assertIn('fixture-multiline-key-body', parsed['providers'][1]['private_key'])
+        p = self.base / 'config.yaml'; p.write_text(text)
+        entry = {'path': p.name, 'bytes': p.stat().st_size, 'sha256': migration.hash_file(p)}
+        values, report = migration.scan_credential_sources({'profile': str(self.base)}, {'profile': [entry]})
+        self.assertFalse(report['errors'])
+        for value in ['fixture-first-token', 'fixture-second-token', 'fixture-flow-token']:
+            self.assertIn(value, values)
+        quoted = migration.credential_json('{"credentials":{"value":"fixture-\\u0074oken"}}')
+        self.assertEqual(quoted['credentials']['value'], 'fixture-token')
+
+    def test_pem_source_and_bare_encoded_key_body_are_not_tracked(self):
+        import base64
+        profile = Path(self.spec['identities'][0]['profile'])
+        body = base64.b64encode(b'disposable-fixture-key-material-0123456789').decode()
+        pem = '-----BEGIN PRIVATE KEY-----\n' + body + '\n-----END PRIVATE KEY-----\n'
+        (profile / 'private-key.pem').write_text(pem)
+        (profile / 'SOUL.md').write_text('# Identity\n' + pem + 'A previous opaque value: ' + body + '\n')
+        self.build(); self.cli('verify')
+        self.assert_no_tracked_credentials(self.output / 'result/bots/alpha', [body])
+        self.assertEqual((profile / 'private-key.pem').read_text(), pem)
+
+    def test_actual_worktree_and_history_only_git_blob_checks_refuse_leaks(self):
+        self.build()
+        data = self.output / 'result/bots/alpha'; control = self.output / 'result/control'
+        leak = data / 'temporary-leak.md'; leak.write_text(self.secret)
+        self.git(data, 'add', '--', leak.name); self.git(data, 'commit', '-qm', 'fixture: injected credential')
+        with self.assertRaisesRegex(migration.Refused, '^CREDENTIAL_IN_IMPORTED_WORKTREE$'):
+            migration.verify_workspace_credentials(data, [self.secret], control)
+        self.git(data, 'rm', '-q', '--', leak.name); self.git(data, 'commit', '-qm', 'fixture: removed current credential')
+        before = migration.inventory(data)
+        with self.assertRaisesRegex(migration.Refused, '^CREDENTIAL_IN_IMPORTED_GIT_BLOB$'):
+            migration.verify_workspace_credentials(data, [self.secret], control)
+        self.assertEqual(before, migration.inventory(data))
+
+    def test_leaking_payload_refuses_before_node_or_initialization_commit(self):
+        from unittest.mock import patch
+        self.cli('plan')
+        with patch.object(migration, 'workspace_payload', return_value={'files': {'MEMORY.md': self.secret}}), \
+                patch.object(migration, 'node_workspace') as node:
+            with self.assertRaisesRegex(migration.Refused, '^CREDENTIAL_IN_IMPORTED_DOCUMENT$'):
+                migration.apply(self.output, NODE)
+            node.assert_not_called()
+        self.assertFalse((self.output / 'result/bots/alpha/.git').exists())
+        self.assertFalse((self.output / 'receipt.json').exists())
+        self.assertTrue((self.output / 'result/INCOMPLETE').exists())
+
+    def test_template_collision_also_refuses_before_initialization_commit(self):
+        from unittest.mock import patch
+        self.cli('plan')
+        # A credential can collide with fixed template content. Replacing its
+        # source occurrences alone must not let the initialization Git retain it.
+        template_text = (ROOT / 'templates/workspace/AGENTS.md').read_text()
+        collision = next(line for line in template_text.splitlines() if len(line) >= 4)
+        with patch.object(migration, 'env_secrets', return_value=[collision]), \
+                patch.object(migration, 'node_workspace') as node:
+            with self.assertRaisesRegex(migration.Refused, '^CREDENTIAL_IN_IMPORTED_DOCUMENT$'):
+                migration.apply(self.output, NODE)
+            node.assert_not_called()
+        self.assertFalse((self.output / 'result/bots/alpha/.git').exists())
+
 
 
 if __name__ == '__main__':
