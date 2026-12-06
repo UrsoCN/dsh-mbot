@@ -51,6 +51,8 @@ async function browser(...args) {
     const match = `element=>${JSON.stringify(names)}.includes(element.getAttribute('aria-label'))||${JSON.stringify(names)}.includes(element.textContent.trim())`
     await browser('wait', '--fn', `Array.from(document.querySelectorAll('button,[role=switch]')).some(${match})`)
     args[index] = await inspect(`(()=>{const element=Array.from(document.querySelectorAll('button,[role=switch]')).find(${match});return ${JSON.stringify(names)}.includes(element.getAttribute('aria-label'))?element.getAttribute('aria-label'):element.textContent.trim()})()`)
+    const selector = `[aria-label=${JSON.stringify(args[index])}]`
+    if (await inspect(`Boolean(document.querySelector(${JSON.stringify(selector)}))`)) await browser('scrollintoview', selector)
   }
   const answer = JSON.parse(await run(executable, ['--session', session, '--json', ...args]))
   assert.equal(answer.success, true, JSON.stringify(answer))
@@ -204,6 +206,8 @@ try {
 } catch (error) {
   if (opened) {
     await snapshot().catch(() => {})
+    await writeFile(join(root, 'browser-errors.json'), JSON.stringify(await browser('errors').catch(() => null), null, 2))
+    await writeFile(join(root, 'browser-console.json'), JSON.stringify(await browser('console').catch(() => null), null, 2))
     await writeFile(join(root, 'failure.json'), JSON.stringify(await inspect(`({body:document.body.innerText,
       buttons:Array.from(document.querySelectorAll('button')).map(b=>{const r=b.getBoundingClientRect();return {label:b.getAttribute('aria-label'),text:b.innerText,disabled:b.disabled,rect:r.toJSON(),hit:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.outerHTML.slice(0,500)}})})`).catch(() => null), null, 2))
   }
