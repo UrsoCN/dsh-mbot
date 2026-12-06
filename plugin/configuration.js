@@ -5,6 +5,35 @@ import { gitSync } from '../core/repo/index.js'
 import { withRepoLock } from '../core/repo/lock.js'
 import { requireSettledRepository } from '../core/maintenance/index.js'
 
+function runtimeVersion(entry, current, inherited) {
+  return `runtime-v1:${createHash('sha256').update(JSON.stringify([entry.id, entry.options.name, entry.fiber.uid, current, inherited])).digest('hex')}`
+}
+
+/** rc.5 Settings forms only expose volatile fields; Runtime requires normal Loader reconciliation. */
+export function runtimeConfiguration(ctx) {
+  const row = ctx.get('configEditor')?.configuration().find(row => row.entry.options.id === 'mbot-runtime'
+    && row.entry.options.name === 'dsh-mbot/runtime' && row.entry.fiber?.state === 2)
+  if (!row) return null
+  return { version: runtimeVersion(row.entry, row.entry.options.config ?? {}, row.inherited),
+    workers: row.entry.fiber.effectiveConfig.workers !== false,
+    compactMaxBytes: row.entry.fiber.effectiveConfig.compactMaxBytes ?? 262144 }
+}
+
+/** Owner's fixed Runtime entry only. ConfigEditor owns the profile lock, validation and drain/reload. */
+export async function updateRuntimeConfiguration(ctx, updates, expectedVersion, verify) {
+  const editor = ctx.get('configEditor')
+  const entry = editor?.entries().find(entry => entry.options.id === 'mbot-runtime' && entry.options.name === 'dsh-mbot/runtime')
+  if (!entry) throw new Error('Native Runtime configuration editor is unavailable')
+  await editor.edit(entry, (current, inherited) => {
+    verify()
+    if (runtimeVersion(entry, current, inherited) !== expectedVersion) throw new Error('Runtime configuration changed; reload before saving (RUNTIME_CONFLICT)')
+    return { ...current, ...updates }
+  })
+  const saved = runtimeConfiguration(ctx)
+  if (!saved) throw new Error('Runtime configuration was saved but the native entry is unavailable; reload and inspect DSH')
+  return saved
+}
+
 /** Exact rc.5 native switch notice; this never admits an Inbox producer by kind. */
 export function nativeModelSelectionNotice(message, previous, selected) {
   if (!previous || !selected || previous.provider === selected.provider && previous.model === selected.model) return false

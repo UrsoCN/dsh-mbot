@@ -18,7 +18,7 @@
 
 非法值、忙碌、恢复待办或 Git 保存失败均保留原有效配置；提交前失败恢复原文件并只复位配置文件的 index。成功提交后的回执失败不撤销已提交配置。浏览器失败保留草稿和原版本，显式“重新载入（丢弃草稿）”后再编辑；断连后重新读取结果，不自动重试保存。
 
-Runtime 表单独立编辑 `workers` 和 `compactMaxBytes`，使用官方 `configForms.mutate(ops, expectedRevision)`，按读取时的 namespace revision 保存。Host schema 验证和 ConfigEditor 保持原归属；非 volatile Runtime 更新由官方 Loader 关闭、drain 和重新装配，原 Agent 闸门仍受既有交接规则保护。拒绝保存时保留草稿，重新打开编辑取得有效值。此操作影响整个 profile 的 Runtime，并非单个 Bot 的数据配置。
+Runtime 表单独立编辑 `workers` 和 `compactMaxBytes`。固定 SDK rc.5 的 `settings.describe` / `configForms` 只暴露 volatile 字段，Runtime 两项属于普通配置；因此由 owner-only 管理接口调用官方 `ConfigEditor.configuration/edit`。只定位唯一的 `mbot-runtime` / `dsh-mbot/runtime` entry，读取其实际有效值；`runtime-v1` 版本绑定当前 Loader 实例、完整配置和继承层，在 ConfigEditor 的 profile 锁内重新核验。旧版本返回 `RUNTIME_CONFLICT`，不保存；普通 Runtime 更新由官方 Loader 关闭、drain 和重新装配，原 Agent 闸门仍受既有交接规则保护。不把字段改为 volatile，也不手写 profile YAML。后台刷新保留草稿，拒绝保存后重新打开编辑取得有效值。此操作影响整个 profile 的 Runtime，并非单个 Bot 的数据配置。
 
 ## 模型、凭据与原生实体
 
@@ -28,7 +28,7 @@ Runtime 表单独立编辑 `workers` 和 `compactMaxBytes`，使用官方 `confi
 
 “保存主 Session 模型”只作用于该 Bot 已附着、原身份的私人主 Agent。未附着时先打开原主 Session，再重新载入表单；读取配置不 resolve/create 实体。Host 在 BotCoordinator 与所有已附着 Session 的 `Agent.runMaintenance` 内，持双数据锁检查未结算事务/干净工作树，校验 `model-v1` 版本及原生精确模型能力，再调用官方 `Agent.model.select` 和同一 Session 的 `flush`。不改变部署默认模型，不新建 Agent/Inbox，不修改普通模型请求。真实 Controller 的 `installModelSelection` hook 会在已经使用过的模型切换时生成说明；私人主 Session 只接受精确匹配原生旧 request/header、本步选择、官方正文和 source 的单条说明。未将 `model-selection` 加入外部输入许可，Worker/域沿用原拒绝规则。
 
-原生模型选择以 `model/selection` 事件持久保存，模型版本绑定 Bot ID、主 Session ID 和当前选择；旧选择返回 `MODEL_CONFLICT`。它与数据配置、Runtime 配置分开保存，不提供跨插件的一次性原子事务。原生 append 后 flush 失败不能撤销该事件：服务返回失败及当前 `mainModel`，界面保留草稿，需重新载入确认已记录的选择。未知原生日志、锁、Git、恢复和 reserved 域边界保持原规则。
+原生模型选择以 `model/selection` 事件持久保存，模型版本绑定 Bot ID、主 Session ID 和当前选择；旧选择返回 `MODEL_CONFLICT`。管理服务经 `MBotRuntime.selectMainModel` 进入原生维护和 flush，使 Cordis 按 Runtime 声明的依赖访问 `sessions`；不能在 Remote 调用方的 context 中直接读取 Runtime 的 `ctx.sessions`。它与数据配置、Runtime 配置分开保存，不提供跨插件的一次性原子事务。原生 append 后 flush 失败不能撤销该事件：服务返回失败及当前 `mainModel`，界面保留草稿，需重新载入确认已记录的选择。未知原生日志、锁、Git、恢复和 reserved 域边界保持原规则。
 
 ## 诊断与失败处理
 
@@ -47,10 +47,12 @@ Runtime 表单独立编辑 `workers` 和 `compactMaxBytes`，使用官方 `confi
 | `config-read` | `botId` | `configuration`、`models`、`mainModel` |
 | `config` | `botId, expectedVersion, updates` | `commit, version, configuration, effective, changed` |
 | `model` | `botId, expectedVersion, selection` | `mainModel` |
+| `runtime-read` | 无 | `runtimeConfiguration`（缺少原生 ConfigEditor 时为 null） |
+| `runtime` | `expectedVersion, updates`（严格限定布尔 workers 和整数 compactMaxBytes） | `runtimeConfiguration` |
 
-每项请求均含 `action, revision`。数据配置写入通过管理队列、Runtime Bot/原生维护屏障和双锁，锁内再次核验登记 revision。已有主/预留/域 Session 归属而 Runtime 不可用时拒绝。数据型 headless Host 保留无原生实体的核心保存入口；核心 `updateWorkspaceConfig` 的 `expectedVersion` 可选，兼容既有 CLI 调用；浏览器写入强制提供它。
+每项请求均含 `action, revision`；Runtime 请求不携带 Bot ID。数据配置写入通过管理队列、Runtime Bot/原生维护屏障和双锁，锁内再次核验登记 revision。已有主/预留/域 Session 归属而 Runtime 不可用时拒绝。数据型 headless Host 保留无原生实体的核心保存入口；核心 `updateWorkspaceConfig` 的 `expectedVersion` 可选，兼容既有 CLI 调用；浏览器写入强制提供它。
 
-浏览器保持 lazy-CJS 和无构建分发，先 `$mount` Remote 描述，再通过 `remote.mbotManagement` 注入取得服务；Runtime 配置仍由 `configForms` 订阅。离开面板移除计时器/监听，并忽略已卸载表单的迟到回执；插件关闭/卸载释放槽位、Remote 描述和 Host 服务。Host 不导入 client。
+浏览器保持 lazy-CJS 和无构建分发，先 `$mount` Remote 描述，再通过 `remote.mbotManagement` 注入取得服务；Runtime 普通配置由管理快照读取；Bot registry 仍由 `configForms` 订阅。离开面板移除计时器/监听，并忽略已卸载表单的迟到回执；插件关闭/卸载释放槽位、Remote 描述和 Host 服务。Host 不导入 client。
 
 ## 验证
 
@@ -64,7 +66,7 @@ P2 专项覆盖文件内容 CAS、相同 registry revision 的并发保存、环
 
 IssueQ 修复先核对分配 worktree 的 HEAD 为清单目标 `d13119860b41474df2257eb064a009b88d3819bf`，再合并维护基线 `e93a9da6699981b459fb7f6fbb757ed2bbee0ca3`；该基线包含已交付数据表单阶段 `5971497` 和已审查 SDK 核验。合并提交 `029a015` 保留数据表单、纯核心读取、独立 CLI/headless 和 `tests/gui-config.mjs`，将旧配置内容版本统一为 `config-v1`、管理请求统一为 descriptor v2 的 `expectedVersion`，没有接受缺版本或混用旧 `configVersion` 的请求。
 
-快照、显式读取与保存返回同一套 `configuration.fields`：保存值、有效值、来源、默认值及脱敏标记。数据表单保留显式恢复默认、改动字段投递、刷新保留草稿和旧版本拒绝；模型选择另用 `model-v1`，Runtime 继续使用官方 namespace revision。Bot/native/data 维护屏障、owner-only、未结算事务拒绝及原生 flush 失败保留事件沿用已有边界。Host 与浏览器 codec 同时拒绝未知配置字段、非法值类型及旧版本请求；核心内容版本算法只有一处。
+快照、显式读取与保存返回同一套 `configuration.fields`：保存值、有效值、来源、默认值及脱敏标记。数据表单保留显式恢复默认、改动字段投递、刷新保留草稿和旧版本拒绝；模型选择另用 `model-v1`，Runtime 在本次真实 GUI 核验后改用官方 ConfigEditor 锁内的实例/配置版本。Bot/native/data 维护屏障、owner-only、未结算事务拒绝及原生 flush 失败保留事件沿用已有边界。Host 与浏览器 codec 同时拒绝未知配置字段、非法值类型及旧版本请求；核心内容版本算法只有一处。
 
 下列验证使用 Node 24.9.0；所有 Host/Runtime、恢复、安装与浏览器验证都经过主仓库 `validation.lock` 串行执行。纯核心和类型检查独立运行，无真实 DSH profile 或模型 key。
 
@@ -80,3 +82,9 @@ IssueQ 修复先核对分配 worktree 的 HEAD 为清单目标 `d13119860b41474d
 最终 GUI 使用 agent-browser 0.26.0、现有 Chromium 1223 和隔离 Web tarball，实测创建 → 原主 Session → 编辑/保存/恢复默认、同 registry revision 的双窗口配置 CAS/草稿保留、环境有效值、非法输入、断线重连、A/B 数据隔离、Host 重启、开关和卸载。观察原生 Session 事件确认没有业务/模型回合；数据表单旁的模型引用投影也实际渲染。此结果限于保留的旧数据配置流程，更广的多窗口 Runtime/Models 编辑与传播继续由 `p2-gui` 验收。
 
 前七轮失败证据保留：日志 `/tmp/mbot-p2-config-repair-gui.log` 和 `gui2.log` 至 `gui7.log`；目录 `/tmp/mbot-gui-config.H8uMku`、`q98GmW`、`UUx7J4`、`yxV4QN`、`RPKSeO`、`tUM19t`、`j2Cg1t`（后六项同 `/tmp/mbot-gui-config.` 前缀）。原因涉及容器 Chromium 沙箱启动、英文引导控件、视口外按钮未点击、临时引用等待和卸载工具栏/确认按钮名称区别。夹具按完整可访问名称选择真实控件、显式滚动，再由 browser click/fill 执行；没有直接调用 UI handler 或伪造事件。按 agent-browser 文档设置隔离 Chromium 的容器启动参数，失败时保留浏览器错误/console 与页面快照。生产源码在这些夹具修正期间未变，最终通过后才记录 GUI 结果。
+
+## 完整配置 GUI 恢复阶段（2026-12-07）
+
+`RUN-9835db55` 在冻结基线 `b9507d2`、有效依赖 `p2-config@4fb7c4e` 上恢复超时 Run 的只读安全副本。未设置 `ISSUEQ_ACTION_INPUT_PATH`；已只读核验 IssueQ 的 `SNAP-0f66fdef` 文件清单及本次 `input_versions_json`，未修改输入。安全 tar 的 SHA256 为 `827ea1c0ee1da0f9d87b3431500ca5551586b989074dde65c9594408aa0af610`，路径检查后在私有临时目录解包，以 `git apply --3way` 保留当前维护代码；新增 GUI fixture 未覆写现存文件。gate 冲突保留当前 drain/重启规则，增加 request hook marker 检查，不恢复旧 ABI 自动升级。
+
+恢复源码包括 Runtime 普通配置的官方 ConfigEditor CAS、Runtime service 内的模型选择/flush、已打开 step 内的系统 surface replacement，以及完整配置浏览器夹具。面板槽位以官方 `configForms.whileServed(['mbot'])` 跟随 Host namespace 关闭/重新启用。旧 Run 日志中 14 项专项通过、1 真实模型跳过；run5 的五次审计对话及冷重启通过，但关闭组件后旧面板残留使整轮失败，run6 仍排队，均不记为本次完整通过。旧 Worker PID 1069781 与 flock PID 1513535 已不存在；此次必须重新核验 namespace 生命周期、完整 Chromium、浏览器退出后的回归及四安装矩阵，最终证据另行追加。
