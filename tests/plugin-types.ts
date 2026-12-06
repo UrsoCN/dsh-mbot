@@ -11,6 +11,15 @@ void managedDomainDreamPurpose
 import * as ipc from 'dsh-mbot/ipc'
 
 const ctx = new Context()
+declare const outboxMailbox: runtime.OwnerMailbox
+declare const imHost: runtime.CapturedReplyController
+const outboxTransport = runtime.capturedReplyTransport(imHost, { channel: 'telegram', accountId: 'fixture', fingerprint: 'hash',
+  route: { eventId: 'event', messageId: 'message', actorId: 'owner', conversationId: 'private', capturedEvidenceHash: 'hash' } })
+const replyOutbox: runtime.ReplyOutbox = ctx.mbotRuntime.replyOutbox(outboxMailbox, outboxTransport)
+replyOutbox.deliver('original-request', { signal: new AbortController().signal })
+replyOutbox.ack('original-request', { replyId: 'reply', replyHash: 'hash', targetHash: 'hash', attemptId: 'attempt', receipt: { messageId: 'provider' } })
+// @ts-expect-error Unbranded model/caller transport objects cannot issue an outbox.
+ctx.mbotRuntime.replyOutbox(outboxMailbox, { target: outboxTransport.target })
 ctx.plugin(plugin, { workspace: '/tmp/mbot-types' })
 ctx.plugin(tools)
 ctx.plugin(commands)

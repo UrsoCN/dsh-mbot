@@ -6,6 +6,16 @@ import { conversationMessageBinding, conversationMessage } from './conversation-
 import { isDeepStrictEqual } from 'node:util'
 import { domainMessageScope } from '../core/conversation/message.js'
 
+const capabilities = new WeakMap()
+export function mailboxCapability(runtime, mailbox) {
+  const capability = capabilities.get(mailbox)
+  // Cordis service calls carry distinct dependency-scope proxies. The MBot
+  // owned states map is stable across those proxies and changes on restart.
+  if (!capability || capability.ownerStates !== runtime.states) throw new Error('Outbox requires this Runtime\'s trusted mailbox capability')
+  capability.check()
+  return capability
+}
+
 export function createOwnerMailbox(runtime, agent, options) {
   const state = runtime.states.get(agent)
   if (!state || runtime.closed || !runtime.ready || state.closing || state.initializing) throw new Error('Session is not managed by the active MBot Runtime')
@@ -50,7 +60,7 @@ function createMailbox(runtime, agent, state, binding, createMessage, checkBindi
     state.messageOperations = pending.catch(() => {})
     return pending
   }
-  return Object.freeze({
+  const mailbox = Object.freeze({
     binding,
     send: input => {
       // Own caller bytes before the first await, including duplicate retries.
@@ -94,4 +104,7 @@ function createMailbox(runtime, agent, state, binding, createMessage, checkBindi
     }),
     dispose: () => { revoked = true },
   })
+  capabilities.set(mailbox, { ownerStates: runtime.states, agent, state, binding, check,
+    requestId: requestId => requestIdentity(createMessage(binding, { requestId, text: 'outbox lookup' })) })
+  return mailbox
 }
