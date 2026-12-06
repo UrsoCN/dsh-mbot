@@ -1,10 +1,11 @@
 // Installed-tarball acceptance with agent-browser, isolated DSH data and no model key.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, writeFile, access, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
+import { openNativeRead } from '../plugin/dsh-adapter/storage.js'
 
 const repo = fileURLToPath(new URL('../', import.meta.url))
 const root = await mkdtemp('/tmp/mbot-gui-config.')
@@ -17,6 +18,8 @@ const env = { ...process.env, DSH_HOME: join(root, 'dsh'), TMPDIR: root,
   AGENT_BROWSER_NO_VERSION_CHECK: '1', AGENT_BROWSER_DOWNLOAD_PATH: join(root, 'downloads') }
 for (const key of Object.keys(env)) if (/KEY|PASSWORD|SECRET|TOKEN/iu.test(key) || key.startsWith('MBOT_') || key.startsWith('DSH_MBOT_')) delete env[key]
 env.MBOT_PUSH_TIMEOUT = '45'
+env.MBOT_GUI_CONFIG_ROOT = root
+env.MBOT_GUI_PACKAGE = join(env.DSH_HOME, 'profiles/web/node_modules/dsh-mbot/package.json')
 await mkdir(env.AGENT_BROWSER_SOCKET_DIR)
 await writeFile(env.AGENT_BROWSER_CONFIG, '{}\n')
 const processes = new Set()
@@ -109,12 +112,13 @@ try {
   const [packed] = JSON.parse(await run('npm', ['pack', repo, '--json', '--ignore-scripts', '--pack-destination', root, '--cache', join(root, 'npm-cache')]))
   await run('dsh', ['plugin', '--profile', 'web', 'add', join(root, packed.filename), '--store-dir', join(root, 'pnpm-store'), '--ignore-scripts'])
   await mkdir(join(root, 'documents'))
-  const events = join(root, 'events.jsonl'), observer = join(root, 'observer.mjs')
-  await writeFile(observer, `import {appendFileSync} from 'node:fs'; export function apply(ctx) {ctx.on('session/event', (session,event)=>appendFileSync(${JSON.stringify(events)},JSON.stringify({sessionId:session.id,event})+'\\n'))}`)
-  await writeFile(join(env.DSH_HOME, 'profiles/web/cordis.patch.yml'), `- id: workspace-controller\n  config:\n    documentsDirectory: ${join(root, 'documents')}\n- insert:\n    - id: mbot-config-observer\n      name: ${observer}\n`)
+  const events = join(root, 'events.jsonl')
+  await writeFile(join(env.DSH_HOME, 'profiles/web/cordis.patch.yml'), `- id: workspace-controller\n  config:\n    documentsDirectory: ${join(root, 'documents')}\n- id: agent-default-model\n  config:\n    provider: mbot-config-one\n    model: first\n- insert:\n    - id: mbot-config-fixture\n      name: ${join(repo, 'tests/gui-config-fixture.mjs')}\n`)
   async function launch() {
+    await unlink(join(root, 'fixture-ready')).catch(error => { if (error.code !== 'ENOENT') throw error })
     const child = start('dsh', ['--profile', 'web', '--no-open', '--host', '127.0.0.1', '--port', '0'])
     const url = await until(() => /dsh web: (http:\/\/\S+)/u.exec(child.output)?.[1], 40000)
+    await until(() => access(join(root, 'fixture-ready')).then(() => true, () => false))
     return { child, url }
   }
   server = await launch()
@@ -131,7 +135,50 @@ try {
   await browser('fill', '[data-mbot-directory]', b)
   await browser('click', '[data-mbot-import]'); await settle()
   const botB = await inspect(`Array.from(document.querySelectorAll('[data-mbot-bot]')).find(e=>e.dataset.mbotBot!==${JSON.stringify(botA)}).dataset.mbotBot`)
-  const headB = await git(b, 'rev-parse', 'HEAD')
+  let headB = await git(b, 'rev-parse', 'HEAD')
+  const rows = async filename => {
+    const value = await readFile(join(root, filename), 'utf8').catch(() => '')
+    return value.slice(0, value.lastIndexOf('\n') + 1).split('\n').filter(Boolean).map(line => JSON.parse(line))
+  }
+  const requests = async () => (await rows('requests.jsonl')).filter(row => !row.purpose)
+  const audits = []
+  async function talk(botId, workspace, text, expected) {
+    const head = await git(workspace, 'rev-parse', 'HEAD')
+    const eventCut = (await rows('events.jsonl')).length
+    await browser('click', `[data-mbot-open="${botId}"]`)
+    await browser('wait', '[contenteditable=true]')
+    await browser('click', '[contenteditable=true]'); await browser('fill', '[contenteditable=true]', text); await browser('press', 'Enter')
+    await until(async () => {
+      const failed = (await rows('events.jsonl')).slice(eventCut).find(row => row.sessionId === expected.sessionId
+        && row.event.type === 'plugin:mbot/runtime-turn' && ['failed', 'rejected'].includes(row.event.data.phase))
+      assert.equal(failed, undefined, `UI conversation failed: ${JSON.stringify(failed?.event.data)}`)
+      return (await requests()).some(row => row.text === text)
+    })
+    await until(async () => await git(workspace, 'rev-parse', 'HEAD') !== head && !(await access(join(workspace, '.mbot/active-turn.json')).then(() => true, () => false)))
+    const committed = await git(workspace, 'rev-parse', 'HEAD')
+    const receipt = await until(async () => (await rows('events.jsonl')).slice(eventCut).find(row => row.sessionId === expected.sessionId
+      && row.event.type === 'plugin:mbot/runtime-turn' && row.event.data.head === committed && row.event.data.phase === 'committed'))
+    assert.equal(receipt.event.data.success, true)
+    assert.equal(receipt.event.data.outcome, 'completed')
+    audits.push(receipt.event.data)
+    await until(async () => await inspect(`document.body.innerText.includes(${JSON.stringify(`GUI reply: ${text}`)})`))
+    await until(async () => await inspect(`document.querySelector('[data-mbot-audit="${receipt.event.data.turn}"][data-phase="committed"]')?.innerText.includes(${JSON.stringify(committed.slice(0, 12))})`))
+    await browser('screenshot', join(root, `conversation-${text}.png`))
+    const native = (await rows('events.jsonl')).slice(eventCut).filter(row => row.sessionId === expected.sessionId)
+    assert.ok(native.some(row => row.event.type === 'request/header' && row.event.data.header.config.provider === expected.provider
+      && row.event.data.header.config.model === expected.model), 'The native request header must match the selected model')
+    assert.ok(native.some(row => row.event.type === 'assistant/message'
+      && row.event.data.message.content.some(block => block.text === `GUI reply: ${text}`)))
+    const request = (await requests()).find(row => row.text === text)
+    for (const [key, value] of Object.entries(expected)) assert.equal(request[key], value, `${text}: ${key}`)
+    assert.equal((await requests()).filter(row => row.text === text).length, 1)
+    assert.equal(await git(workspace, 'status', '--porcelain'), '')
+    await panel()
+    return request
+  }
+  await talk(botA, a, 'config-a-before', { sessionId: mainA, provider: 'mbot-config-one', model: 'first', workers: true, compactMaxBytes: 262144 })
+  const beforeEditing = (await requests()).length
+  console.log('GUI phase: installed create/open and first audited conversation')
   await browser('click', `[data-mbot-config-edit="${botA}"]`); await snapshot()
   const initialVersion = await inspect('document.querySelector("[data-mbot-config-editor]").dataset.configVersion')
   assert.match(initialVersion, /^config-v1:[a-f0-9]{64}$/u)
@@ -179,8 +226,83 @@ try {
   await browser('click', '[data-mbot-config-save]'); await settle()
   assert.ok(!(await readFile(join(a, '.mbot/config'), 'utf8')).includes('MBOT_TIMEOUT='))
   assert.ok((await inspect('document.querySelector("[data-mbot-config-effective=MBOT_TIMEOUT]").innerText')).includes('300'))
+  assert.equal((await requests()).length, beforeEditing, 'Data editing cannot invoke a business model')
+  console.log('GUI phase: data CAS, draft retention, invalid input and reset')
+  const modelField = id => `[data-mbot-model="${id}"]`
+  const modelValue = (provider, model) => JSON.stringify([provider, model])
+  async function modelReady(id) {
+    await browser('wait', modelField(id))
+    await until(async () => await inspect(`!document.querySelector('${modelField(id)}').disabled`))
+  }
+  async function saveModel(id, ok) {
+    await browser('click', `[data-mbot-model-save="${id}"]`)
+    await browser('wait', `[data-mbot-model-editor="${id}"][aria-busy=false] [data-mbot-model-result="${ok ? 'ok' : 'error'}"]`)
+  }
+  await modelReady(botA)
+  await browser('select', modelField(botA), modelValue('mbot-config-one', 'second'))
+  await browser('tab', firstTab); await modelReady(botA)
+  assert.equal(await inspect(`document.querySelectorAll('[data-mbot-provider^="mbot-config-"]').length`), 2)
+  assert.equal(await inspect(`document.querySelectorAll('[data-mbot-credential-ref="MBOT_CONFIG_FIXTURE_KEY"]').length`), 2)
+  assert.ok((await inspect('document.querySelector("[data-mbot-model-editor]").innerText')).includes('[REDACTED]'))
+  assert.ok(!(await inspect('document.body.innerText')).includes('isolated-configuration-fixture-value'))
+  await browser('select', modelField(botA), modelValue('mbot-config-two', 'second')); await saveModel(botA, true)
+  const modelSelections = () => rows('events.jsonl').then(records => records.filter(row => row.sessionId === mainA && row.event.type === 'model/selection'))
+  const selectionsAfterSave = (await modelSelections()).length
+  await browser('tab', secondTab); await browser('click', '[data-mbot-refresh]'); await settle()
+  assert.equal(await inspect(`document.querySelector('${modelField(botA)}').value`), modelValue('mbot-config-one', 'second'))
+  await saveModel(botA, false)
+  assert.match(await inspect('document.querySelector("[data-mbot-model-result]").innerText'), /MODEL_CONFLICT/u)
+  assert.equal((await modelSelections()).length, selectionsAfterSave)
+  await browser('screenshot', join(root, 'model-conflict.png'))
+  await browser('click', `[data-mbot-model-reload="${botA}"]`); await modelReady(botA)
+  assert.equal(await inspect(`document.querySelector('${modelField(botA)}').value`), modelValue('mbot-config-two', 'second'))
+  await browser('screenshot', join(root, 'model-conflict-reloaded.png'))
+  await talk(botA, a, 'config-a-after-model', { sessionId: mainA, provider: 'mbot-config-two', model: 'second' })
+
+  console.log('GUI phase: native model CAS, credentials mask and switched request')
+
+  // Both tabs capture one Runtime configuration/instance version. Loader reload must preserve the stale draft.
+  await browser('click', '[data-mbot-runtime-edit]'); await browser('fill', '[data-mbot-runtime-compact]', '65536')
+  await browser('tab', firstTab); await browser('click', '[data-mbot-runtime-edit]')
+  await browser('uncheck', '[data-mbot-runtime-workers]'); await browser('fill', '[data-mbot-runtime-compact]', '131072')
+  await browser('click', '[data-mbot-runtime-save]')
+  await until(async () => await inspect('!document.querySelector("[data-mbot-runtime-save]")'))
+  await browser('tab', secondTab); await browser('click', '[data-mbot-refresh]'); await settle()
+  await until(async () => await inspect('!document.querySelector("[data-mbot-runtime-config]").disabled'))
+  assert.equal(await inspect('document.querySelector("[data-mbot-runtime-compact]").value'), '65536')
+  await browser('click', '[data-mbot-runtime-save]')
+  await browser('wait', '[data-mbot-runtime-config-result]')
+  assert.match(await inspect('document.querySelector("[data-mbot-runtime-config-result]").innerText'), /RUNTIME_CONFLICT/u)
+  assert.equal(await inspect('document.querySelector("[data-mbot-runtime-compact]").value'), '65536')
+  await browser('screenshot', join(root, 'runtime-stale-draft.png'))
+  await browser('click', '[data-mbot-runtime-edit]')
+  assert.equal(await inspect('document.querySelector("[data-mbot-runtime-workers]").checked'), false)
+  assert.equal(await inspect('document.querySelector("[data-mbot-runtime-compact]").value'), '131072')
+  await browser('fill', '[data-mbot-runtime-compact]', '0'); await browser('click', '[data-mbot-runtime-save]')
+  await browser('wait', '[data-mbot-runtime-config-result]')
+  assert.ok(await inspect('document.querySelector("[data-mbot-runtime-save]")!==null'), 'Invalid Runtime value must retain its draft')
+  await browser('click', '[data-mbot-runtime-edit]')
+  assert.equal(await inspect('document.querySelector("[data-mbot-runtime-compact]").value'), '131072')
+  await browser('check', '[data-mbot-runtime-workers]'); await browser('fill', '[data-mbot-runtime-compact]', '196608')
+  await browser('click', '[data-mbot-runtime-save]')
+  await until(async () => await inspect('!document.querySelector("[data-mbot-runtime-save]")'))
+  await browser('tab', firstTab); await browser('click', '[data-mbot-refresh]'); await settle(); await browser('click', '[data-mbot-runtime-edit]')
+  assert.equal(await inspect('document.querySelector("[data-mbot-runtime-workers]").checked'), true)
+  assert.equal(await inspect('document.querySelector("[data-mbot-runtime-compact]").value'), '196608')
+  await browser('tab', secondTab)
+  await talk(botA, a, 'config-a-after-runtime', { sessionId: mainA, provider: 'mbot-config-two', model: 'second', workers: true, compactMaxBytes: 196608 })
+  const callsBeforeReconnect = (await requests()).length
+  console.log('GUI phase: Runtime CAS, Loader reload, invalid save and next-turn values')
+
+  await browser('click', `[data-mbot-open="${botB}"]`); await browser('wait', '[contenteditable=true]'); await panel()
+  const mainB = await inspect(`document.querySelector('[data-mbot-bot="${botB}"]').innerText.match(/(?:主会话|Main Session): (\\S+)/)[1]`)
   await browser('click', `[data-mbot-config-edit="${botB}"]`); await snapshot()
   assert.equal(await git(b, 'rev-parse', 'HEAD'), headB)
+  await modelReady(botB)
+  assert.equal(await inspect(`document.querySelector('${modelField(botB)}').value`), modelValue('mbot-config-one', 'first'))
+  await browser('select', modelField(botB), modelValue('mbot-config-one', 'second')); await saveModel(botB, true)
+  await browser('select', modelField(botB), modelValue('mbot-config-two', 'first'))
+  await browser('click', '[data-mbot-runtime-edit]'); await browser('fill', '[data-mbot-runtime-compact]', '262144')
   await browser('click', `[data-mbot-select="${botB}"]`); await settle()
   assert.equal(await git(a, 'status', '--porcelain'), '')
   assert.equal(await git(b, 'status', '--porcelain'), '')
@@ -188,9 +310,19 @@ try {
   await browser('click', '[data-mbot-refresh]')
   await browser('wait', '[data-mbot-panel] [role=alert]')
   assert.equal(await inspect(`document.querySelector('[data-mbot-config-edit="${botA}"]').disabled`), true)
+  assert.equal(await inspect(`document.querySelector('[data-mbot-model-save="${botB}"]').disabled || document.querySelector('[data-mbot-model-editor="${botB}"]').disabled`), true)
+  assert.equal(await inspect('document.querySelector("[data-mbot-runtime-config]").disabled'), true)
   await browser('set', 'offline', 'off')
   await browser('click', '[data-mbot-refresh]')
   await until(async () => await inspect('!document.querySelector("[data-mbot-panel] [role=alert]")'))
+  assert.equal(await inspect(`document.querySelector('${modelField(botB)}').value`), modelValue('mbot-config-two', 'first'))
+  assert.equal(await inspect('document.querySelector("[data-mbot-runtime-compact]").value'), '262144')
+  await browser('click', `[data-mbot-model-reload="${botB}"]`); await modelReady(botB)
+  assert.equal(await inspect(`document.querySelector('${modelField(botB)}').value`), modelValue('mbot-config-one', 'second'))
+  assert.equal((await requests()).length, callsBeforeReconnect)
+  await talk(botB, b, 'config-b-after-reconnect', { sessionId: mainB, provider: 'mbot-config-one', model: 'second', workers: true, compactMaxBytes: 196608 })
+  headB = await git(b, 'rev-parse', 'HEAD')
+  console.log('GUI phase: reconnect drafts and audited B model route')
   await browser('tab', 'close', firstTab)
   server.child.kill('SIGINT'); await server.child.finished; hostLogs.push(server.child.output)
   server = await launch()
@@ -199,6 +331,13 @@ try {
   assert.ok(await inspect(`document.querySelector('[data-mbot-bot="${botA}"]').innerText.includes(${JSON.stringify(mainA)})`))
   await browser('click', `[data-mbot-config-edit="${botA}"]`)
   assert.equal(await inspect(`document.querySelector('${field('MBOT_MEMORY_MAX_LINES')}').value`), '160')
+  await browser('click', '[data-mbot-runtime-edit]')
+  assert.equal(await inspect('document.querySelector("[data-mbot-runtime-compact]").value'), '196608')
+  await talk(botA, a, 'config-a-after-restart', { sessionId: mainA, provider: 'mbot-config-two', model: 'second', workers: true, compactMaxBytes: 196608 })
+  await browser('click', `[data-mbot-config-edit="${botA}"]`); await modelReady(botA)
+  assert.equal(await inspect(`document.querySelector('${modelField(botA)}').value`), modelValue('mbot-config-two', 'second'))
+  console.log('GUI phase: restart persisted original A Session, model and Runtime')
+  await browser('screenshot', join(root, 'configuration-restart.png'))
   await browser('find', 'role', 'switch', 'click', '--name', '启用 MBot', '--exact')
   await until(async () => await inspect('!document.querySelector("[data-mbot-panel]")'))
   await until(async () => await inspect(`document.querySelector('[role=switch][aria-label="启用 MBot"],[role=switch][aria-label="Enable MBot"]')?.getAttribute('aria-checked')==='false'`))
@@ -207,18 +346,45 @@ try {
   await until(async () => await inspect(`document.querySelector('[role=switch][aria-label="启用 MBot"],[role=switch][aria-label="Enable MBot"]')?.getAttribute('aria-checked')==='true'`))
   await browser('wait', '[data-mbot-panel][data-mbot-revision]'); await snapshot()
   assert.equal(await inspect('document.querySelectorAll("[data-mbot-config-editor]").length'), 0)
+  assert.equal(await inspect('document.querySelectorAll("[data-mbot-runtime-config]").length'), 1)
+  assert.equal(await inspect('document.querySelectorAll("[data-mbot-model-editor]").length'), 0)
   const observed = (await readFile(events, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(row => JSON.parse(row))
-  assert.ok(observed.every(row => !['user/message', 'assistant/message', 'turn/start', 'llm/request'].includes(row.event.type)))
+  assert.equal((await requests()).length, 5, 'Only the five explicit UI conversations may invoke a business model')
+  assert.equal(observed.filter(row => row.event.type === 'user/message' && row.event.data.content.some(block => /^config-[ab]-/u.test(block.text ?? ''))).length, 5)
   assert.equal(await git(b, 'rev-parse', 'HEAD'), headB)
   await browser('find', 'role', 'button', 'click', '--name', '卸载 MBot', '--exact')
   await snapshot()
   await browser('find', 'role', 'button', 'click', '--name', '卸载', '--exact')
   await until(async () => await inspect('!document.querySelector("[data-mbot-panel]")'))
-  await writeFile(join(root, 'acceptance.json'), JSON.stringify({ botA, botB, mainA, savedHead, passed: true }, null, 2))
-  console.log('GUI PASS: wire-v2/config-v1 installed create/open/edit/save/reset/invalid/stale-two-window/draft-retention/env-source/reconnect/A-B/restart/toggle/uninstall/no-model')
+  const browserErrors = await browser('errors')
+  await writeFile(join(root, 'browser-errors.json'), JSON.stringify(browserErrors, null, 2))
+  assert.deepEqual(browserErrors.errors, [], 'Uncaught browser errors fail the installed UI acceptance')
+  assert.equal(await git(a, 'status', '--porcelain'), '')
+  assert.equal(await git(b, 'rev-parse', 'HEAD'), headB, 'Unloading must retain B data/history')
+  // End the browser and Host before parsing cold native storage with the official
+  // read handle. The in-process event observer alone cannot prove log validity.
+  await browser('close'); opened = false
+  server.child.kill('SIGINT'); await server.child.finished; hostLogs.push(server.child.output); server = null
+  const nativeLogs = []
+  for (const sessionId of [mainA, mainB]) {
+    const reader = await openNativeRead(sessionId, { sessionRoot: join(env.DSH_HOME, 'sessions'), signal: AbortSignal.timeout(10000) })
+    try {
+      const log = reader.log
+      const bySeq = new Map(log.events.map(event => [event.seq, event]))
+      for (const row of observed.filter(row => row.sessionId === sessionId)) assert.deepEqual(bySeq.get(row.event.seq), row.event)
+      for (const audit of audits.filter(audit => audit.sessionId === sessionId)) {
+        assert.ok(log.events.some(event => event.type === 'plugin:mbot/runtime-turn' && event.data.head === audit.head && event.data.phase === 'committed'))
+      }
+      await writeFile(join(root, `${sessionId}.native.json`), JSON.stringify(log, null, 2))
+      nativeLogs.push({ sessionId, events: log.events.length, replacements: log.events.filter(event => event.surfaceOp?.op === 'replace').length })
+    } finally { await reader.close() }
+  }
+  await writeFile(join(root, 'acceptance.json'), JSON.stringify({ botA, botB, mainA, mainB, savedHead, requests: await requests(), audits, nativeLogs, passed: true }, null, 2))
+  console.log('GUI PASS: wire-v2/config-v1 installed create/open/edit/save/reset/invalid/stale-two-window/draft-retention/env-source/reconnect/A-B/restart/runtime-native-CAS/model-native-CAS/credential-mask/five-audited-conversations/toggle/uninstall')
 } catch (error) {
   if (opened) {
     await snapshot().catch(() => {})
+    await browser('screenshot', join(root, 'failure.png')).catch(() => {})
     await writeFile(join(root, 'browser-errors.json'), JSON.stringify(await browser('errors').catch(() => null), null, 2))
     await writeFile(join(root, 'browser-console.json'), JSON.stringify(await browser('console').catch(() => null), null, 2))
     await writeFile(join(root, 'failure.json'), JSON.stringify(await inspect(`({body:document.body.innerText,
@@ -230,6 +396,6 @@ try {
   if (server) { hostLogs.push(server.child.output); server.child.kill('SIGINT') }
   for (const child of processes) child.kill('SIGINT')
   await Promise.allSettled([...processes].map(child => child.finished))
-  await writeFile(join(root, 'host.log'), hostLogs.join('\n'))
+  await writeFile(join(root, 'host.log'), hostLogs.join('\n').replace(/([?&]token=)[^&\s]+/gu, '$1[REDACTED]'))
   console.log(`GUI artifacts: ${root}`)
 }

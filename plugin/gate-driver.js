@@ -44,7 +44,7 @@ export function requireState(cell, { allowMaintenance = false } = {}) {
 export function installGates(agent, cell) {
   const ctx = agent.ctx
   if (cell.schemaVersion !== gateSchemaVersion || cell.disposed
-    || cell.installed && (!cell.hasLlmGate || cell.driver?.schemaVersion !== gateSchemaVersion)) {
+    || cell.installed && (!cell.hasLlmGate || !cell.hasRequestGate || cell.driver?.schemaVersion !== gateSchemaVersion)) {
     throw new Error('Managed Agent gate ABI is incompatible or disposed; drain with the original Runtime and restart the Host')
   }
   const installed = cell.installed === true
@@ -140,8 +140,14 @@ export function installGates(agent, cell) {
       // Reassembly verifies the final public result (including complete sections)
       // and refreshes the head before native automatic compaction sees history.
       const assembly = await ctx.systemPrompt.assemble({ agent, scope: agent, signal: input.signal, modelSelection: input.modelSelection })
-      const changed = await reconcileContext(state.runtime.ctx, agent, assembly, record, input.signal)
-      if (state.domainScope) validateDomainSurface(await state.runtime.ctx.sessionQuery.readSurface(agent.id), state, record, turnContext(record))
+      const changed = await reconcileContext(state.runtime.ctx, agent, assembly, record, input.signal, { deferSystem: true })
+      record.preparedAssembly = assembly
+      if (state.domainScope) {
+        const surface = await state.runtime.ctx.sessionQuery.readSurface(agent.id)
+        // The system head is reconciled and fully validated in the native open
+        // step below. Pre-step compaction sources exclude all system events.
+        validateDomainSurface({ ...surface, events: surface.events.filter(event => event.type !== 'system/message') }, state, record, turnContext(record))
+      }
       const decision = await next()
       if (decision.kind === 'enter') {
         if (state.domainScope) {
@@ -169,6 +175,15 @@ export function installGates(agent, cell) {
       if (state.domainScope) state.parkInput(record, input.signal)
       throw error
     }
+  }, { prepend: true })
+  on('agent/request', async (input, next) => {
+    const state = requireState(cell), record = state.current
+    if (!record?.lease || record.ended || record.turn !== input.turn || record.step !== input.step || !record.preparedAssembly) {
+      throw new Error('Native request has no prepared MBot step')
+    }
+    await reconcileContext(state.runtime.ctx, agent, record.preparedAssembly, record, input.signal)
+    if (state.domainScope) validateDomainSurface(await state.runtime.ctx.sessionQuery.readSurface(agent.id), state, record, turnContext(record))
+    return next()
   }, { prepend: true })
   guard(exec => {
     try {
@@ -209,6 +224,7 @@ export function installGates(agent, cell) {
       cell.sectionSignature = signature
       cell.installed = true
       cell.hasLlmGate = true
+      cell.hasRequestGate = true
       cell.schemaVersion = gateSchemaVersion
     } catch (cause) {
       for (const dispose of disposers.reverse()) dispose()

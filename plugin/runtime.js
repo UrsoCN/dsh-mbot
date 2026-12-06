@@ -23,6 +23,7 @@ import { readMaintenanceJournal } from '../core/maintenance/journal.js'
 import { runDomainDream, recoverDomainDream } from './domain-dream.js'
 import { runDomainCompact, recoverDomainCompact } from './domain-compact.js'
 import { botSessionIds, conversationForSession } from './conversations.js'
+import { selectMainModel } from './configuration.js'
 
 export const name = 'mbot-runtime'
 export const inject = ['mbot', 'agents', 'sessions', 'sessionQuery', 'tools', 'systemPrompt', 'subprocess', 'llm']
@@ -469,6 +470,11 @@ export class MBotRuntime extends Service {
         : state.conversation.state === 'reserved' ? 'reserved' : record && !record.ended ? record.lease ? 'active' : 'admitting' : record && !record.settled ? 'auditing' : 'idle',
       queued: readAgentInboxCounts(agent),
       ...(lastReceipt ? { lastReceipt } : {}), ...(error ? { error } : {}) })
+  }
+
+  /** Enter through the service method so Cordis uses the Runtime's declared dependencies. */
+  async selectMainModel(botId, selection, expectedVersion, options = {}) {
+    return selectMainModel(this, botId, selection, expectedVersion, options)
   }
 
   /** Owner repository maintenance holds the fixed Bot and native Agent cohort. */

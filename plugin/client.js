@@ -56,6 +56,17 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
   function managementRequest(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid management request')
     const { action, revision } = value
+    if (action === 'runtime-read' || action === 'runtime') {
+      const keys = action === 'runtime' ? ['action', 'revision', 'expectedVersion', 'updates'] : ['action', 'revision']
+      if (!Number.isSafeInteger(revision) || revision < 0 || Object.keys(value).length !== keys.length
+        || Object.keys(value).some(key => !keys.includes(key))) throw new Error('Invalid management request')
+      if (action === 'runtime' && (typeof value.expectedVersion !== 'string' || !/^runtime-v1:[0-9a-f]{64}$/u.test(value.expectedVersion)
+        || !value.updates || typeof value.updates !== 'object' || Array.isArray(value.updates)
+        || Object.keys(value.updates).length !== 2 || Object.keys(value.updates).some(key => !['workers', 'compactMaxBytes'].includes(key))
+        || typeof value.updates.workers !== 'boolean' || !Number.isSafeInteger(value.updates.compactMaxBytes)
+        || value.updates.compactMaxBytes < 4096 || value.updates.compactMaxBytes > 4194304)) throw new Error('Invalid Runtime configuration')
+      return { action, revision, ...(action === 'runtime' ? { expectedVersion: value.expectedVersion, updates: { ...value.updates } } : {}) }
+    }
     const directoryAction = ['init', 'import'].includes(action)
     const configAction = action === 'config' || action === 'model'
     if (!directoryAction && !configAction && !['select', 'repair', 'remove', 'open', 'config-read'].includes(action)) throw new Error('Unknown management action')
@@ -185,8 +196,7 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
       ] }) : null,
     ] })
   }
-  function RuntimeEditor({ form, t, disabled }) {
-    const snap = useSyncExternalStore(form.subscribe.bind(form), () => form.getSnapshot())
+  function RuntimeEditor({ management, configuration, revision, onSaved, t, disabled }) {
     const [draft, setDraft] = useState(null), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false)
     const mounted = useRef(true), pending = useRef(false)
     useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
@@ -194,15 +204,15 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
       if (pending.current || !draft) return
       pending.current = true; setBusy(true)
       try {
-        const accepted = await form.mutate([{ op: 'set', path: ['workers'], value: draft.workers },
-          { op: 'set', path: ['compactMaxBytes'], value: Number(draft.compactMaxBytes) }], draft.revision)
-        if (mounted.current) { setNotice(t(accepted ? 'runtimeSaved' : 'runtimeRefused')); if (accepted) setDraft(null) }
+        const result = await managementCall(management, { action: 'runtime', revision: draft.revision, expectedVersion: draft.version,
+          updates: { workers: draft.workers, compactMaxBytes: Number(draft.compactMaxBytes) } }, t)
+        if (mounted.current) { setNotice(result.ok ? t('runtimeSaved') : `${t('runtimeRefused')} ${result.text}`); if (result.ok) { setDraft(null); await onSaved() } }
       } catch (error) { if (mounted.current) setNotice(error.message) }
       finally { pending.current = false; if (mounted.current) setBusy(false) }
     }
-    return jsxs('fieldset', { 'data-mbot-runtime-config': 'true', disabled: disabled || busy || snap.status !== 'ready' || !snap.writable || !Number.isSafeInteger(snap.revision), children: [
+    return jsxs('fieldset', { 'data-mbot-runtime-config': 'true', disabled: disabled || busy || !configuration || !Number.isSafeInteger(revision), children: [
       jsx('legend', { children: t('runtimeSection') }),
-      jsx('button', { type: 'button', 'data-mbot-runtime-edit': 'true', onClick: () => { setDraft({ revision: snap.revision, workers: snap.value.workers !== false, compactMaxBytes: String(snap.value.compactMaxBytes ?? 262144) }); setNotice('') }, children: t('editRuntime') }),
+      jsx('button', { type: 'button', 'data-mbot-runtime-edit': 'true', onClick: () => { setDraft({ revision, version: configuration.version, workers: configuration.workers, compactMaxBytes: String(configuration.compactMaxBytes) }); setNotice('') }, children: t('editRuntime') }),
       draft ? jsxs('div', { children: [
         jsxs('label', { children: [t('workersLabel'), jsx('input', { type: 'checkbox', 'data-mbot-runtime-workers': 'true', checked: draft.workers, onChange: e => setDraft({ ...draft, workers: e.target.checked }) })] }),
         jsxs('label', { children: [t('compactMaxBytesLabel'), jsx('input', { 'data-mbot-runtime-compact': 'true', value: draft.compactMaxBytes, inputMode: 'numeric', onChange: e => setDraft({ ...draft, compactMaxBytes: e.target.value }) })] }),
@@ -212,9 +222,8 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
       notice ? jsx('p', { role: 'status', 'data-mbot-runtime-config-result': 'true', children: notice }) : null,
     ] })
   }
-  function MBotPanel({ t, mbotForm, runtimeForm, management, onOpenSession }) {
+  function MBotPanel({ t, mbotForm, management, onOpenSession }) {
     const snap = useSyncExternalStore(mbotForm.subscribe.bind(mbotForm), () => mbotForm.getSnapshot())
-    const rtSnap = useSyncExternalStore(runtimeForm.subscribe.bind(runtimeForm), () => runtimeForm.getSnapshot())
     const [view, setView] = useState(null), [directory, setDirectory] = useState('')
     const [notice, setNotice] = useState(null), [readError, setReadError] = useState('')
     const [busy, setBusy] = useState(false), [removing, setRemoving] = useState(null)
@@ -244,7 +253,7 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
     useEffect(() => { if (!pending.current) void refresh() }, [snap.value?.registry?.revision])
     const registry = view?.registry
     const bots = registry?.bots ?? [], retired = registry?.retiredBots ?? []
-    const runtimeCfg = rtSnap.value ?? {}
+    const runtimeCfg = view?.runtimeConfiguration ?? {}
     const execute = async (action, botId, extra = {}) => {
       if (pending.current || !registry) return
       pending.current = true; setBusy(true); setNotice(null); setRemoving(null)
@@ -286,7 +295,7 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
       jsxs('div', { children: [t('workersLabel'), ': ', String(runtimeCfg.workers !== false), ' · ',
         t('compactMaxBytesLabel'), ': ', String(runtimeCfg.compactMaxBytes ?? 262144)] }),
       jsx('div', { style: { opacity: 0.75 }, children: t('controlsHint') }),
-      jsx(RuntimeEditor, { form: runtimeForm, t, disabled: busy || !!readError }),
+      jsx(RuntimeEditor, { management, configuration: view?.runtimeConfiguration, revision: registry?.revision, onSaved: refresh, t, disabled: busy || !!readError }),
       !bots.length ? jsx('div', { children: t('noBots') }) : bots.map(bot => {
         const diagnostic = view.diagnostics.find(item => item.botId === bot.botId)
         return jsxs('article', { key: bot.botId, 'data-mbot-bot': bot.botId, 'data-binding': bot.binding?.state ?? 'unbound',
@@ -421,13 +430,12 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
         panelScope.effect(() => unmount)
         panelScope.inject(['remote.mbotManagement', 'uiWorkspace'], ready => {
           const mbotForm = ready.configForms.get('mbot')
-          const runtimeForm = ready.configForms.get('mbot-runtime')
           const management = ready.remote.mbotManagement
           const openSession = id => { ready.uiWorkspace.openSession(id) }
-          ready.slots.inject('plugins.bundle.config', () => ready.slots.register(
-            { name: 'plugins.bundle.config', key: 'dsh-mbot', locale: NS, inject: () => ({ mbotForm, runtimeForm, management, onOpenSession: openSession }) },
+          ready.effect(() => ready.configForms.whileServed(['mbot'], () => ready.slots.inject('plugins.bundle.config', () => ready.slots.register(
+            { name: 'plugins.bundle.config', key: 'dsh-mbot', locale: NS, inject: () => ({ mbotForm, management, onOpenSession: openSession }) },
             MBotPanel,
-          ))
+          ))))
         })
       })
     })

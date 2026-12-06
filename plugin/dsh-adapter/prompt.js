@@ -113,7 +113,7 @@ export function validateDomainRequest(options, state, turnText) {
 }
 
 /** Retire model-visible owned snapshots using logged surface operations only. */
-export async function reconcileContext(ctx, agent, assembly, record, signal) {
+export async function reconcileContext(ctx, agent, assembly, record, signal, { deferSystem = false } = {}) {
   const { renderPrompt } = await import('@deepseek-ai/dsh-system-prompt')
   const rendered = renderPrompt(assembly)
   const expected = botSections(record.lease.snapshot, { worker: record.worker === true })
@@ -130,11 +130,13 @@ export async function reconcileContext(ctx, agent, assembly, record, signal) {
     if ((surface.capturedThroughSeq ?? -1) !== agent.session.seq - 1) continue
     const replacements = planContextReplacements({ events: surface.events, rendered, snapshot: record.lease.snapshot,
       turnText: turnContext(record) })
-    const updates = replacements.map(item => [item.type, item.type === 'system/message'
+    // pre-step runs before the native step/start bracket. System events require
+    // an open step even when they replace older nodes; commit them at agent/request.
+    const updates = replacements.filter(item => !deferSystem || item.type !== 'system/message').map(item => [item.type, item.type === 'system/message'
       ? { turn: record.turn, step: record.step, message: createSystemMessage(item.text) }
       : createUserMessage({ content: [{ type: 'text', text: item.text }], source: item.source }),
     { surfaceOp: { op: 'replace', startSeq: item.seq, endSeq: item.seq }, sourceEventSeqs: [item.seq] }])
     if (updates.length) agent.session.append(updates)
-    return updates.length > 0
+    return replacements.length > 0
   }
 }

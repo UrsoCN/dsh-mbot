@@ -100,6 +100,10 @@ void compactedResult
 const sleptResult = ctx.mbotRuntime.sleep('example', { skipDream: true, compact: false })
 const wokenResult = ctx.mbotRuntime.wake('example')
 const overviewResult = ctx.mbotRuntime.overview()
+const selectedMainModel: Promise<import('../plugin/management.js').MainModelConfiguration | null> = ctx.mbotRuntime.selectMainModel('example', { provider: 'example', model: 'model' }, `model-v1:${'a'.repeat(64)}`)
+void selectedMainModel
+const runtimeConfigurationRequest: import('../plugin/management.js').ManagementRequest = { action: 'runtime', revision: 0, expectedVersion: `runtime-v1:${'a'.repeat(64)}`, updates: { workers: false, compactMaxBytes: 131072 } }
+void runtimeConfigurationRequest
 void sleptResult
 void wokenResult
 void overviewResult
