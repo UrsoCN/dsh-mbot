@@ -97,4 +97,8 @@ Runtime 的前台 turn 保存 runtimeOwnership v1：foreground-only、workerDept
 
 2026-12-07，Node 24.9.0 `/proc` 专项 10/10（`/tmp/mbot-recovery-proc-scope.log`）通过：真实 Linux `PR_SET_DUMPABLE=0` 的不可读活进程拒绝，准确退出及 kernel zombie 后公开恢复单次提交，dirty/untracked/ignored/journal 字节变化不重试，缺失/错误出生身份和错误 boot 拒绝。包含 cancelled commit 与 captured legacy header 原有回归；测试使用真实原生 Agent/持久 Session、Git 与隔离数据。恢复测试的许可子进程清理等待退出，不把 `kill()` 返回当作静止证明。
 
-独立联合验收入口为 `npm run test:recovery-combined`；脚本按 Git common directory 取得 `.issueq/validation.lock`（可用 `MBOT_VALIDATION_LOCK` 显式指定），串行运行恢复、Actor/代理、两 Host IPC、并发配置、Inbox 与真实进程重启专项，再运行 `tests/recovery-entities.mjs` 的实际 rc.5 Web Controller 隔离安装夹具。无需浏览器、真实 DSH profile、凭据或外部消息。该联合入口及完整回归的最终结算记录见下文，未通过时保留日志并报告失败。
+独立联合验收入口为 `npm run test:recovery-combined`，需要 Linux、Python 3 和既有 DSH/安装依赖；脚本按 Git common directory 取得 `.issueq/validation.lock`（可用 `MBOT_VALIDATION_LOCK` 显式指定），串行运行恢复、Actor/代理、两 Host IPC、并发配置、Inbox 与真实进程重启专项，再运行 `tests/recovery-entities.mjs` 的实际 rc.5 Web Controller 隔离安装夹具。无需浏览器、真实 DSH profile、凭据或外部消息。安装及 GUI 回归的自动恢复重试也复用同一证据模块。
+
+联合入口通过 51/51 项 Node 专项及 12 项真实 Web 检查（`/tmp/mbot-recovery-proc-combined2.log`，实际隔离安装 `/tmp/mbot-recovery-entities.mKbNpv`）。后者直接核验官方 Controller 的 `session/writer-held` 与 `session/not-found`；原 Host 存活时第二 Host 不取得原生写者或 IPC 端点，真实 SIGKILL 后准确 PID 已消失才交接。数据/Session 暂时缺失、归档与返回均保留 Bot 和原主 Session ID；重启逐字恢复 Inbox 并核对原生日志前缀，零模型重放。报告保存在私有夹具目录，绑定 Node/SDK 版本、SDK 源码 hash、PID 出生身份/boot 和 Git/原生/Inbox 指纹。
+
+配置/Inbox 并发专项固定真实 `Agent.runMaintenance` 范围，保留原生消息 ID 和正文，拒绝过期配置写入。原版 rc.5 在维护后保留队列，需要新输入驱动；验收通过同一 Session 的真实新输入继续，不把维护收尾当作已交付无消息 wake。首轮等待 Session flush 的夹具假设和随后自动续跑假设分别导致超时/失败，已修正；失败证据保留 `/tmp/mbot-recovery-proc-config.log`、`/tmp/mbot-recovery-proc-combined.log`、`/tmp/mbot-recovery-proc-full.log`。没有放宽未知/活写者、日志、锁、Git 或恢复契约，也没有扩展 R5 或 Bash SDK 暂缓范围。

@@ -719,7 +719,8 @@ test('domain maintenance survives a real Host SIGKILL and cold native Session re
     const child = spawn(process.execPath, [fileURLToPath(new URL('./domain-dream-host.mjs', import.meta.url)), mode, config, storage], { stdio: ['ignore', 'pipe', 'pipe'] })
     let stdout = '', stderr = '', ready
     const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`Cold Dreaming Host timed out: ${stderr}`)) }, 15000)
-    t.after(() => { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') })
+    const reaped = new Promise(resolve => child.once('close', resolve))
+    t.after(async () => { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); await reaped })
     child.stderr.on('data', data => { stderr += data })
     child.stdout.on('data', data => {
       stdout += data
@@ -1164,7 +1165,8 @@ test('cold Host restart restores reserved ownership and flushed native Inbox aft
       { stdio: ['ignore', 'pipe', 'pipe'] })
     let stdout = '', stderr = '', ready
     const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('Conversation Host startup timed out')) }, 10000)
-    t.after(() => { clearTimeout(timer); if (child.exitCode === null) child.kill('SIGKILL') })
+    const reaped = new Promise(resolve => child.once('close', resolve))
+    t.after(async () => { clearTimeout(timer); if (child.exitCode === null) child.kill('SIGKILL'); await reaped })
     child.stderr.on('data', chunk => { stderr += chunk })
     child.stdout.on('data', chunk => {
       stdout += chunk
@@ -1468,7 +1470,8 @@ test('domain manual compact survives a real Host crash during model or plan and 
       const child = spawn(process.execPath, [fileURLToPath(new URL('./domain-dream-host.mjs', import.meta.url)), mode, config, storage], { stdio: ['ignore', 'pipe', 'pipe'] })
       let stdout = '', stderr = '', ready
       const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`Cold Dreaming Host timed out: ${stderr}`)) }, 15000)
-      t.after(() => { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') })
+      const reaped = new Promise(resolve => child.once('close', resolve))
+      t.after(async () => { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); await reaped })
       child.stderr.on('data', data => { stderr += data })
       child.stdout.on('data', data => {
         stdout += data
@@ -3164,9 +3167,10 @@ test('Worker recovery rejects changed private child events before restoring Git 
 test('Worker recovery refuses a live process holding a derived Actor token', { timeout: 30000 }, async t => {
   const { ctx, ws, bot, journal } = await failedRuntime(t, { fixture: { workers: true, persistence: true },
     script: workerRecoveryScript(), prepare: fixture => workerTasks(fixture.ctx) })
-  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { env: { ...process.env, DSH_MBOT_PERMIT_TOKEN: journal.actors[0].token }, stdio: 'ignore' })
-  const exit = new Promise(resolve => child.once('exit', resolve))
-  t.after(() => child.kill('SIGKILL'))
+  const child = spawn(process.execPath, ['-e', 'process.stdout.write("ready"); setInterval(() => {}, 1000)'], { env: { ...process.env, DSH_MBOT_PERMIT_TOKEN: journal.actors[0].token }, stdio: ['ignore', 'pipe', 'ignore'] })
+  const exit = new Promise(resolve => child.once('close', resolve))
+  t.after(async () => { child.kill('SIGKILL'); await exit })
+  await new Promise((resolve, reject) => { child.stdout.once('data', resolve); child.once('error', reject) })
   const base = git(ws, 'rev-parse', 'HEAD')
   await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }), /permit-bearing process/u)
   assert.equal(git(ws, 'rev-parse', 'HEAD'), base)
@@ -5641,7 +5645,8 @@ test('sleep cohort cold wake resolves all original Sessions after real Host SIGK
     const child = spawn(process.execPath, [fileURLToPath(new URL('./domain-dream-host.mjs', import.meta.url)), mode, config, storage], { stdio: ['ignore', 'pipe', 'pipe'] })
     let stdout = '', stderr = '', ready
     const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`Cold sleep Host timed out: ${stderr}`)) }, 15000)
-    t.after(() => { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') })
+    const reaped = new Promise(resolve => child.once('close', resolve))
+    t.after(async () => { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); await reaped })
     child.stderr.on('data', data => { stderr += data })
     child.stdout.on('data', data => {
       stdout += data
@@ -6198,7 +6203,8 @@ test('graceful Host drain then real process restart retains Inbox and verifies o
     })
     const timer = setTimeout(() => child.kill('SIGKILL'), 25000)
     child.once('exit', () => clearTimeout(timer))
-    t.after(() => { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') })
+    const reaped = new Promise(resolve => child.once('close', resolve))
+    t.after(async () => { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); await reaped })
     return { child, exited, stage: name => {
       if (failure) return Promise.reject(failure)
       if (stages.has(name)) return Promise.resolve(stages.get(name))
@@ -6289,6 +6295,49 @@ test('isolated historical domain readers match the archived v4 v5 v6 checkpoint 
     }
     await compareFrozenTurnReaders(t, f.ctx, f.agent, `frozen-v${version}`, f.scope)
   }
+})
+
+test('concurrent Inbox and configuration edits retain one native message and reject the stale panel', { timeout: 30000 }, async t => {
+  const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  t.after(() => release.resolve())
+  const { ctx, ws, bot, agent, requests } = await app(t, () => response('Inbox continued after configuration'), { main: true, persistence: true })
+  const { default: Typert } = await import('@deepseek-ai/dsh-typert-registry')
+  await ctx.plugin(Typert)
+  await ctx.inject(['mbotManagement'], () => {})
+  const service = ctx.get('mbotManagement'), revision = ctx.mbot.registry().revision
+  const read = await service.execute({ action: 'config-read', botId: bot.botId, revision })
+  const nativeMaintenance = agent.runMaintenance.bind(agent)
+  agent.runMaintenance = job => nativeMaintenance(async signal => { entered.resolve(); await release.promise; return job(signal) })
+  const request = { action: 'config', botId: bot.botId, revision, expectedVersion: read.configuration.version, updates: { MBOT_TIMEOUT: 241 } }
+  const first = service.execute(request)
+  await Promise.race([entered.promise, first.then(value => { throw new Error(`Configuration did not enter native maintenance: ${value.text}`) })])
+  const pending = mainMailbox(ctx, agent).send({ requestId: 'concurrent-config-inbox', text: 'Original concurrent input\n原字节  🌱' })
+  await until(() => agent.inbox.nextTurn.some(message => message.source.mbot?.requestId === 'concurrent-config-inbox'))
+  const stale = service.execute({ ...request, updates: { MBOT_TIMEOUT: 242 } })
+  assert.equal(requests.length, 0)
+  release.resolve()
+  const [saved, rejected, delivered] = await Promise.all([first, stale, pending])
+  assert.equal(saved.ok, true, saved.text)
+  assert.equal(rejected.ok, false); assert.match(rejected.text, /CONFIG_CONFLICT|busy|active work/u)
+  agent.runMaintenance = nativeMaintenance
+  await settle(ctx, agent)
+  assert.equal(requests.length, 0)
+  assert.equal(agent.inbox.nextTurn[0].id, delivered.messageId)
+  // Original rc.5 retains arrivals behind native maintenance but has no
+  // no-message wake primitive. Continue via a real new input, without minting
+  // a replacement for the already accepted request or changing that boundary.
+  agent.followup(message('Explicit input after configuration maintenance'))
+  await settle(ctx, agent)
+  assert.equal(requests.length, 2)
+  const log = await ctx.sessionQuery.readSession(agent.id)
+  const messages = log.events.filter(event => event.type === 'user/message' && event.data.id === delivered.messageId)
+  assert.equal(messages.length, 1)
+  assert.equal(messages[0].data.content[0].text, 'Original concurrent input\n原字节  🌱')
+  const staleAfterTurn = await service.execute({ ...request, updates: { MBOT_TIMEOUT: 242 } })
+  assert.equal(staleAfterTurn.ok, false); assert.match(staleAfterTurn.text, /CONFIG_CONFLICT/u)
+  assert.equal((await service.execute({ action: 'config-read', botId: bot.botId, revision })).configuration.fields.MBOT_TIMEOUT.value, 241)
+  assert.equal((await mainMailbox(ctx, agent).receipt('concurrent-config-inbox')).result.final, true)
+  assert.equal(git(ws, 'status', '--porcelain'), '')
 })
 
 test('management configuration uses native maintenance and selects the existing main model with CAS and durable flush', async t => {

@@ -47,6 +47,7 @@ export async function unreadableWriter(t, mode = 'live') {
     child.once('error', reject)
     child.once('close', (code, signal) => resolve({ code, signal }))
   })
+  closed.catch(() => {})
   const next = async stage => {
     const line = await lines.next()
     if (line.done) throw new Error(`Writer fixture failed before ${stage}: ${stderr}`)
