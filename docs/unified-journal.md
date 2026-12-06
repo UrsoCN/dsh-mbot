@@ -51,12 +51,12 @@ Host 取得当前 lease 后，使用官方 `appendPluginRecord` 先记录 `plugi
 
 ## 验证记录
 
-2026-12-07 实施阶段：类型检查、纯核心策略/依赖检查、git diff --check 通过。定向真实 SDK 验收中，source drain/restart、旧私人 reader 对照、context 捕获失败闭合、旧活跃准入拒绝、域候选恢复以及历史仓库归档/GC 均通过。source 证据见运行日志 `/tmp/mbot-unified-focus3.log`，真实旧 PID 已退出，新 PID 保留同 Session、2 条 Inbox、旧 checkpoint/reply/摘要；重启模型调用为 0。
+原实施阶段的类型/核心检查与 source 定向日志保留在 `/tmp/mbot-unified-focus3.log`。这些早期专项记录不代表 source 完整 stage PASS：新增 context capture failure 断言在正式 QA 中因缺 import 失败，原 full3 也确实失败；安装未完成。原日志/版本不改写，以下修复验收单独记录。
 
 定向回归仍发现历史域 reader 的版本选择错误（runtime.schemaVersion 与 journal_schema_version 混淆），已修正并等待最终回归。新增维护锚点/当前 proof 删除测试也待完整回归确认。最终 `npm test` 与 `npm run test:install` 正在 IssueQ validation.lock 排队；尚未宣称当前任务整体验收完成，也未取得当前 source/tarball 联合交付证据。所有 Host/Runtime、恢复 /proc、安装与浏览器验收均使用 IssueQ validation.lock 串行执行；类型检查可独立运行。不以合成模型夹具替代真实 SDK 或 source/tarball 的进程重启证据。
 
 
-## 尚待收尾的可执行验收
+## 原实施阶段验收计划（修复实测已完成 1–4）
 
 1. 收集最终 `flock /home/u/code/open_source/dsh-mbot/.issueq/validation.lock npm test` 的退出码与全部失败详情；修复后只针对新失败补回归，最终重新取得完整通过结果。
 2. 在同一串行锁下完成 `npm run test:install` 的 tarball/source/git/web-tarball 四入口，检查打包清单包含当前契约、原生 discriminator、历史 reader 与模块文档。
@@ -75,4 +75,14 @@ Host 取得当前 lease 后，使用官方 `appendPluginRecord` 先记录 `plugi
 
 本次 reader 认证完整阶段并处理 initial publication、anchor 已 fsync/current 落后、连续发布中断、clear 两个删除窗口及清除后新准入。回归用隔离子进程调用生产 write/clear，在真实 fsync 后的 rename/rm 边界 SIGKILL 并确认 PID 退出；生产无测试放行入口。覆盖重算 phase/body/hash、丢字段/降版拒绝以及旧无 predecessor 锚点。原生 context 失败测试导入并调用生产 `plugin/recovery-audit.js`，保留全部原断言。私人 compact 与 sleep 的旧合成死 PID/phase 修改不再作为成功恢复夹具：改用真实退出的 publisher 与已 fsync 的精确阶段；sleeping 降为 checkpointing 明确断言拒绝，再以新的维护身份验证原 cutoff/Inbox/历史及普通 human HEAD 不能充当 Dreaming 证明。
 
-修复验证正在进行，后续结果按实际退出码补录。完整源码/打包、原生维护与旧历史、真实 Host drain/restart 及四类安装全部完成后仍须 Supervisor 独立 re-QA。Hostcombined 与 P2 GUI 为其他任务，不以本任务验收替代。
+修复 Worker 实测已完成，全部必要命令退出码为 0，日志与 SHA-256 见 `/tmp/mbot-unified-repair-RUN-9af7730e/manifest.json`：
+
+- Node 24.9.0 锁内原生/维护专项 55/55（`/tmp/mbot-unified-repair-focus.log`），包括 production verifier 的 context capture failure 防降级断言及原生 compact/sleep 的真实 publisher 退出恢复。
+- 完整串行 `npm test`：429 项 Node，428 通过、1 真实 API 用例跳过、0 失败；Bash 64/64（`full.log`）。冻结私人 v1–v3、域 v4–v6、维护历史、Worker/候选/compaction、锁与恢复边界均走原生产调用链。
+- exact source 与 byte-verified pack 的原维护锚点探针均拒绝 rehashed prepared 阶段；包内真实 publication/clear 中断专项 10/10。pack SHA-256 `2c1a08ead5b925c22706f332c39d7f7a74cfa15590e478aa43ef8807a85114ec`，166 个 core/plugin/bin/lib 源文件与测试 source `416acd6bc1266bff3954105da2648a8c64497b02` 字节一致。本段是实测后的文档补录，不宣称该包已包含本段。
+- source drain：旧 PID 1969151 真实退出，新 PID 1969279 保留原 Session/2 条 Inbox/原生前缀/checkpoint/reply/1 个摘要；tarball drain：旧 PID 1978763 真实退出，新 PID 1978908 同样保持原身份和全部证明。两者重启模型重放均为 0，drain 单次审计 1、显式继续后审计 3；完整 hash/ID 在 manifest。
+- tarball/source/git/web-tarball 四类实际安装、原生运行/工具/恢复/卸载均通过（`install.log`，安装产物 `/tmp/mbot-plugin-install.SUoAHI`）。类型、语法、模块链接及 `git diff --check` 通过。
+
+全部 Host/Runtime、恢复、包内进程与安装实测共用主仓库 validation.lock；未运行 Chromium、真实 API 或 R5。未改真实 profile/service、未发外部消息、未建 tag/推送/发布。Hostcombined 与 P2 GUI 为其他任务，本次不结算它们。
+
+剩余步骤仅为 Supervisor 对最终修复提交独立 re-QA，并按 IssueQ 的审查/合入流程验证交付；Worker 实测不替代独立 QA，原 FAILED QA 与 full3 失败证据保持原样。
