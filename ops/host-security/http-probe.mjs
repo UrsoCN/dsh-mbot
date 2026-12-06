@@ -9,6 +9,10 @@ export function apply(ctx, config) {
   void setImmediate().then(async () => {
     const require = createRequire(config.hostPackage)
     const proxy = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-http-proxy')))
+    const fixed = createRequire(require.resolve('@deepseek-ai/dsh-http-proxy/package.json'))('undici')
+    assert.equal(globalThis.fetch, fixed.fetch)
+    assert.equal(globalThis.WebSocket, fixed.WebSocket)
+    assert.equal(globalThis[Symbol.for('dsh-mbot.host-security')]?.undici, '8.14.1')
     const lookup = object => ({ get: name => object[name] === undefined ? undefined : { value: object[name] } })
     const read = async (url, options = {}) => {
       const response = await fetch(url, { ...options, signal: AbortSignal.timeout(5000) })
@@ -49,7 +53,7 @@ export function apply(ctx, config) {
     assert.equal(proxy.proxyRouteFor(new URL(config.https)).proxied, false)
     assert.equal(diagnostics.length, 1)
     await disposeUnsupported()
-    await writeFile(config.result, JSON.stringify({ success: true, launcherPolicy: true, httpConnect: true, httpsConnect: true,
+    await writeFile(config.result, JSON.stringify({ success: true, launcherPolicy: true, httpForward: true, globalsFromFixedUndici: true, builtinUndici: process.versions.undici, httpsConnect: true,
       loopbackBypass: true, noProxyBypass: true, noProxyCredentialsAtOrigin: true, redirectCredentialsStripped: true,
       scopedDispatcher: true, childEnvironment: true, nestedDisposal: true, tlsNameRejected: true, unsupportedSchemeRejected: true }, null, 2) + '\n')
     ctx.appExit(0)

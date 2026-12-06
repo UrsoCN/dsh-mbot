@@ -1,6 +1,6 @@
 // Actual Host launcher + published HTTP proxy API; all peers are local fixtures.
 import assert from 'node:assert/strict'
-import { createServer as httpServer } from 'node:http'
+import { createServer as httpServer, request as httpRequest } from 'node:http'
 import { createServer as httpsServer } from 'node:https'
 import { connect } from 'node:net'
 import { execFileSync, spawn } from 'node:child_process'
@@ -29,7 +29,18 @@ const handler = (req, res) => {
     authorization: req.headers.authorization ?? null, cookie: req.headers.cookie ?? null }))
 }
 const plain = httpServer(handler), secure = httpsServer({ key: await readFile(key), cert: await readFile(cert) }, handler)
-const proxy = httpServer((req, res) => { res.writeHead(405); res.end() })
+const forwarded = []
+const proxy = httpServer((req, res) => {
+  const url = new URL(req.url)
+  assert.ok(['fixture.dsh.invalid', 'other.dsh.invalid'].includes(url.hostname))
+  assert.equal(req.headers['proxy-authorization'], 'Basic ' + Buffer.from('fixture-user:fixture-password').toString('base64'))
+  forwarded.push(url.hostname)
+  const headers = { ...req.headers }; delete headers['proxy-authorization']
+  const upstream = httpRequest({ hostname: '127.0.0.1', port: Number(url.port), method: req.method, path: url.pathname, headers, agent: false }, response => {
+    res.writeHead(response.statusCode, response.headers); response.pipe(res)
+  })
+  upstream.on('error', () => { res.writeHead(502); res.end() }); req.pipe(upstream)
+})
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
 for (const server of [plain, secure, proxy]) {
   server.on('connection', socket => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)) })
@@ -59,7 +70,7 @@ redirectTo = `http://other.dsh.invalid:${plain.address().port}/`
 const config = { hostPackage: host.hostPackage, result, http: `http://fixture.dsh.invalid:${plain.address().port}/`,
   https: `https://fixture.dsh.invalid:${secure.address().port}/`, badTls: `https://bad.dsh.invalid:${secure.address().port}/`,
   direct: `http://127.0.0.1:${plain.address().port}/`, proxy: `http://fixture-user:fixture-password@127.0.0.1:${proxy.address().port}` }
-const command = join(prefix, 'node_modules/.bin/dsh')
+const command = join(prefix, 'bin/dsh')
 const run = (argv, name, launchEnv = env) => new Promise((accept, reject) => {
   const chunks = []
   const child = spawn(command, argv, { cwd: root, env: launchEnv, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -81,10 +92,10 @@ try {
   const report = JSON.parse(await readFile(result, 'utf8'))
   assert.equal(report.success, true)
   assert.ok(tunnels.some(t => t.port === secure.address().port))
-  assert.ok(tunnels.some(t => t.port === plain.address().port))
+  assert.ok(forwarded.length > 0)
   assert.ok(originRequests.every(r => r.proxyAuthorization === null))
   await writeFile(join(root, 'report.json'), JSON.stringify({ ...report, node: process.version, host: host.host,
-    undici: host.undici, tunnels: tunnels.length, originRequests: originRequests.length }, null, 2) + '\n')
+    undici: host.undici, tunnels: tunnels.length, httpForwarded: forwarded.length, originRequests: originRequests.length }, null, 2) + '\n')
   console.log(JSON.stringify({ passed: true, host: host.host, node: process.version, undici: host.undici, report: join(root, 'report.json') }))
 } finally {
   for (const socket of sockets) socket.destroy()

@@ -94,6 +94,7 @@ const env = { PATH: `${dirname(process.execPath)}:${dirname(resolve(command))}:$
   XDG_CONFIG_HOME: join(root, 'config'), XDG_DATA_HOME: join(root, 'data'),
   XDG_CACHE_HOME: join(root, 'cache'), XDG_STATE_HOME: join(root, 'state'),
   DSH_TELEMETRY_MODE: 'DISABLED', TMPDIR: root }
+if (securityLayer) env.NODE_OPTIONS = '--import ' + JSON.stringify(join(securityLayer.prefix, 'fetch-preload.mjs'))
 
 async function run(argv, logFile, ready) {
   return new Promise((fulfill, reject) => {

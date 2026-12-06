@@ -2245,6 +2245,9 @@
     "package.json": "f11136d1e33cb20fc7fc277d14762fe0571a6eccd6ffe270ef05b551bba4b342",
     "package-lock.json": "a4653092f2ed46c40b7b253ffc90f94a2c9d5787fa50de31603abe9fe2e094c6",
     "original-package.json": "3c73a5c765bd7f235142c48b49adcf2a3c158089157f618da33c1c9d17d71db6",
-    "original-package-lock.json": "16a102bb82616ac04a931d4ece4f085d6e24cf9b4b267af179fe7bd3fb19b15e"
+    "original-package-lock.json": "16a102bb82616ac04a931d4ece4f085d6e24cf9b4b267af179fe7bd3fb19b15e",
+    "launcher.sh": "19b342c8d3ca047bb389abead9e0cc6e28d737eaa128f862780c8db2dfa9f562",
+    "fetch-preload.mjs": "3449a541e94b8dbededf133f1502346a93162c30efeab4c5681cc8fba526af34",
+    "host.json": "83b224365b750822b531832bea35a140f6160a73d11b109cbfa43aa8ba7f47f5"
   }
 }

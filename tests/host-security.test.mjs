@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { here, pins, patch, sha256, json, privateTmpPath } from '../ops/host-security/common.mjs'
+import { here, pins, patch, sha256, json, privateTmpPath, installedPackagePaths } from '../ops/host-security/common.mjs'
 
 test('security layer pins the entire actual Host closure, changes only reviewed dependencies, and removes every old undici', async () => {
   const original = await json(join(here, 'original-package-lock.json'))
@@ -61,4 +61,41 @@ test('canonical repack is independent of extraction umask and permits only the d
     outputs.push(sha256(tar))
   }
   assert.equal(outputs[0], outputs[1])
+})
+
+test('installed package inventory includes unexpected nested dependencies and refuses package symlinks', async t => {
+  const { writeFile } = await import('node:fs/promises')
+  const root = await mkdtemp('/tmp/mbot-host-security-inventory.')
+  t.after(() => rm(root, { recursive: true, force: true }))
+  for (const path of ['node_modules/host', 'node_modules/host/node_modules/undici']) {
+    await mkdir(join(root, path), { recursive: true })
+    await writeFile(join(root, path, 'package.json'), '{}')
+  }
+  assert.deepEqual(await installedPackagePaths(join(root, 'node_modules')), ['node_modules/host', 'node_modules/host/node_modules/undici'])
+  await symlink(join(root, 'node_modules/host'), join(root, 'node_modules/foreign'))
+  await assert.rejects(installedPackagePaths(join(root, 'node_modules')), /Unexpected node_modules entry/u)
+})
+
+test('SDK resolution recognizes only the explicit maintained launcher layout and rejects altered routing or bytes', async t => {
+  const { writeFile, copyFile, chmod } = await import('node:fs/promises')
+  const { resolveDshPackage } = await import('../plugin/dsh-adapter/compat.js')
+  const root = await mkdtemp('/tmp/mbot-host-security-sdk-layout.')
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await mkdir(join(root, 'bin'))
+  await mkdir(join(root, 'node_modules/@deepseek-ai/dsh'), { recursive: true })
+  await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'mbot-maintained-host-rc5-security' }))
+  await writeFile(join(root, 'node_modules/@deepseek-ai/dsh/package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.2-rc.5' }))
+  await copyFile(join(here, 'host.json'), join(root, 'mbot-host.json'))
+  await copyFile(join(here, 'launcher.sh'), join(root, 'bin/dsh'))
+  await chmod(join(root, 'bin/dsh'), 0o700)
+  await copyFile(join(here, 'fetch-preload.mjs'), join(root, 'fetch-preload.mjs'))
+  const result = await resolveDshPackage(join(root, 'bin/dsh'))
+  assert.equal(result.packageFile, join(root, 'node_modules/@deepseek-ai/dsh/package.json'))
+  assert.equal(result.maintenanceLayer, patch.layerId)
+  const descriptor = await json(join(root, 'mbot-host.json'))
+  await writeFile(join(root, 'mbot-host.json'), JSON.stringify({ ...descriptor, packageFile: '../unexpected/package.json' }))
+  await assert.rejects(resolveDshPackage(join(root, 'bin/dsh')), /Invalid maintained Harness launcher descriptor/u)
+  await copyFile(join(here, 'host.json'), join(root, 'mbot-host.json'))
+  await writeFile(join(root, 'fetch-preload.mjs'), 'changed')
+  await assert.rejects(resolveDshPackage(join(root, 'bin/dsh')), /does not match its descriptor/u)
 })

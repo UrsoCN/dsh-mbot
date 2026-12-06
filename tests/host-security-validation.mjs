@@ -22,7 +22,8 @@ const oldAbsolute = resolve(repo, old)
 const hostModules = join(prefix, 'node_modules')
 assert.notEqual(await realpath(oldAbsolute), await realpath(hostModules), 'Supply the original worktree symlink for safe restoration')
 const env = isolatedEnv(root)
-env.PATH = `${dirname(process.execPath)}:${join(hostModules, '.bin')}:${join(oldAbsolute, '.bin')}:${process.env.PATH || '/usr/bin:/bin'}`
+env.NODE_OPTIONS = '--import ' + JSON.stringify(join(prefix, 'fetch-preload.mjs'))
+env.PATH = `${dirname(process.execPath)}:${join(prefix, 'bin')}:${join(hostModules, '.bin')}:${join(oldAbsolute, '.bin')}:${process.env.PATH || '/usr/bin:/bin'}`
 const npm = createRequire(join(oldAbsolute, 'typescript/package.json')) // Verify the compiler is actually present before replacing the link.
 assert.ok(npm.resolve('typescript'))
 let npmCommand

@@ -16,7 +16,7 @@ export function isolatedEnv(root) {
     XDG_CONFIG_HOME: join(root, 'config'), XDG_DATA_HOME: join(root, 'data'),
     XDG_CACHE_HOME: join(root, 'cache'), XDG_STATE_HOME: join(root, 'state'),
     TMPDIR: root, DSH_TELEMETRY_MODE: 'DISABLED',
-    npm_config_userconfig: '/dev/null', npm_config_globalconfig: '/dev/null',
+    npm_config_userconfig: join(root, 'npm-user.rc'), npm_config_globalconfig: join(root, 'npm-global.rc'),
     npm_config_cache: join(root, 'npm-cache') }
 }
 export async function privateTmpPath(path) {
@@ -45,6 +45,27 @@ export async function files(root, prefix = '') {
     }
   }
   return result
+}
+export async function installedPackagePaths(directory, base = 'node_modules') {
+  const found = []
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (entry.name === '.bin' || entry.name === '.package-lock.json') continue
+    assert.ok(entry.isDirectory() && !entry.isSymbolicLink(), `Unexpected node_modules entry: ${base}/${entry.name}`)
+    if (entry.name.startsWith('@')) {
+      for (const scoped of await readdir(join(directory, entry.name), { withFileTypes: true })) {
+        assert.ok(scoped.isDirectory() && !scoped.isSymbolicLink())
+        found.push(...await inspect(join(directory, entry.name, scoped.name), `${base}/${entry.name}/${scoped.name}`))
+      }
+    } else found.push(...await inspect(join(directory, entry.name), `${base}/${entry.name}`))
+  }
+  async function inspect(path, relative) {
+    await readFile(join(path, 'package.json'))
+    const paths = [relative]
+    try { paths.push(...await installedPackagePaths(join(path, 'node_modules'), relative + '/node_modules')) }
+    catch (error) { if (error.code !== 'ENOENT') throw error }
+    return paths
+  }
+  return found.sort()
 }
 export async function verifyHost(prefix, maintained) {
   const lock = await json(join(prefix, 'package-lock.json'))
@@ -90,6 +111,8 @@ export async function verifyHost(prefix, maintained) {
     packages.push({ path, name: pkg.name, version: pkg.version, integrity: spec.integrity, filesSha256: sha256(JSON.stringify(content)) })
     if (pkg.name === 'undici') assert.equal(pkg.version, target, 'A vulnerable nested undici remains installed')
   }
+  assert.deepEqual(await installedPackagePaths(join(prefix, 'node_modules')), packages.map(p => p.path).sort(),
+    'Unexpected installed package outside the complete pinned Host closure')
   const affected = pins.advisories.filter(a => a.vulnerabilities.some(v => v.package.name === 'undici'
     && semver.satisfies(target, v.vulnerable_version_range.replaceAll(',', ' '))))
   if (maintained) assert.equal(affected.length, 0, 'Pinned undici is affected by the dated official advisory snapshot')
@@ -102,6 +125,9 @@ export async function verifyPreparedHost(prefix) {
   for (const replacement of patch.replacements) {
     assert.equal(sha256(await readFile(join(prefix, replacement.artifact))), replacement.artifactSha256)
   }
+  assert.equal(sha256(await readFile(join(prefix, 'mbot-host.json'))), pins.files['host.json'])
+  assert.equal(sha256(await readFile(join(prefix, 'bin/dsh'))), pins.files['launcher.sh'])
+  assert.equal(sha256(await readFile(join(prefix, 'fetch-preload.mjs'))), pins.files['fetch-preload.mjs'])
   const receipt = await json(join(prefix, '../preparation.json'))
   assert.equal(receipt.layerId, patch.layerId)
   assert.equal(receipt.sourcesSha256, sha256(await readFile(join(here, 'sources.json'))))

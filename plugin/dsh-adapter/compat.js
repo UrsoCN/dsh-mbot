@@ -4,6 +4,7 @@ import { access, readFile, realpath } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
+import { createHash } from 'node:crypto'
 
 // API/reader compatibility baseline; this is not a vulnerability certification.
 export const VERIFIED_DSH_VERSIONS = Object.freeze(['0.2.2-rc.5'])
@@ -62,6 +63,29 @@ export async function resolveDshPackage(command = process.env.MBOT_DSH || 'dsh')
     const file = join(directory, 'package.json')
     try {
       const pkg = JSON.parse(await readFile(file, 'utf8'))
+      if (pkg.name === 'mbot-maintained-host-rc5-security') {
+        // An explicit launcher descriptor resolves the official SDK for read
+        // handles. This recognizes an installation layout, not a security or
+        // lifecycle capability certification; callers verify its receipt separately.
+        const descriptor = JSON.parse(await readFile(join(directory, 'mbot-host.json'), 'utf8'))
+        if (descriptor.schemaVersion !== 1 || descriptor.packageFile !== 'node_modules/@deepseek-ai/dsh/package.json'
+          || descriptor.executable !== 'bin/dsh' || descriptor.hostVersion !== '0.2.2-rc.5') {
+          throw new Error('Invalid maintained Harness launcher descriptor')
+        }
+        const launcher = join(directory, descriptor.executable)
+        if (await realpath(launcher) !== executable
+          || createHash('sha256').update(await readFile(launcher)).digest('hex') !== descriptor.launcherSha256
+          || createHash('sha256').update(await readFile(join(directory, 'fetch-preload.mjs'))).digest('hex') !== descriptor.preloadSha256) {
+          throw new Error('Maintained Harness launcher does not match its descriptor')
+        }
+        const packageFile = join(directory, descriptor.packageFile)
+        const native = JSON.parse(await readFile(packageFile, 'utf8'))
+        if (native.name !== '@deepseek-ai/dsh' || native.version !== descriptor.hostVersion) {
+          throw new Error('Maintained Harness SDK does not match its descriptor')
+        }
+        return { packageFile, version: native.version, verified: VERIFIED_DSH_VERSIONS.includes(native.version),
+          maintenanceLayer: descriptor.layerId, require: createRequire(packageFile) }
+      }
       if (pkg.name === '@deepseek-ai/dsh') {
         return { packageFile: file, version: pkg.version, verified: VERIFIED_DSH_VERSIONS.includes(pkg.version), require: createRequire(file) }
       }

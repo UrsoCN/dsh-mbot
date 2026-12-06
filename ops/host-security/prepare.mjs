@@ -12,10 +12,13 @@ assert.equal(args[0], '--output')
 const [major, minor] = process.versions.node.split('.').map(Number)
 assert.ok(major > 24 || major === 24 && minor >= 9, 'This Host requires Node >=24.9.0')
 const root = await privateTmpPath(args[1])
+assert.ok(pins.files && Object.keys(pins.files).length === 8, 'Missing fixed preparation inputs')
+for (const [file, hash] of Object.entries(pins.files)) assert.equal(sha256(await readFile(join(here, file))), hash, `Changed preparation input: ${file}`)
 // Fail on existing directories, even when apparently empty. Leave failures for review.
 await mkdir(root, { mode: 0o700 })
 const env = isolatedEnv(root)
-for (const [file, hash] of Object.entries(pins.files)) assert.equal(sha256(await readFile(join(here, file))), hash, `Changed preparation input: ${file}`)
+await writeFile(env.npm_config_userconfig, '')
+await writeFile(env.npm_config_globalconfig, '')
 async function run(command, argv, cwd, log) {
   const output = []
   await new Promise((accept, reject) => {
@@ -78,7 +81,15 @@ for (const maintained of [false, true]) {
   }
   assert.ok(npmCommand, 'npm is required on PATH')
   await run(npmCommand, ['ci', '--ignore-scripts', '--no-audit', '--no-fund', '--cache', join(root, 'npm-cache'),
-    '--userconfig', '/dev/null', '--globalconfig', '/dev/null'], prefix, maintained ? 'maintained-install.log' : 'original-install.log')
+    '--userconfig', env.npm_config_userconfig, '--globalconfig', env.npm_config_globalconfig], prefix, maintained ? 'maintained-install.log' : 'original-install.log')
+  if (maintained) {
+    await mkdir(join(prefix, 'bin'))
+    await copyFile(join(here, 'launcher.sh'), join(prefix, 'bin/dsh'))
+    await copyFile(join(here, 'fetch-preload.mjs'), join(prefix, 'fetch-preload.mjs'))
+    await copyFile(join(here, 'host.json'), join(prefix, 'mbot-host.json'))
+    const { chmod } = await import('node:fs/promises')
+    await chmod(join(prefix, 'bin/dsh'), 0o700)
+  }
   reports.push(await verifyHost(prefix, maintained))
 }
 const before = new Map(reports[0].packages.map(p => [p.path, p]))
