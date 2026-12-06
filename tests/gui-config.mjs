@@ -161,6 +161,9 @@ try {
     assert.equal(receipt.event.data.success, true)
     assert.equal(receipt.event.data.outcome, 'completed')
     audits.push(receipt.event.data)
+    await until(async () => await inspect(`document.body.innerText.includes(${JSON.stringify(`GUI reply: ${text}`)})`))
+    await until(async () => await inspect(`document.querySelector('[data-mbot-audit="${receipt.event.data.turn}"][data-phase="committed"]')?.innerText.includes(${JSON.stringify(committed.slice(0, 12))})`))
+    await browser('screenshot', join(root, `conversation-${text}.png`))
     const native = (await rows('events.jsonl')).slice(eventCut).filter(row => row.sessionId === expected.sessionId)
     assert.ok(native.some(row => row.event.type === 'request/header' && row.event.data.header.config.provider === expected.provider
       && row.event.data.header.config.model === expected.model), 'The native request header must match the selected model')
