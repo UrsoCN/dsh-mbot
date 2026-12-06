@@ -27,7 +27,7 @@ turn 保留 `active → abandoned/committing → committed → 单次结算`。�
 
 Host 取得当前 lease 后，使用官方 `appendPluginRecord` 先记录 `plugin:mbot/journal-contract`，然后捕获 context。该原生标记也覆盖 context 捕获失败的真实 blocked/cancelled 回合。Git runtime、原生标记和已捕获 snapshot 必须保持同一契约/证明；回复查询、checkpoint 与恢复均沿实际原生事件核验。标记是绑定证据之一，不能单独替代原生来源、Git、锁或 flush。纯数据桥没有原生 Agent，不伪造该标记。
 
-维护 journal 位于工作树外的 `maintenance/<workspaceHash>/current.json`。独立 `current.contract.json` 保存完整阶段记录：先封存阶段意图再发布 current；出版中断可恢复锚点中的精确记录。清理先 fsync 已结算标记，再删除 current 并 fsync，最后删除锚点，避免崩溃窗口变为新准入。各阶段保留原有私有快照、工作树 marker、持锁 Git、原生 flush 与已提交只补闭合的规则。
+维护 journal 位于工作树外的 `maintenance/<workspaceHash>/current.json`。独立 `current.contract.json` 保存完整阶段记录：先封存阶段意图再发布 current；发布中断可恢复锚点中的精确记录。清理先 fsync 已结算标记，再删除 current 并 fsync，最后删除锚点，避免崩溃窗口变为新准入。各阶段保留原有私有快照、工作树 marker、持锁 Git、原生 flush 与已提交只补闭合的规则。
 
 已有未结算 journal 始终阻止新 turn/维护准入。旧维护只能由 `writeHistoricalMaintenanceRecovery` 在原版本上收尾，不升级旧现场。未知改动、证明缺失或写者未静止均保留现场并拒绝；Bash SDK 缺口和全进程扫描规则继续保留。
 
@@ -52,3 +52,12 @@ Host 取得当前 lease 后，使用官方 `appendPluginRecord` 先记录 `plugi
 2026-12-07 实施阶段：类型检查、纯核心策略/依赖检查、git diff --check 通过。定向真实 SDK 验收中，source drain/restart、旧私人 reader 对照、context 捕获失败闭合、旧活跃准入拒绝、域候选恢复以及历史仓库归档/GC 均通过。source 证据见运行日志 `/tmp/mbot-unified-focus3.log`，真实旧 PID 已退出，新 PID 保留同 Session、2 条 Inbox、旧 checkpoint/reply/摘要；重启模型调用为 0。
 
 定向回归仍发现历史域 reader 的版本选择错误（runtime.schemaVersion 与 journal_schema_version 混淆），已修正并等待最终回归。新增维护锚点/当前 proof 删除测试也待完整回归确认。最终 `npm test` 与 `npm run test:install` 正在 IssueQ validation.lock 排队；尚未宣称当前任务整体验收完成，也未取得当前 source/tarball 联合交付证据。所有 Host/Runtime、恢复 /proc、安装与浏览器验收均使用 IssueQ validation.lock 串行执行；类型检查可独立运行。不以合成模型夹具替代真实 SDK 或 source/tarball 的进程重启证据。
+
+
+## 尚待收尾的可执行验收
+
+1. 收集最终 `flock /home/u/code/open_source/dsh-mbot/.issueq/validation.lock npm test` 的退出码与全部失败详情；修复后只针对新失败补回归，最终重新取得完整通过结果。
+2. 在同一串行锁下完成 `npm run test:install` 的 tarball/source/git/web-tarball 四入口，检查打包清单包含当前契约、原生 discriminator、历史 reader 与模块文档。
+3. 用这次 npm pack 的确切 tarball 解包目录（仅临时链接同一套受忽略 SDK 依赖），设置 `MBOT_DRAIN_PACKAGE_ROOT` 运行 `tests/runtime.test.js` 的 `graceful Host drain` 测试；记录旧 PID 退出、新 PID、原 Session、Inbox 字节 hash、原生前缀/Git/checkpoint/reply/摘要、重放模型数与审计提交数。
+4. 核对冻结 turn v1–v6 / maintenance v1–v3 的实际旧 source 读取与未结算恢复矩阵，确认旧记录不改版、不补新 proof，已提交仅补闭合且再次恢复无新提交。遇缺失原生事件或未知写者保留现场，不修改 scanner/Bash 边界。
+5. 收集以上证据后更新本模块验证记录并提交；依赖 core-handoff 的 Integration delivery 完成之后再由本任务自己的 Integration 验证，不宣称 source commit 等于 target 交付。
