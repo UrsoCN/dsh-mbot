@@ -89,4 +89,29 @@ Git 归档不加载或复制源 config/hooks，不启用源 include、fsmonitor�
 
 IssueQ 续跑从 `polaris-migration-20261206T180600Z` 检查点恢复本模块工具、测试与文档，恢复前核对 `sha256.json` 的三项文件指纹；当前 SDK、数据配置与根部汇总文档保持集成基线。Node **24.9.0** 下重新执行 `npm run test:hermes`，16/16 通过；`npm run check:types`、Python/Node 语法与 `git diff --check` 通过。
 
-原运行的一小时超时由 Supervisor 清理，不代表业务验收失败。原安装矩阵及远端转换属于原阶段证据；此工具子阶段不据此宣称当前提交已通过安装或真实源验收。下一阶段只读核验原 helper 身份/退出、确切工具与来源 hash、已有 manifest/receipt 和 60 条原文评测，不重复全量转换、不覆盖原目录。真实 Host 安装、Bot 登记、IM/模型和所有者语义复核尚未执行。
+原运行的一小时超时由 Supervisor 清理，不代表业务验收失败。原安装矩阵及远端转换属于原阶段证据；此工具子阶段不据此宣称当前提交已通过安装或真实源验收。后续真实源复验记录见下节：只读核验原 helper 退出、确切工具与来源 hash、已有 manifest/receipt 和 60 条原文评测，不重复全量转换、不覆盖原目录。真实 Host 安装、Bot 登记、IM/模型和所有者语义复核尚未执行。
+
+## 实际来源复验（2026-12-07）
+
+续跑使用与工具提交 `7765da5` 完全一致的 v3 冻结框架，通过共享 `validation.lock` 只读复验原转换，没有重新执行 `plan/apply`、全量转换或修改原目录。原 helper PID 28973/28975 已不存在；不凭消失的 PID 推断原出生身份，也未终止未知进程。检查到 v1/v2 使用不同 Python 工具版本，保留为原阶段证据，仅 v3 用于本次验收。
+
+三份原始备份压缩包 SHA256 与设备清单一致；源文件清单全部匹配（u：profile 1105、workspace 2801；yuan：profile 908、workspace 2800）。两份 SQLite 的 integrity 均为 `ok`、orphan 均为 0，消息/Session 全列有序内容 hash 与归档一致。每个身份保存三个旧 Git 仓库：可用主历史 26 个提交，另两个浅克隆分别为 1 个；六个仓库的完整对象 fsck、refs/HEAD/提交数和 shallow cutoff 均通过，未 fetch。输出逐文件 SHA/权限、数据 Git HEAD/tree、当前模板协议与 lint 均匹配；verify 前后结果字节不变，新增数据 Git 的已解析凭据值检查通过。
+
+| 原身份 | Sessions | Messages | 原文评测 | 来源清单 SHA256 |
+|---|---:|---:|---|---|
+| `u` | 238 | 5921 | 30（允许 20 / 拒绝 10） | `bfa63abcaedec29baa2bfa8db94878d82eef6dac89a6c900e63cab37294dd132` |
+| `yuan` | 143 | 14522 | 30（允许 20 / 拒绝 10） | `69872617cd9f0733a14420e24ca3eb4e36bfc77b27f3cd05d792bad1682ee790` |
+
+60 条案例全部从真实私人 Markdown 重推并匹配来源/原行/期望/权限域，各身份 30 条，共 40 条召回期望和 20 条跨身份/群域拒绝期望；`modelExecuted: false`，`semanticReview: pending-owner-review`。案例、原始归档和原文仍只在 Git 外的私有设备目录，不写入本仓库或 npm 包。此次确认的是原文来源与权限期望，未运行模型或证明召回质量。
+
+封存指纹（`sha256` 字段按工具规范重推，区别于文件 SHA）：
+
+- 框架：`692f763ebd38970874d81b0ca704660396aae450e83d2f10df6eb0cadca86444`。
+- plan：`4838bc08736446ef56826b066ea5ba6ae1228ec00fed44fc318ba7d121185845`。
+- receipt：`01984a2b3fba632c8a6044899a121a2912338c8af8cd5e2875b59da80ffe5b56`。
+- evaluations：`ab551bb507aa7672c8b903de02512afc943e1175baa254c6ea87e88f0a112700`。
+- 本次脱敏复验报告文件 SHA256：`854a7693da0592cead39d2295c47bd00291ae06dcc796f456adb8e2e741ca75d`，本地 QA 证据 `/tmp/polaris-verification-f80e127f/proof.json`；远端详细 manifest/receipt 与案例路径由原私有设备记录和运行日志定位，公开文档不包含正文或凭据。
+
+远端验证使用既有独立 Node 24.22.3；设备记录的 `stagedNode.path` 是安装目录，初次将其当作二进制导致桥前失败，改用 `bin/node` 后才计为通过。二进制 SHA256 为 `8f9c2a55879e9705cb285b6cdd649d95df642c6720f052cb30f300d2677da99f`。本地验证保持 Node 24.9.0 / DSH 0.2.2-rc.5 的维护基线。此次没有安装或登记真实 Bot，live profile、服务、账户、IM 绑定和 cron 保持原样；真实部署与所有者语义/模型评测继续由主代理独立安排。
+
+本地包/安装复验：Node **24.9.0** 下 `npm pack` 确认 Python 工具可执行、Node 桥/核心/模板/模块文档齐全，且 tests、IssueQ、评测、私有归档和 Python 缓存不入包；解包后使用包内框架重新跑 16/16 迁移测试，夹具 `/tmp/mbot-hermes-package-f80e127f-823cjzzo`。四类实际 DSH 0.2.2-rc.5 安装/运行/卸载均通过，`flock /home/u/code/open_source/dsh-mbot/.issueq/validation.lock` 串行覆盖 source、tarball、Git、Web tarball；隔离安装产物 `/tmp/mbot-plugin-install.lGeHTn`，日志 `/tmp/polaris-install-f80e127f.log`。当前工具未改变 SDK/Runtime；类型与语法检查沿用本次工具子阶段结果，最终文档链接和 `git diff --check` 再次通过。完整业务回归、浏览器、真实模型与 R5 未在本任务执行，独立 QA 以最终提交及上述来源/包证据为准。
