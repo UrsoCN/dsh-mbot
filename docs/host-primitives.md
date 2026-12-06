@@ -21,6 +21,8 @@ flock /home/u/code/open_source/dsh-mbot/.issueq/validation.lock \
 
 Node 必须符合 rc.5 的 `>=24.9.0`；MBot 安装验收另需 pnpm。`apply --output` 只接受绑定当前 manifest hash 和确切 prefix 的准备回执：完整原始树才可首次应用；完整修改后树及完成回执才可幂等返回。版本、hash、依赖、补丁字节或中间阶段不一致一律拒绝。所有 dry-run 成功后才进入 `applying`；中途失败保留 prefix/回执供检查，使用新输出重试，不自动回滚、补打或删除现场。产物可以在隔离 prefix 验证后由主代理另行审核部署；本工具没有部署真实 profile 的功能。
 
+已有 hash 绑定的原生生命周期报告时，可在共享验证锁下运行 `node tests/host-primitives-preparation.mjs --prefix <新准备目录> --native-report <原生报告路径>`，单独验证最终准备格式、完整依赖树与原生报告一致性、实际公开 export/catalog、严格类型及拒绝边界。该检查会把本次报告和类型日志保存到独立 `/tmp/mbot-host-primitives-preparation.*`；它不重新执行原报告的 Host 生命周期，也不将旧结果当新运行。
+
 ## 公开的本地契约
 
 `@deepseek-ai/dsh-agent` 根 export 新增 `MBOT_HOST_PRIMITIVES_ABI`，Agent 的同名标识字段 `mbotHostPrimitivesAbi` 必须一致。公开 Agent runtime/type 和实际 `ReactLoopAgent` 实现新增：
@@ -59,4 +61,8 @@ wake 保留原 Bot/域/Session cutoff、知识版本、锁及 journal 检查，�
 
 手动重试 `RUN-2e59603d` 从 `dd7ea2e4914f00e3f97f011844629cd4b27e3920` 恢复经 SHA-256 核验的 safety patch（`47ddaf09120c0776e543427c6ca995d6db627fb941164527a7b480d876ef2a90`）。以上运行结果属于原 `RUN-716c0b2d`，该 Run 被 Supervisor 的 3600000ms 时限终止，不是 QA 拒绝。本次已核验原 native report/tarball 的完整 hash、MBot 三个实现文件与实际打包字节、原生 18 个 source/type/bundle 文件及所有目标包修改前后 tree/依赖锁与成功版本一致；没有重跑或将旧回归标成新执行。
 
-原成功报告绑定旧 manifest `0d06705d1c3870c6e30f2b542b3e1b109a0ae1286d3c189a8a155c56006dbf6d`；无上下文补丁格式后的当前 manifest 为 `e270b07478786924a8506633a0698bd7a62322a16aa07f092080d3aeff90e0a3`，原生目标字节未变。原最后拒绝夹具预期 archive 错误，却收到同样保守拒绝的 package tree 错误，断言失败的日志保留。此提交先封存已验收的实现；**当前格式在全新隔离 prefix 的 prepare、完整安装树与原成功报告一致性、类型/export 和扩展拒绝检查仍待完成**，后续以独立新报告结算。
+原成功报告绑定旧 manifest `0d06705d1c3870c6e30f2b542b3e1b109a0ae1286d3c189a8a155c56006dbf6d`；无上下文补丁格式后的当前 manifest 为 `e270b07478786924a8506633a0698bd7a62322a16aa07f092080d3aeff90e0a3`，原生目标字节未变。原最后拒绝夹具预期 archive 错误，却收到同样保守拒绝的 package tree 错误，断言失败的日志保留。首次封存提交 `7818ac5` 明确标记全新 prefix 的最终准备检查待完成；该项由以下独立新报告结算。
+
+本次 `RUN-2e59603d` / Node 24.9.0 在新 prefix `/tmp/mbot-host-primitives-2e59603d-final` 实际完成 prepare 与 CLI verify。完整安装树 `4a6a565a6496d1976f350e645f9fa18e95801335df743e690860cca5b8700cca` 与原成功原生安装一致；18 个 source/type/bundle 文件、实际 ABI 根 export 和公开非 ignorable 事件 catalog、公开声明及严格原生源码编译均通过。9 类拒绝检查覆盖运行 JS、Host 版本、source archive、嵌套依赖、依赖锁、manifest 回执、未完成阶段、软链回执和既有输出；核验错误来源与拒绝后字节保留，再完整复核清理后的树与幂等应用。归档错误通过直接 verify 精确断言，apply 的原始树兜底只断言拒绝，不把更早 package mismatch 当 archive 放行。
+
+新报告 `/tmp/mbot-host-primitives-preparation.M88w5a/report.json`（SHA-256 `775716949bf0ae19a8eaf00fee54645ae32a85d8534931c97f897d6fda5faa80`）；prepare 日志 `/tmp/mbot-host-primitives-prepare-2e59603d.log`，最终日志 `/tmp/mbot-host-primitives-final-2e59603d.log`。本次另实际 npm pack，14 个目标资源/实现/文档与打包字节一致，未包含 node_modules、.issueq 或 .env；报告 `/tmp/mbot-host-primitives-pack-2e59603d/report.json`。该检查包在本段验收摘要更新前生成，其 SHA 不宣称为最终文档包或新原生安装报告。项目类型、模块文件链接、固定锁的 741 个公开 npm SHA-512 来源及 `git diff --check` 通过。本次没有重跑字节不变的完整回归/Host 生命周期；以上旧原生结果和新准备结果分别保留，交回独立 QA/Integration。

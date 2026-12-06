@@ -66,7 +66,38 @@
     "nativeSourceTypeBundleBytesMatch": true,
     "mbotImplementationBytesMatchTestedPackage": true,
     "originalRunTermination": "Supervisor TIMEOUT/124 at 3600000ms",
-    "freshPreparationChecks": "pending"
+    "freshPreparationChecks": "passed"
+  },
+  "freshPreparation": {
+    "runId": "RUN-2e59603d",
+    "prefix": "/tmp/mbot-host-primitives-2e59603d-final",
+    "reportPath": "/tmp/mbot-host-primitives-preparation.M88w5a/report.json",
+    "reportSha256": "775716949bf0ae19a8eaf00fee54645ae32a85d8534931c97f897d6fda5faa80",
+    "manifestSha256": "e270b07478786924a8506633a0698bd7a62322a16aa07f092080d3aeff90e0a3",
+    "installationTreeSha256": "4a6a565a6496d1976f350e645f9fa18e95801335df743e690860cca5b8700cca",
+    "byteIdenticalToNativeAcceptance": true,
+    "sourceTypeBundleFiles": 18,
+    "publicExports": ["MBOT_HOST_PRIMITIVES_ABI", "KNOWN_SESSION_EVENT_TYPES"],
+    "publicTypes": "passed",
+    "strictNativeSourceTypes": "passed",
+    "cliVerify": "passed",
+    "idempotentApply": "passed",
+    "rejectionChecks": [
+      "node_modules/@deepseek-ai/dsh-agent-loop/lib/index.js",
+      "node_modules/@deepseek-ai/dsh/package.json",
+      "archives/dsh-agent-loop.tgz",
+      "node_modules/@deepseek-ai/dsh-agent/node_modules/zod/package.json",
+      "package-lock.json",
+      ".mbot-host-preparation.json",
+      "incomplete-receipt",
+      "symlinked-receipt",
+      "existing-output"
+    ],
+    "verificationPackReportPath": "/tmp/mbot-host-primitives-pack-2e59603d/report.json",
+    "verificationPackSha256": "e0d7f461258d8297359ad20556e551c0e8c22b1ce64d096d400bd8784e2aa036",
+    "verificationPackBeforeSummaryUpdate": true,
+    "nativeLifecycleRerun": false,
+    "fullRegressionRerun": false
   },
   "regression": {
     "types": "passed",
