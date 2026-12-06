@@ -69,6 +69,43 @@ delete process.env.MBOT_RUN_ID
 delete process.env.MBOT_WS
 let sequence = 0
 const git = (workspace, ...args) => execFileSync('git', ['-C', workspace, ...args], { encoding: 'utf8' }).trim()
+// Only the orphaned Git fixture uses this check. ESRCH from an open proc file
+// is a read/exit race, not proof by itself: probe the same PID before proceeding.
+function orphanedGitIdentity(pid, stat) {
+  const end = stat.lastIndexOf(') '), fields = stat.slice(end + 2).trim().split(/\s+/u)
+  assert.ok(end > 0 && stat.startsWith(`${pid} (`) && /^[A-Z]$/u.test(fields[0]) && /^\d+$/u.test(fields[19]),
+    'Cannot identify the orphaned Git writer')
+  return { state: fields[0], startTime: fields[19] }
+}
+async function orphanedGitExited(pid, startTime, readStat = () => readFile(`/proc/${pid}/stat`, 'utf8'),
+  probe = () => process.kill(Number(pid), 0)) {
+  let stat
+  try { stat = await readStat() }
+  catch (error) {
+    if (!['ENOENT', 'ESRCH'].includes(error.code)) throw error
+    try { probe() }
+    catch (inspection) { if (inspection.code === 'ESRCH') return true; throw inspection }
+    return false
+  }
+  const identity = orphanedGitIdentity(pid, stat)
+  assert.equal(identity.startTime, startTime, 'Orphaned Git writer PID identity changed')
+  return identity.state === 'Z'
+}
+test('orphaned Git exit detection confirms ESRCH and rejects live or unknown PID identities', async () => {
+  const pid = '123', startTime = '456', missing = Object.assign(new Error('gone'), { code: 'ESRCH' })
+  const stat = (state, birth = startTime) => `${pid} (git fixture) ${[state, ...Array(18).fill('0'), birth].join(' ')}`
+  const failedRead = async () => { throw missing }
+  assert.equal(await orphanedGitExited(pid, startTime, failedRead, () => { throw missing }), true)
+  assert.equal(await orphanedGitExited(pid, startTime, failedRead, () => {}), false)
+  assert.equal(await orphanedGitExited(pid, startTime, async () => stat('S')), false)
+  assert.equal(await orphanedGitExited(pid, startTime, async () => stat('Z')), true)
+  await assert.rejects(orphanedGitExited(pid, startTime, async () => stat('Z', '789')), /PID identity changed/u)
+  await assert.rejects(orphanedGitExited(pid, startTime, async () => 'invalid'), /Cannot identify/u)
+  await assert.rejects(orphanedGitExited(pid, startTime, failedRead,
+    () => { throw Object.assign(new Error('unknown'), { code: 'EPERM' }) }), { code: 'EPERM' })
+  await assert.rejects(orphanedGitExited(pid, startTime,
+    async () => { throw Object.assign(new Error('unreadable'), { code: 'EACCES' }) }), { code: 'EACCES' })
+})
 // The production /proc proof deliberately refuses disappearing, uninspectable
 // PIDs. Retry the PUBLIC operation only after that PID exited and the refusal
 // demonstrably left Git/data/journal unchanged. Live/unknown writers still fail.
@@ -740,20 +777,25 @@ exec /usr/bin/git "$@"
     const base = git(ws, 'rev-parse', 'HEAD')
     await assert.rejects(ctx.mbotRuntime.dream(agent)); ctx.subprocess.spawn = originalSpawn
     const pid = (await readFile(started, 'utf8')).trim()
+    const { startTime } = orphanedGitIdentity(pid, await readFile(`/proc/${pid}/stat`, 'utf8'))
+    const held = { status: git(ws, 'status', '--porcelain'), diff: git(ws, 'diff', '--binary', 'HEAD'),
+      index: git(ws, 'diff', '--cached', '--binary'), journal: await readFile(join(ws, '.mbot/runs/maintenance.json'), 'utf8') }
     await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }), /lock is busy/u)
     assert.equal(git(ws, 'rev-parse', 'HEAD'), base)
+    assert.equal(git(ws, 'status', '--porcelain'), held.status)
+    assert.equal(git(ws, 'diff', '--binary', 'HEAD'), held.diff)
+    assert.equal(git(ws, 'diff', '--cached', '--binary'), held.index)
+    assert.equal(await readFile(join(ws, '.mbot/runs/maintenance.json'), 'utf8'), held.journal)
     await writeFile(released, 'release')
     const deadline = Date.now() + 5000
-    for (;;) {
-      try {
-        const stat = await readFile(`/proc/${pid}/stat`, 'utf8')
-        if (stat.slice(stat.lastIndexOf(')') + 2).split(/\s+/u)[0] === 'Z') break
-      } catch (error) { if (error.code === 'ENOENT') break; throw error }
+    while (!await orphanedGitExited(pid, startTime)) {
       if (Date.now() > deadline) throw new Error('Git writer has not exited')
       await delay(20)
     }
     assert.equal((await recoverNativeTurn(ctx, { botId: bot.botId })).domainDreamRecovered, true)
     assert.equal(git(ws, 'rev-list', '--count', `${base}..HEAD`), phase === 'update-ref' ? '1' : '0')
+    assert.equal(git(ws, 'status', '--porcelain'), '')
+    assert.equal(await readMaintenanceJournal(ws), null)
   })
 })
 

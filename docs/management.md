@@ -119,3 +119,11 @@ GUI 夹具在 Host 启动前逐文件比较安装后的 core/plugin/bin/lib/temp
 五次实际 GUI 对话分别校验 provider/model、Runtime 值、原生 request/header、界面回复、committed 卡片与同一 Git 审计。关闭/重启面板只保留一个 Runtime 编辑器并清除旧 Bot/model 草稿，卸载保留数据和历史；浏览器异常列表为空。浏览器/Host 全部关闭后，官方只读 SDK 核验 A 的 78 事件/9 个 replacement、B 的 24 事件，并逐条比较观测事件与五次 Git 回执；两个 `<sessionId>.native.json` 位于同一 GUI 目录。`/tmp/mbot-p2-gui-964-browser-exit.json` 确认没有该夹具的浏览器进程，之后才启动 `/proc` 回归。使用本地 scripted provider，不是外部真实 API 调用。
 
 首轮恢复后的完整回归中途收到 SIGTERM、退出 143，没有最终测试结论；保留 `/tmp/mbot-p2-gui-964-full-interrupted.log`。当时 Run 输入仍有效，核对测试进程已退出后重排完整回归；没有把中断当作测试通过。最终完整回归和四类安装结果待后续记录。
+
+## 人工基础设施续接（2026-12-07）
+
+`RUN-964cc4f2` 最终一小时 TIMEOUT/124，原 PID 已消失；保全 source `e70fd367abb2e4652f1dade40e2d13120456e379`。人工 Run `RUN-b9bc2a20` 没有 `ISSUEQ_ACTION_INPUT_PATH`，只读核验实际 run status 的 inputValid/resultValid 和 `SNAP-5a496384` 全部 336 个 Git blob：root `dee369e1ece7e046d5667a87e27aec648b3ca160`、有效依赖 `p2-config@4fb7c4e2517c58587304861c2e8701b1917f3cd8`、input key `4ad5e132afa28add28b7f68336d5457d897442ed24d901cd89607cbe8160a304`。合并提交 `456f699cf9fd3ffa5f1dd4a78b3a3a23bc8c463c` 保留当前根文档与输入，没有重置旧预算或提升旧报告。
+
+旧完整日志 `/tmp/mbot-p2-gui-964-full.log` 的 Node 420 项为 417 通过、2 失败（孤立 writer 的 write-tree 子项及父项）、1 真实 API 跳过；Bash 与四安装没有完成。夹具在已打开的 `/proc/<pid>/stat` 读取过程中遇 ESRCH，原先只接受 ENOENT，直接终止了该测试。此续接仅修测试：在持锁期间捕获 Git writer 的 PID/startTime；读取 ENOENT/ESRCH 后必须由同 PID 的 signal-0 probe 确认 ESRCH，或随后读到同身份的 kernel zombie，才能继续。活 PID 继续等待，身份变化、格式损坏和权限不明拒绝。确定性分支验证覆盖 ESRCH/live/zombie/PID 复用和不可读取；真实 write-tree/update-ref 仍先要求公开恢复返回 lock busy，并比较 HEAD、tracked diff、index、状态及 maintenance journal 原字节，最终要求干净工作树和 journal 闭合。没有修改生产扫描器或其他 worktree 的证据 helper。
+
+该修复先阶段提交，再通过共享 `validation.lock` 运行孤立 writer 专项、完整 `npm test` 和四安装；结果与最终源/包字节绑定另行追加。此前已通过的 Chromium/18 项原生摘要证据仍保留原范围，只有最终产品字节一致才复用，不作为真实 API 评测。
