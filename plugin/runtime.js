@@ -469,12 +469,16 @@ export class MBotRuntime extends Service {
   /** Owner repository maintenance holds the fixed Bot and native Agent cohort. */
   async repositoryMaintenance(botId, input, options = {}) {
     const request = repositoryRequest(input)
+    return this.configurationMaintenance(botId, (bot, signal) => runRepositoryControl(bot.workspacePath, request, { env: { ...process.env }, signal }), { ...options, kind: `repository-${request.operation}` })
+  }
+
+  /** Hold the fixed Bot and all attached native Sessions through configuration writes. */
+  async configurationMaintenance(botId, operation, options = {}) {
     const bot = structuredClone(this.ctx.mbot.bot({ botId }))
     if (!bot) throw new Error('Unknown Bot')
-    const barrier = await this.coordinator.acquireBarrier(bot.botId, `repository-${request.operation}`, options)
+    const barrier = await this.coordinator.acquireBarrier(bot.botId, options.kind ?? 'configuration', options)
     const controller = new AbortController()
     ;(this.repositoryControllers ??= new Set()).add(controller)
-    const env = { ...process.env }
     const states = barrier.states.filter(state => !state.worker)
     const signal = AbortSignal.any([controller.signal, ...(options.signal ? [options.signal] : [])])
     const enter = async index => {
@@ -483,7 +487,7 @@ export class MBotRuntime extends Service {
       const currentBot = this.ctx.mbot.bot({ botId })
       if (!currentBot || currentBot.workspacePath !== bot.workspacePath || currentBot.mainSessionId !== bot.mainSessionId) throw new Error('Bot binding changed during repository maintenance')
       const state = states[index]
-      if (!state) return runRepositoryControl(bot.workspacePath, request, { env, signal })
+      if (!state) return operation(bot, signal)
       return state.agent.runMaintenance(async nativeSignal => {
         const cancel = () => controller.abort(nativeSignal.reason)
         nativeSignal.addEventListener('abort', cancel, { once: true })

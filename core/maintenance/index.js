@@ -3,8 +3,9 @@ import { durableArchive, archiveJournalPath } from './archive.js'
 // - Transcript monthly archiving (`transcripts/YYYY-MM-DD/*` -> `transcripts/archive/YYYY-MM/DD/*`)
 // - Safe repository `git gc --auto` / explicit `git gc` under Bot repo locks
 // - Atomic workspace `.mbot/config` editing with validation and human audit commit (P2)
-import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { gitSync, safeRepoPathSync } from '../repo/index.js'
 import { withRepoLock } from '../repo/lock.js'
 import { parseConfig, resolveWorkspaceConfig, workspaceDefaults, workspaceConfigVersion } from '../workspace/config.js'
@@ -77,19 +78,42 @@ function serializeWorkspaceConfig(entries) {
   return lines.join('\n') + '\n'
 }
 
+function configContents(workspace, env) {
+  if (!lstatSync(workspace).isDirectory()) throw new Error('Bot data path must be a regular directory')
+  const path = safeRepoPathSync(workspace, '.mbot/config')
+  let bytes = Buffer.alloc(0), existed = false, mode = 0o600
+  try {
+    const info = lstatSync(path)
+    if (!info.isFile() || info.isSymbolicLink()) throw new Error('symlink not allowed for .mbot/config')
+    bytes = readFileSync(path); existed = true; mode = info.mode & 0o777
+  } catch (error) { if (error.code !== 'ENOENT') throw error }
+  const version = workspaceConfigVersion(existed ? bytes : null)
+  const values = parseConfig(bytes.toString('utf8'), { scope: 'workspace' })
+  resolveWorkspaceConfig(values)
+  return { path, bytes, existed, mode, version, values, effective: resolveWorkspaceConfig(values, env) }
+}
+
+/** A fixed content fence; unrelated Git commits do not invalidate the form. */
+export async function readWorkspaceConfiguration(workspace, { env = process.env, signal } = {}) {
+  return withRepoLock(workspace, { kind: 'both', nonBlocking: true, signal,
+    busyMessage: 'Bot repository is busy; retry reading configuration' }, async () => {
+    const { version, values, effective } = configContents(workspace, env)
+    return { version, values, effective, defaults: { ...workspaceDefaults } }
+  })
+}
+
 /**
  * Atomically validate and update `<workspace>/.mbot/config`, committing as `human: update config`.
  * Rejects unknown keys, invalid numeric/boolean values, symlinks, or dirty worktrees without altering effective config.
  */
-export async function updateWorkspaceConfig(workspace, updates, { env = process.env, signal, expectedVersion } = {}) {
-  if (expectedVersion !== undefined && (typeof expectedVersion !== 'string' || !/^[a-f0-9]{64}$/u.test(expectedVersion))) {
-    throw new Error('invalid workspace config version')
-  }
+export async function updateWorkspaceConfig(workspace, updates, { env = process.env, signal, expectedVersion, verify } = {}) {
   if (!updates || typeof updates !== 'object' || Array.isArray(updates)) {
     throw new Error('config updates must be a key-value object')
   }
-  const updateKeys = Object.keys(updates)
+  // Own the accepted values before waiting for a repository lock.
   updates = { ...updates }
+  if (expectedVersion !== undefined && (typeof expectedVersion !== 'string' || !/^config-v1:[0-9a-f]{64}$/u.test(expectedVersion))) throw new Error('Invalid configuration version')
+  const updateKeys = Object.keys(updates)
   if (!updateKeys.length) throw new Error('no config fields specified')
   for (const key of updateKeys) {
     if (!EDITABLE_CONFIG_KEYS.includes(key)) throw new Error(`unknown workspace config key: ${key}`)
@@ -105,24 +129,14 @@ export async function updateWorkspaceConfig(workspace, updates, { env = process.
   return withRepoLock(workspace, { kind: 'both', nonBlocking: true, signal,
     busyMessage: 'Bot repository is busy; retry config update after active runs finish' }, async () => {
     requireSettledRepository(workspace, env)
+    signal?.throwIfAborted()
+    verify?.()
     const status = gitSync(workspace, ['status', '--porcelain'], { safe: true, env }).trim()
     if (status) throw new Error('workspace must be clean before updating .mbot/config')
 
-    const configPath = safeRepoPathSync(workspace, '.mbot/config')
-    let existingText = ''
-    let existingBytes = null
-    let existed = false
-    if (existsSync(configPath)) {
-      const info = lstatSync(configPath)
-      if (!info.isFile() || info.isSymbolicLink()) throw new Error('symlink not allowed for .mbot/config')
-      existingBytes = readFileSync(configPath)
-      existingText = existingBytes.toString('utf8')
-      existed = true
-    }
-    if (expectedVersion !== undefined && workspaceConfigVersion(existingBytes) !== expectedVersion) {
-      throw new Error('Bot configuration changed; reload the configuration before saving')
-    }
-    const current = existingText ? parseConfig(existingText, { scope: 'workspace' }) : {}
+    const { path: configPath, bytes, existed, mode, version, values: current } = configContents(workspace, env)
+    if (expectedVersion !== undefined && expectedVersion !== version) throw new Error('Configuration changed; reload before saving (CONFIG_CONFLICT)')
+    const head = gitSync(workspace, ['rev-parse', 'HEAD'], { safe: true, env }).trim()
     const merged = { ...current }
     for (const [key, val] of Object.entries(updates)) {
       if (val === null || val === undefined || val === '') delete merged[key]
@@ -134,31 +148,31 @@ export async function updateWorkspaceConfig(workspace, updates, { env = process.
     const reparsed = parseConfig(serialized, { scope: 'workspace' })
     resolveWorkspaceConfig(reparsed)
     const effective = resolveWorkspaceConfig(reparsed, env)
-    const version = workspaceConfigVersion(serialized)
+    if (isDeepStrictEqual(merged, current)) return { changed: false, commit: head, version, effective, values: current }
 
-    if (existed && existingBytes.equals(Buffer.from(serialized))) {
-      return { changed: false, commit: gitSync(workspace, ['rev-parse', 'HEAD'], { safe: true, env }).trim(), effective, version, values: reparsed }
-    }
     signal?.throwIfAborted()
-
+    verify?.()
     const tempPath = `${configPath}.${process.pid}.${Date.now()}.tmp`
     try {
-      writeFileSync(tempPath, serialized, { mode: 0o600, flag: 'wx' })
+      writeFileSync(tempPath, serialized, { mode, flag: 'wx' })
+      chmodSync(tempPath, mode)
       renameSync(tempPath, configPath)
       const diff = gitSync(workspace, ['status', '--porcelain', '--', '.mbot/config'], { safe: true, env }).trim()
       if (!diff) {
-        return { changed: false, commit: gitSync(workspace, ['rev-parse', 'HEAD'], { safe: true, env }).trim(), effective, version, values: reparsed }
+        return { changed: false, commit: head, version: configContents(workspace, env).version, effective, values: reparsed }
       }
       gitSync(workspace, ['add', '--', '.mbot/config'], { safe: true, env })
       gitSync(workspace, ['commit', '-q', '-m', `human: update config (${updateKeys.sort().join(', ')})`], { safe: true, env })
       const commit = gitSync(workspace, ['rev-parse', 'HEAD'], { safe: true, env }).trim()
-      return { changed: true, commit, effective, version, values: reparsed }
+      return { changed: true, commit, version: configContents(workspace, env).version, effective, values: reparsed }
     } catch (error) {
       rmSync(tempPath, { force: true })
-      if (existed) {
-        try { writeFileSync(configPath, existingBytes) } catch {}
-      } else { try { rmSync(configPath, { force: true }) } catch {} }
-      try { gitSync(workspace, ['reset', '-q', 'HEAD', '--', '.mbot/config'], { safe: true, env }) } catch {}
+      // Never undo a commit that succeeded before an acknowledgment failed.
+      if (gitSync(workspace, ['rev-parse', 'HEAD'], { safe: true, env }).trim() === head) {
+        if (existed) writeFileSync(configPath, bytes, { mode })
+        else rmSync(configPath, { force: true })
+        gitSync(workspace, ['reset', '-q', 'HEAD', '--', '.mbot/config'], { safe: true, env })
+      }
       throw error
     }
   })

@@ -33,7 +33,7 @@ import {
   saveTurnSettings,
   validateSnapshotIntegrity,
 } from '../core/transaction/turn-engine.js'
-import { archiveTranscripts, recoverTranscriptArchive, runRepoGc, updateWorkspaceConfig } from '../core/maintenance/index.js'
+import { archiveTranscripts, recoverTranscriptArchive, runRepoGc, updateWorkspaceConfig, readWorkspaceConfiguration } from '../core/maintenance/index.js'
 import { resolveStateRoot, workspaceKey } from '../core/transaction/state.js'
 import { transcriptVisibility } from '../core/maintenance/transcript-source.js'
 import { readDomainView } from '../core/conversation/profile.js'
@@ -765,6 +765,8 @@ async function eventually(check) {
 test('config content fences survive unrelated commits and reject stale saves without changing the repository', async t => {
   const { ws, env, git } = await reviewFixture(t, 'config-fence')
   const original = workspaceConfigSnapshot(ws, env)
+  assert.match(original.version, /^config-v1:[a-f0-9]{64}$/u)
+  assert.equal((await readWorkspaceConfiguration(ws, { env })).version, original.version, 'Core reads and maintenance writes share the same fence')
   assert.notEqual(workspaceConfigVersion(Buffer.from([0xff])), workspaceConfigVersion(Buffer.from([0xfe])), 'Distinct bytes must not share a fence after lossy UTF-8 decoding')
   assert.throws(() => workspaceConfigSnapshot(join(ws, 'missing'), env), { code: 'ENOENT' })
   await writeFile(join(ws, 'notes.md'), 'unrelated commit\n')
@@ -776,7 +778,7 @@ test('config content fences survive unrelated commits and reject stale saves wit
   const saved = await pending
   assert.equal(saved.effective.MBOT_TIMEOUT.value, 180, 'The accepted update owns its values before waiting on locks')
   const head = git('rev-parse', 'HEAD'), text = await readFile(join(ws, '.mbot/config'), 'utf8')
-  await assert.rejects(updateWorkspaceConfig(ws, { MBOT_TIMEOUT: 240 }, { env, expectedVersion: original.version }), /configuration changed/)
+  await assert.rejects(updateWorkspaceConfig(ws, { MBOT_TIMEOUT: 240 }, { env, expectedVersion: original.version }), /CONFIG_CONFLICT/)
   assert.equal(git('rev-parse', 'HEAD'), head)
   assert.equal(git('status', '--porcelain'), '')
   assert.equal(await readFile(join(ws, '.mbot/config'), 'utf8'), text)
@@ -1175,4 +1177,36 @@ test('write proxy close drains an already accepted CLI mutation after disconnect
     assert.equal(proxy.pendingRequests, 0)
     assert.match(await readFile(join(ws, 'BOARD.md'), 'utf8'), /accepted before Host close/u)
   })
+})
+
+test('configuration CAS fences file bytes, ignores unrelated HEAD changes and preserves values on commit failure', async t => {
+  const { dir, ws, env, git } = await reviewFixture(t, 'config-cas')
+  const file = join(ws, '.mbot/config')
+  const initial = await readWorkspaceConfiguration(ws, { env })
+  const changed = await updateWorkspaceConfig(ws, { MBOT_TIMEOUT: 241 }, { env: { ...env, MBOT_TIMEOUT: '333' }, expectedVersion: initial.version })
+  assert.equal(changed.effective.MBOT_TIMEOUT.value, 333)
+  assert.equal(changed.effective.MBOT_TIMEOUT.source, 'env')
+  assert.notEqual(changed.version, initial.version)
+  const saved = await readFile(file, 'utf8'), head = git('rev-parse', 'HEAD')
+  await assert.rejects(updateWorkspaceConfig(ws, { MBOT_TIMEOUT: 250 }, { env, expectedVersion: initial.version }), /CONFIG_CONFLICT/u)
+  assert.equal(await readFile(file, 'utf8'), saved)
+  assert.equal(git('rev-parse', 'HEAD'), head)
+  await writeFile(join(ws, 'wiki/unrelated.md'), '# unrelated human edit\n')
+  git('add', 'wiki/unrelated.md'); git('commit', '-m', 'human: unrelated')
+  const noop = await updateWorkspaceConfig(ws, { MBOT_TIMEOUT: 241 }, { env, expectedVersion: changed.version })
+  assert.equal(noop.changed, false)
+  assert.equal(noop.version, changed.version)
+  const currentHead = git('rev-parse', 'HEAD')
+  const fakeBin = join(dir, 'bin')
+  await mkdir(fakeBin)
+  await writeFile(join(fakeBin, 'git'), '#!/bin/sh\nfor argument do [ \"$argument\" != commit ] || exit 42; done\nexec /usr/bin/git \"$@\"\n', { mode: 0o700 })
+  await assert.rejects(updateWorkspaceConfig(ws, { MBOT_TIMEOUT: 251 }, { env: { ...env, PATH: `${fakeBin}:${env.PATH}` }, expectedVersion: changed.version }))
+  assert.equal(await readFile(file, 'utf8'), saved)
+  assert.equal(git('status', '--porcelain'), '')
+  assert.equal(git('rev-parse', 'HEAD'), currentHead)
+  assert.equal((await readWorkspaceConfiguration(ws, { env })).effective.MBOT_TIMEOUT.value, 241)
+  await writeFile(file, saved + '# external config edit\n'); git('add', '.mbot/config'); git('commit', '-m', 'human: config comment')
+  await assert.rejects(updateWorkspaceConfig(ws, { MBOT_TIMEOUT: 252 }, { env, expectedVersion: changed.version }), /CONFIG_CONFLICT/u)
+  await assert.rejects(updateWorkspaceConfig(ws, { MBOT_TIMEOUT: 0 }, { env: { ...env, MBOT_TIMEOUT: '333' } }), /positive integer/u)
+  assert.equal((await readWorkspaceConfiguration(ws, { env })).effective.MBOT_TIMEOUT.value, 241)
 })

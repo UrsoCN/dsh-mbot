@@ -65,7 +65,7 @@ export function readWorkspaceConfigFileSync(workspace) {
 
 /** Content fence independent of unrelated Git commits. Missing and empty files differ. */
 export function workspaceConfigVersion(text) {
-  return createHash('sha256').update(text === null ? 'absent\0' : 'file\0').update(text ?? '').digest('hex')
+  return `config-v1:${createHash('sha256').update(text === null ? 'absent\0' : 'file\0').update(text ?? '').digest('hex')}`
 }
 
 export function workspaceConfigSnapshot(workspace, environment = {}) {

@@ -2302,15 +2302,19 @@ test('management owner service serializes revisioned writes and rejects stale or
   assert.equal(ctx.mbot.registry().selectedBotId, bot.botId)
   // P2 config edit via management service: validates revision, rejects invalid values, commits human config change
   const rev = ctx.mbot.registry().revision
-  const configVersion = (await service.snapshot()).configurations.find(item => item.botId === bot.botId).version
-  const badRev = await service.execute({ action: 'config', revision: rev + 99, botId: bot.botId, configVersion, updates: { MBOT_TIMEOUT: 240 } })
+  let expectedVersion = (await service.execute({ action: 'config-read', revision: rev, botId: bot.botId })).configuration.version
+  const badRev = await service.execute({ action: 'config', expectedVersion, revision: rev + 99, botId: bot.botId, updates: { MBOT_TIMEOUT: 240 } })
   assert.equal(badRev.ok, false)
   assert.match(badRev.text, /registry changed/u)
-  const badVal = await service.execute({ action: 'config', revision: rev, botId: bot.botId, configVersion, updates: { MBOT_TIMEOUT: 0 } })
+  const badVal = await service.execute({ action: 'config', expectedVersion, revision: rev, botId: bot.botId, updates: { MBOT_TIMEOUT: 0 } })
   assert.equal(badVal.ok, false)
-  const goodCfg = await service.execute({ action: 'config', revision: rev, botId: bot.botId, configVersion, updates: { MBOT_TIMEOUT: 240 } })
+  const goodCfg = await service.execute({ action: 'config', expectedVersion, revision: rev, botId: bot.botId, updates: { MBOT_TIMEOUT: 240 } })
   assert.equal(goodCfg.ok, true, goodCfg.text)
   assert.equal(goodCfg.effective.MBOT_TIMEOUT.value, 240)
+  const staleConfig = await service.execute({ action: 'config', expectedVersion, revision: rev, botId: bot.botId, updates: { MBOT_TIMEOUT: 200 } })
+  assert.equal(staleConfig.ok, false)
+  assert.match(staleConfig.text, /CONFIG_CONFLICT/u)
+  expectedVersion = goodCfg.version
   assert.match(git(directory, 'log', '-1', '--format=%s'), /^human: update config/u)
   // A clean worktree after SIGKILL still belongs to its unsettled turn.
   const head = git(directory, 'rev-parse', 'HEAD')
@@ -2322,14 +2326,14 @@ test('management owner service serializes revisioned writes and rejects stale or
   process.kill(record.pid, 'SIGKILL')
   await lease.child.done
   assert.equal(git(directory, 'status', '--porcelain'), '')
-  const refused = await service.execute({ action: 'config', revision: rev, botId: bot.botId, configVersion: goodCfg.configuration.version, updates: { MBOT_TIMEOUT: 180 } })
+  const refused = await service.execute({ action: 'config', expectedVersion, revision: rev, botId: bot.botId, updates: { MBOT_TIMEOUT: 180 } })
   assert.equal(refused.ok, false)
   assert.match(refused.text, /needs recovery/u)
   assert.equal(await readFile(journalPath, 'utf8'), journal)
   assert.equal(git(directory, 'rev-parse', 'HEAD'), head)
   assert.equal(await readFile(join(directory, '.mbot/config'), 'utf8'), config)
   assert.equal((await recoverDataAfterExitedScan(ctx, { botId: bot.botId })).kind, 'recovered')
-  const afterRecovery = await service.execute({ action: 'config', revision: rev, botId: bot.botId, configVersion: goodCfg.configuration.version, updates: { MBOT_TIMEOUT: 180 } })
+  const afterRecovery = await service.execute({ action: 'config', expectedVersion, revision: rev, botId: bot.botId, updates: { MBOT_TIMEOUT: 180 } })
   assert.equal(afterRecovery.ok, true, afterRecovery.text)
   assert.equal(afterRecovery.effective.MBOT_TIMEOUT.value, 180)
 })
@@ -2343,11 +2347,11 @@ test('management config fencing prevents concurrent panel overwrites and redacts
   const service = ctx.get('mbotManagement')
   const bot = await ctx.mbot.importBot(ws)
   const snap = await service.snapshot(), config = snap.configurations.find(item => item.botId === bot.botId)
-  const request = { action: 'config', revision: snap.registry.revision, botId: bot.botId, configVersion: config.version }
+  const request = { action: 'config', revision: snap.registry.revision, botId: bot.botId, expectedVersion: config.version }
   await assert.rejects(service.execute({ action: 'config', revision: request.revision, botId: bot.botId, updates: { MBOT_TIMEOUT: 180 } }), /Invalid management/)
   const results = await Promise.all([180, 240].map(value => service.execute({ ...request, updates: { MBOT_TIMEOUT: value } })))
   assert.equal(results.filter(item => item.ok).length, 1)
-  assert.match(results.find(item => !item.ok).text, /configuration changed/)
+  assert.match(results.find(item => !item.ok).text, /CONFIG_CONFLICT/)
   const saved = results.find(item => item.ok)
   assert.equal(saved.configuration.fields.MBOT_TIMEOUT.stored, '180')
   assert.equal(saved.effective.MBOT_TIMEOUT.value, 180)
@@ -2356,11 +2360,15 @@ test('management config fencing prevents concurrent panel overwrites and redacts
   const previous = process.env.DEEPSEEK_API_KEY
   process.env.DEEPSEEK_API_KEY = secret
   t.after(() => { if (previous === undefined) delete process.env.DEEPSEEK_API_KEY; else process.env.DEEPSEEK_API_KEY = previous })
-  const sensitive = await service.execute({ ...request, configVersion: saved.configuration.version, updates: { MBOT_GRANTS: `/tmp/${secret}` } })
+  const sensitive = await service.execute({ ...request, expectedVersion: saved.configuration.version, updates: { MBOT_GRANTS: `/tmp/${secret}` } })
   assert.equal(sensitive.ok, true, sensitive.text)
   assert.equal(sensitive.configuration.fields.MBOT_GRANTS.masked, true)
   assert.ok(!JSON.stringify(sensitive).includes(secret))
   assert.ok(!JSON.stringify(await service.snapshot()).includes(secret))
+  const read = await service.execute({ action: 'config-read', revision: request.revision, botId: bot.botId })
+  assert.equal(read.configuration.fields.MBOT_GRANTS.masked, true)
+  assert.equal(read.configuration.version, sensitive.configuration.version)
+  assert.ok(!JSON.stringify(read).includes(secret))
 })
 
 test('management diagnostics observe missing, archived and mismatched native entities without resolving Agents', async t => {
@@ -2662,4 +2670,59 @@ test('unsettled historical journal blocks fresh admission and version edits pres
   const head = git(ws, 'rev-parse', 'HEAD')
   assert.equal((await recoverDataAfterExitedScan(ctx, bot.botId, ws)).needed, false)
   assert.equal(git(ws, 'rev-parse', 'HEAD'), head)
+})
+
+test('model configuration projects multiple native providers and credential references without resolving secrets', async t => {
+  const { modelConfiguration } = await import('../plugin/configuration.js')
+  const { default: Llm, LlmAdapter } = await import('@deepseek-ai/dsh-llm')
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  await ctx.plugin(Llm)
+  class Catalog extends LlmAdapter {
+    listModels(provider) { return [{ provider, id: 'first', name: 'First' }, { provider, id: 'second', name: 'Second' }] }
+  }
+  ctx.llm.registerAdapter(['catalog-a', 'catalog-b'], new Catalog())
+  ctx.llm.registerConfigurableProviders([
+    { provider: 'catalog-a', displayName: 'A', settingsNs: 'native-a', settingsPath: [] },
+    { provider: 'catalog-b', displayName: 'B', settingsNs: 'native-b', settingsPath: ['providers', 'b'], nativeAuth: { env: ['B_FALLBACK_KEY'], oauth: false } },
+  ])
+  const described = []
+  const services = { llm: ctx.llm, settings: { describe(options) {
+    assert.deepEqual(options, { redactSecrets: true })
+    return [{ ns: 'native-a', value: { apiKeyEnv: 'A_API_KEY', models: { second: { apiKeyEnv: 'A_SECOND_KEY' } }, secret: 'PRIVATE_MODEL_CONFIG_CANARY' } },
+      { ns: 'native-b', value: { apiKeyEnv: 'OUTSIDE_SCOPE_KEY', providers: { b: { apiKeyEnv: 'B_API_KEY' } } } }]
+  } }, credentials: { async describe(ref) { described.push(ref); return { configured: ref !== 'B_FALLBACK_KEY', source: 'file', writable: true, masked: 'PROVIDER_PREVIEW_NOT_EXPOSED' } },
+    resolve() { throw new Error('Must never resolve credentials for the management view') } } }
+  const view = await modelConfiguration({ ctx: { get: name => services[name] } })
+  assert.equal(view.providers.length, 2)
+  assert.deepEqual(described, ['A_API_KEY', 'A_SECOND_KEY', 'B_API_KEY', 'B_FALLBACK_KEY'])
+  assert.equal(view.providers[0].models.length, 2)
+  assert.equal(view.providers[0].credentialRefs[0].masked, '[REDACTED]')
+  assert.ok(!JSON.stringify(view).includes('PRIVATE_MODEL_CONFIG_CANARY'))
+  assert.ok(!JSON.stringify(view).includes('PROVIDER_PREVIEW_NOT_EXPOSED'))
+  assert.ok(!JSON.stringify(view).includes('OUTSIDE_SCOPE_KEY'))
+})
+
+test('browser and Host management codecs accept the same CAS requests and reject unfenced writes', async () => {
+  const { runInNewContext } = await import('node:vm')
+  const { managementRequest } = await import('../plugin/management.js')
+  const source = await readFile(new URL('../plugin/client.js', import.meta.url), 'utf8')
+  const start = source.indexOf('  function managementRequest('), end = source.indexOf('  const managementDescriptors', start)
+  const browser = runInNewContext(source.slice(start, end) + '\nmanagementRequest')
+  const base = { revision: 3, botId: 'bot-aabb' }
+  const requests = [
+    { ...base, action: 'config-read' },
+    { ...base, action: 'config', expectedVersion: `config-v1:${'a'.repeat(64)}`, updates: { MBOT_TIMEOUT: 240, MBOT_GRANTS: null } },
+    { ...base, action: 'model', expectedVersion: `model-v1:${'b'.repeat(64)}`, selection: { provider: 'native', model: 'first' } },
+  ]
+  for (const request of requests) assert.equal(JSON.stringify(browser(request)), JSON.stringify(managementRequest(request)))
+  for (const request of [{ ...base, action: 'config', updates: { MBOT_TIMEOUT: 240 } },
+    { ...requests[1], configVersion: requests[1].expectedVersion },
+    { ...requests[1], updates: { UNKNOWN_FIELD: 240 } },
+    { ...requests[1], updates: { MBOT_TIMEOUT: true } },
+    { ...requests[2], selection: { ...requests[2].selection, apiKey: 'forbidden' } },
+    { ...requests[1], expectedVersion: 'config-v0:old' }, { ...requests[1], workspace: '/untrusted' }]) {
+    assert.throws(() => managementRequest(request), /Invalid/u)
+    assert.throws(() => browser(request), /Invalid/u)
+  }
 })

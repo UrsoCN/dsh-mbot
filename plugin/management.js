@@ -4,29 +4,35 @@ import { access, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { nativeBindingAvailable } from './binding.js'
-import { redact } from './redact.js'
-import { updateWorkspaceConfig } from '../core/maintenance/index.js'
+import { redact, redactValue } from './redact.js'
+import { readWorkspaceConfiguration, updateWorkspaceConfig } from '../core/maintenance/index.js'
+import { mainModelState, modelConfiguration, selectMainModel } from './configuration.js'
 import { workspaceConfigSnapshot, workspaceDefaults } from '../core/workspace/config.js'
+import { botSessionIds } from './conversations.js'
 
 /** Wire input is intentionally smaller than the trusted Host service surface. */
 export function managementRequest(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid management request')
   const { action, revision } = value
   const directoryAction = ['init', 'import'].includes(action)
-  const configAction = action === 'config'
-  if (!directoryAction && !configAction && !['select', 'repair', 'remove', 'open'].includes(action)) throw new Error('Unknown management action')
+  const configAction = action === 'config' || action === 'model'
+  if (!directoryAction && !configAction && !['select', 'repair', 'remove', 'open', 'config-read'].includes(action)) throw new Error('Unknown management action')
   if (configAction) {
     const keys = Object.keys(value)
-    if (keys.length !== 5 || keys.some(key => !['action', 'revision', 'botId', 'updates', 'configVersion'].includes(key))
+    const field = action === 'config' ? 'updates' : 'selection'
+    if (keys.length !== 5 || keys.some(key => !['action', 'revision', 'botId', 'expectedVersion', field].includes(key))
       || !Number.isSafeInteger(revision) || revision < 0
       || typeof value.botId !== 'string' || !/^bot-[0-9a-f-]+$/u.test(value.botId)
-      || typeof value.configVersion !== 'string' || !/^[a-f0-9]{64}$/u.test(value.configVersion)
-      || !value.updates || typeof value.updates !== 'object' || Array.isArray(value.updates)
-      || Object.keys(value.updates).some(key => !Object.hasOwn(workspaceDefaults, key)
-        || value.updates[key] !== null && !['string', 'number'].includes(typeof value.updates[key]))) {
+      || typeof value.expectedVersion !== 'string' || !(action === 'config' ? /^config-v1:[0-9a-f]{64}$/u : /^model-v1:[0-9a-f]{64}$/u).test(value.expectedVersion)
+      || !value[field] || typeof value[field] !== 'object' || Array.isArray(value[field])) {
       throw new Error('Invalid management request')
     }
-    return { action, revision, botId: value.botId, configVersion: value.configVersion, updates: { ...value.updates } }
+    if (action === 'config' && Object.keys(value.updates).some(key => !Object.hasOwn(workspaceDefaults, key)
+      || value.updates[key] !== null && !['string', 'number'].includes(typeof value.updates[key]))) throw new Error('Invalid management request')
+    if (action === 'model' && (Object.keys(value.selection).some(key => !['provider', 'model', 'reasoningEffort'].includes(key))
+      || ['provider', 'model'].some(key => typeof value.selection[key] !== 'string' || !value.selection[key] || value.selection[key].length > 512 || /[\0\r\n]/u.test(value.selection[key]))
+      || value.selection.reasoningEffort !== undefined && (typeof value.selection.reasoningEffort !== 'string' || !value.selection.reasoningEffort || value.selection.reasoningEffort.length > 128 || /[\0\r\n]/u.test(value.selection.reasoningEffort)))) throw new Error('Invalid management request')
+    return { action, revision, botId: value.botId, expectedVersion: value.expectedVersion, [field]: { ...value[field] } }
   }
   const field = directoryAction ? 'directory' : 'botId'
   if (Object.keys(value).length !== 3 || Object.keys(value).some(key => !['action', 'revision', field].includes(key)) || !Object.hasOwn(value, field)
@@ -38,7 +44,7 @@ export function managementRequest(value) {
 
 // Keep wire metadata aligned with the dependency-free browser factory.
 export const managementDescriptors = ['snapshot', 'execute'].map(method => ({
-  id: `dsh-mbot/management/${method}/1`, service: 'mbotManagement', namespace: 'mbotManagement', method,
+  id: `dsh-mbot/management/${method}/2`, service: 'mbotManagement', namespace: 'mbotManagement', method,
   invocation: { kind: 'direct' },
   parameters: method === 'snapshot' ? [] : [{ name: 'request', wire: 'request', source: 'json',
     codec: { mode: 'strict', typeSymbol: 'dsh-mbot#ManagementRequest', create: () => ({ parse: managementRequest }) } }],
@@ -127,28 +133,49 @@ export class MBotManagement extends TypertRemoteService {
     ownerOnly(this.ctx)
     const request = managementRequest(input)
     signal?.throwIfAborted()
-    const host = this.ctx.mbot, { action, revision, botId, directory, updates, configVersion } = request
+    const host = this.ctx.mbot, { action, revision, botId, directory, updates, expectedVersion, selection } = request
     let workspace = botId ? host.bot({ botId }).workspacePath : host.workspace({ workspace: directory })
     try {
       if (action === 'init') {
         const result = await host.initialize(directory, { revision, signal })
         return { ok: result.exitCode === 0, text: `${result.stdout}${result.stderr}` }
       }
-      if (action === 'config') {
+      if (['config', 'config-read', 'model'].includes(action)) {
         const { target, updated } = await host.manage(async () => {
-          if (host.registry().revision !== revision) throw new Error('Bot registry changed; reload before saving')
+          const verify = () => {
+            signal?.throwIfAborted()
+            if (host.closed) throw new Error('MBot Host is disposed')
+            if (host.registry().revision !== revision) throw new Error('Bot registry changed; reload before saving')
+          }
+          verify()
           const target = host.bot({ botId })
-          const updated = await updateWorkspaceConfig(target.workspacePath, updates, { signal, expectedVersion: configVersion })
+          const runtime = host.ctx.get('mbotRuntime')
+          let updated
+          if (action === 'config-read') {
+            updated = { configuration: await presentConfig(target, await readWorkspaceConfiguration(target.workspacePath, { signal })),
+              models: await modelConfiguration(host, signal), mainModel: mainModelState(runtime, target) }
+            verify()
+          } else if (action === 'model') {
+            if (!runtime) throw new Error('Native MBot Runtime is unavailable')
+            updated = { mainModel: await selectMainModel(runtime, botId, selection, expectedVersion, { signal, verify }) }
+          } else {
+            const save = (_bot, nativeSignal = signal) => updateWorkspaceConfig(target.workspacePath, updates, { signal: nativeSignal, expectedVersion, verify })
+            // Data-only headless Hosts retain the independent core entry point.
+            if (!runtime && botSessionIds(host.registry(), target).length) throw new Error('Native MBot Runtime is unavailable; owned Session configuration cannot be edited')
+            updated = runtime ? await runtime.configurationMaintenance(botId, save, { signal }) : await save()
+            const configuration = await presentConfig(target, updated)
+            updated = { changed: updated.changed, commit: updated.commit, version: updated.version, configuration,
+              effective: Object.fromEntries(Object.entries(configuration.fields).map(([key, field]) => [key, { value: field.value, source: field.source }])) }
+          }
           return { target, updated }
         })
-        const configuration = await presentConfig(target, updated)
         return {
           ok: true,
-          text: updated.changed ? `config: ${target.name} (${updated.commit.slice(0, 12)})` : `config: ${target.name} unchanged`,
+          text: action === 'config-read' ? `configuration: ${target.name}` : action === 'model' ? `model: ${target.name}`
+            : updated.changed ? `config: ${target.name} (${updated.commit.slice(0, 12)})` : `config: ${target.name} unchanged`,
           botId: target.botId,
-          commit: updated.commit,
-          effective: Object.fromEntries(Object.entries(configuration.fields).map(([key, field]) => [key, { value: field.value, source: field.source }])),
-          configuration,
+          registryRevision: revision,
+          ...await redactValue(updated, target.workspacePath),
         }
       }
       let bot
@@ -167,7 +194,8 @@ export class MBotManagement extends TypertRemoteService {
       return { ok: true, text: `${action}: ${bot.name}`, botId: bot.botId,
         ...(action === 'open' ? { sessionId: bot.mainSessionId } : {}) }
     } catch (error) {
-      return { ok: false, text: await redact(error.message ?? String(error), workspace) }
+      return { ok: false, text: await redact(error.message ?? String(error), workspace),
+        ...(action === 'model' ? { mainModel: await redactValue(mainModelState(host.ctx.get('mbotRuntime'), host.bot({ botId })), workspace) } : {}) }
     }
   }
 }

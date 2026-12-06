@@ -4,9 +4,9 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { spawn, execFileSync } from 'node:child_process'
 import { setImmediate } from 'node:timers/promises'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, LlmAdapter } from '@deepseek-ai/dsh-llm'
 
-export const inject = ['mbot', 'mbotRuntime', 'workspaceController', 'workspaceRegistry', 'sessionController', 'sessions', 'sessionQuery', 'llm', 'appExit']
+export const inject = ['mbot', 'mbotRuntime', 'workspaceController', 'workspaceRegistry', 'sessionController', 'sessions', 'sessionQuery', 'llm', 'mbotManagement', 'credentials', 'settings', 'appExit']
 export function apply(ctx) { void setImmediate().then(() => probe(ctx)) }
 
 async function probe(ctx) {
@@ -129,7 +129,46 @@ async function probe(ctx) {
     assert.notEqual(newMain.mainSessionId, pendingId)
     evidence.retired = retired
     evidence.checks.push('native-workspace-delete', 'persistent-retirement', 'data-and-history-retained', 'reimport-new-main')
-  } catch (error) { evidence.error = error.stack ?? String(error) }
+
+    // P2 uses the installed Settings/Credentials services and this exact native main Agent.
+    class ConfigCatalog extends LlmAdapter {
+      listModels(provider) { return ['first', 'second'].map(id => ({ provider, id, name: id })) }
+      async resolveModel(provider, model) { return { provider, id: model, name: model } }
+      async *stream() { throw new Error('Configuration must not invoke a model') }
+    }
+    ctx.llm.registerAdapter(['mbot-config-fixture'], new ConfigCatalog())
+    ctx.llm.registerConfigurableProviders([{ provider: 'mbot-config-fixture', displayName: 'Fixture', settingsNs: 'fixture-unconfigured', settingsPath: [],
+      nativeAuth: { env: ['MBOT_CONFIG_FIXTURE_KEY'], oauth: false } }])
+    const ref = 'MBOT_CONFIG_FIXTURE_KEY'
+    await ctx.credentials.set(ref, 'isolated-configuration-fixture-value')
+    try {
+      const revision = ctx.mbot.registry().revision
+      const read = await ctx.mbotManagement.execute({ action: 'config-read', revision, botId: imported.botId })
+      assert.equal(read.ok, true, read.text)
+      const provider = read.models.providers.find(item => item.id === 'mbot-config-fixture')
+      assert.equal(provider.models.length, 2)
+      assert.equal(provider.credentialRefs[0].ref, ref)
+      assert.equal(provider.credentialRefs[0].configured, true)
+      assert.equal(provider.credentialRefs[0].masked, '[REDACTED]')
+      assert.ok(!JSON.stringify(read).includes('isolated-configuration-fixture-value'))
+      const request = { action: 'config', revision, botId: imported.botId, expectedVersion: read.configuration.version, updates: { MBOT_TIMEOUT: 245 } }
+      const saved = await ctx.mbotManagement.execute(request)
+      assert.equal(saved.ok, true, saved.text)
+      assert.equal(saved.effective.MBOT_TIMEOUT.value, 245)
+      const conflict = await ctx.mbotManagement.execute({ ...request, updates: { MBOT_TIMEOUT: 246 } })
+      assert.equal(conflict.ok, false); assert.match(conflict.text, /CONFIG_CONFLICT/u)
+      const model = await ctx.mbotManagement.execute({ action: 'model', revision, botId: imported.botId,
+        expectedVersion: read.mainModel.version, selection: { provider: 'mbot-config-fixture', model: 'second' } })
+      assert.equal(model.ok, true, model.text)
+      assert.equal(model.mainModel.sessionId, newMain.mainSessionId)
+      const native = await ctx.sessionController.resolveAgent(newMain.mainSessionId)
+      assert.equal(native.agent.model.current().model, 'second')
+      assert.ok((await ctx.sessionQuery.readSession(newMain.mainSessionId)).events.some(event => event.type === 'model/selection' && event.data.model === 'second'))
+      assert.equal((await ctx.mbotManagement.execute({ action: 'config-read', revision, botId: imported.botId })).configuration.version, saved.version)
+      evidence.checks.push('config-content-CAS', 'native-credential-reference', 'native-main-model-selection', 'configuration-no-model-call')
+    } finally { await ctx.credentials.unset(ref) }
+
+  } catch (error) { evidence.success = false; evidence.error = error.stack ?? String(error) }
   finally {
     if (lock) { lock.stdin.end(); lock.kill('SIGTERM'); await lock.finished }
     await writeFile(process.env.MBOT_BINDING_RESULT, JSON.stringify(evidence, null, 2))

@@ -1,6 +1,6 @@
 # Bot 管理面板
 
-`0.2.0-rc.1` 发布了最小只读面板。开发分支在 DSH Plugins → MBot 页面增加创建、导入、选择、打开、修复、注销、数据/原生实体的主动诊断，以及每个 Bot 的数据配置编辑。Runtime、多模型凭据引用与 DSH 实体编辑仍在 [TODO](../TODO.md) 的 P2。
+`0.2.0-rc.1` 发布了最小只读面板。开发分支的 DSH Plugins → MBot 页面支持创建、导入、选择、打开、修复、注销和配置编辑，以及数据/原生实体的主动诊断。完整浏览器联合验收由 P2 GUI 任务继续执行。
 
 ## 使用
 
@@ -10,6 +10,26 @@
 
 注销需在面板中再次确认具体实例。它调用既有退役协议，保留数据、历史、Inbox 和旧会话归属；忙碌或写者未知时拒绝。退役列表与活动列表分开。详细限制见 [实例](bot-instances.md)、[主 Session](main-session.md) 和 [注销](bot-removal.md)。
 
+## 配置表单
+
+在实例行点击“编辑配置”，读取该 Bot 的 `.mbot/config` 字面值、默认值、有效值与来源。留空删除该字段的仓库覆盖；环境覆盖仍优先，但保存前独立验证仓库值，非法值不能借合法环境覆盖通过。输入不执行 shell，不接受凭据字段。保存只提交修改过的字段，生成 `human: update config`；相同值不改写注释或新增提交。
+
+草稿持有读取时的 registry revision（服务返回 `registryRevision`）和 `config-v1:<sha256>` 内容版本，面板刷新不重设草稿的保存基准。版本按原文件字节和存在状态计算，修改注释也改变版本；普通业务提交不改变它。保存请求必须携带 `expectedVersion`，在双锁内比较，旧表单收到 `CONFIG_CONFLICT`，不写文件或提交。registry revision 继续独立校验实例归属，不能代替内容 CAS。
+
+非法值、忙碌、恢复待办或 Git 保存失败均保留原有效配置；提交前失败恢复原文件并只复位配置文件的 index。成功提交后的回执失败不撤销已提交配置。浏览器失败保留草稿和原版本，显式“重新载入（丢弃草稿）”后再编辑；断连后重新读取结果，不自动重试保存。
+
+Runtime 表单独立编辑 `workers` 和 `compactMaxBytes`，使用官方 `configForms.mutate(ops, expectedRevision)`，按读取时的 namespace revision 保存。Host schema 验证和 ConfigEditor 保持原归属；非 volatile Runtime 更新由官方 Loader 关闭、drain 和重新装配，原 Agent 闸门仍受既有交接规则保护。拒绝保存时保留草稿，重新打开编辑取得有效值。此操作影响整个 profile 的 Runtime，并非单个 Bot 的数据配置。
+
+## 模型、凭据与原生实体
+
+配置编辑器从官方 `llm.listProviders/listModels/listConfigurableProviders` 读取多个 provider 的可用模型。凭据引用来自 `settings.describe({ redactSecrets: true })` 中该 provider 固定 `settingsPath` 的 `apiKeyEnv`（含模型覆盖），以及 provider 声明的 `nativeAuth.env`。只调用 `credentials.describe(ref)`，返回引用、是否配置、来源、可写性和固定掩码；不调用 `resolve`、不传回连接配置或凭据预览。没有凭据服务时仅报告该引用的环境存在状态。provider catalog 失败单独显示不可用。
+
+凭据值、provider 连接及新增模型由 DSH 自带 Models 页维护，MBot 不保存 key、不手改 profile YAML、不修改 `.env`。此处选择的是已经发布到原生 catalog 的 provider/model 引用。
+
+“保存主 Session 模型”只作用于该 Bot 已附着、原身份的私人主 Agent。未附着时先打开原主 Session，再重新载入表单；读取配置不 resolve/create 实体。Host 在 BotCoordinator 与所有已附着 Session 的 `Agent.runMaintenance` 内，持双数据锁检查未结算事务/干净工作树，校验 `model-v1` 版本及原生精确模型能力，再调用官方 `Agent.model.select` 和同一 Session 的 `flush`。不改变部署默认模型，不新建 Agent/Inbox，不修改普通模型请求。真实 Controller 的 `installModelSelection` hook 会在已经使用过的模型切换时生成说明；私人主 Session 只接受精确匹配原生旧 request/header、本步选择、官方正文和 source 的单条说明。未将 `model-selection` 加入外部输入许可，Worker/域沿用原拒绝规则。
+
+原生模型选择以 `model/selection` 事件持久保存，模型版本绑定 Bot ID、主 Session ID 和当前选择；旧选择返回 `MODEL_CONFLICT`。它与数据配置、Runtime 配置分开保存，不提供跨插件的一次性原子事务。原生 append 后 flush 失败不能撤销该事件：服务返回失败及当前 `mainModel`，界面保留草稿，需重新载入确认已记录的选择。未知原生日志、锁、Git、恢复和 reserved 域边界保持原规则。
+
 ## 诊断与失败处理
 
 打开面板、登记更新、窗口获得焦点时刷新诊断，面板可见期间每 15 秒复查，也可手动刷新。检查注册路径是否仍为同一规范目录、`.git`/`.mbot/config` 是否可访问，以及原生工作区、成员关系、归档状态和 Session 元数据。诊断使用官方 `sessionPersistence.stat`，不 resolve/create Agent，不取完整历史、不调用模型；`ready` 只表示这些检查通过，不代表全部数据 lint、模型或恢复能力正常。
@@ -18,30 +38,45 @@
 
 每次写操作携带面板所见的 registry revision 和显式 Bot ID。过期请求通过 ConfigEditor 的锁内核验拒绝；创建在初始化前和登记保存时各核验一次。若目录已初始化但登记失败，保留数据供导入；若身份已保存但原生绑定失败，保留身份与失败状态供修复，不回滚成不存在。
 
-面板显示本次结果，并重新读取状态。连接中断可能无法收到结果，此时刷新登记与诊断后检查原目录，不自动重试创建/注销；原生操作和配置保存的部分成功不能假定为整体失败。未完成跨插件 Config、数据配置和 DSH 实体的一次性原子编辑。
-
 ## Host 与客户端契约
 
-`plugin/management.js` 通过官方 Typert descriptor 注册 `mbotManagement.snapshot` / `execute`，使用 `TypertRemoteService` 的 Gateway binding。远程调用必须是认证的 Host owner；同进程可信插件可直接调用服务，不能将其称为同权限插件间安全沙箱。严格参数只接受固定操作、目录或稳定 Bot ID 及 revision，不暴露通用 argv、任意 service 调用或模型工具。
+`plugin/management.js` 通过官方 Typert descriptor v2 注册 `mbotManagement.snapshot` / `execute`，使用 `TypertRemoteService` 的 Gateway binding。远程调用必须是认证的 Host owner；同进程可信插件可直接调用服务，不能将其称为同权限插件间安全沙箱。严格参数只接受固定操作、目录或稳定 Bot ID 及 revision，不暴露通用 argv、任意 service 调用或模型工具。配置写入缺少内容版本的旧请求拒绝。
 
-有 `typert` 服务时才注册管理接口；无 Controller 的 headless 数据入口继续可用。管理操作直接复用 MBotService、ConfigEditor 和已有绑定/退役屏障，不依赖一条可运行的“管理 Session”。因此空 profile 或损坏主 Session 仍可进入管理页，管理结果也不生成模型回合或聊天正文。
+| action | 额外字段 | 返回 |
+|---|---|---|
+| `config-read` | `botId` | `configuration`、`models`、`mainModel` |
+| `config` | `botId, expectedVersion, updates` | `commit, version, configuration, effective, changed` |
+| `model` | `botId, expectedVersion, selection` | `mainModel` |
 
-浏览器保持 lazy-CJS 和无构建分发，先 `$mount` Remote 描述，再通过 `remote.mbotManagement` 注入取得服务；配置值仍由 `configForms` 订阅。面板离开时移除计时器和监听；插件关闭/卸载时释放槽位、Remote 描述和 Host 服务，重新启用重新挂载。Host 不导入 client。
+每项请求均含 `action, revision`。数据配置写入通过管理队列、Runtime Bot/原生维护屏障和双锁，锁内再次核验登记 revision。已有主/预留/域 Session 归属而 Runtime 不可用时拒绝。数据型 headless Host 保留无原生实体的核心保存入口；核心 `updateWorkspaceConfig` 的 `expectedVersion` 可选，兼容既有 CLI 调用；浏览器写入强制提供它。
 
-## 数据配置服务（开发分支）
-
-每个 Bot 的“编辑配置”提供记忆/人格/Wiki/看板预算、执行和推送超时、Dreaming 输入预算及 headless 程序/目录授权。字段显示保存值和带来源的有效值；留空或“恢复默认”移除保存值，环境变量仍优先。编辑和保存只影响选定 Bot，已开始的操作继续使用其捕获的配置。
-
-owner-only `snapshot()` 按 Bot 返回配置内容版本、字段与脱敏状态，不激活 Agent；损坏或缺失数据的错误单独呈现，不阻止其他 Bot 管理。`execute({ action: 'config', revision, botId, configVersion, updates })` 必须携带编辑开始时的登记 revision 和配置内容版本。版本由实际配置文件字节计算，与普通 Git HEAD 前进无关；保存在管理队列与 Bot 双锁内核验干净工作树、未结算 turn、维护 marker 和工作树外维护 journal，并在落盘前复核版本。过期或需要恢复时拒绝保存，保留原配置与编辑内容。
-
-配置文件自身先验证，再应用环境覆盖；值按静态字面量保存，不执行 shell。成功保存生成 `human: update config` Git 提交，返回新版本与脱敏后的有效配置；相同文件内容保存不新增提交。表单仅投递改动字段，后台刷新不会覆盖草稿；版本冲突后显式“重新载入配置”才替换草稿，断线期间禁写。已脱敏字段不回写掩码，只允许显式清除，凭据仍通过宿主设置管理。
-
-此入口只编辑 Bot 数据配置。Runtime、模型凭据引用与 DSH 实体的跨层保存仍见 [TODO](../TODO.md)。
+浏览器保持 lazy-CJS 和无构建分发，先 `$mount` Remote 描述，再通过 `remote.mbotManagement` 注入取得服务；Runtime 配置仍由 `configForms` 订阅。离开面板移除计时器/监听，并忽略已卸载表单的迟到回执；插件关闭/卸载释放槽位、Remote 描述和 Host 服务。Host 不导入 client。
 
 ## 验证
 
-`npm run test:gui-config` 使用 agent-browser、真实 tarball 与隔离 Web Host，覆盖创建/主 Session/配置编辑、双窗口冲突与草稿保留、环境覆盖、非法输入/恢复默认、断线重连、A/B 隔离、重启、开关和卸载。`MBOT_AGENT_BROWSER` 与 `AGENT_BROWSER_EXECUTABLE_PATH` 可指定已有 CLI/Chromium；浏览器状态保存在临时目录，无模型调用。核心和 Host 专项核对版本与 Git HEAD 独立、原始字节、无变化保存及提交失败回滚。
+P2 专项覆盖文件内容 CAS、相同 registry revision 的并发保存、环境覆盖与非法值、注释变化/无关 HEAD、Git 保存失败保留字节/index/有效值、owner-only、恢复待办拒绝、Host/浏览器 codec 一致性及多 provider 引用脱敏。真实原生 Agent 测试覆盖维护内模型选择与 flush、旧模型 CAS、非法模型、flush 失败保留事件、原 Session 的后续模型请求，以及忙碌时拒绝数据编辑。
 
-`npm test` 中的 Host 测试覆盖 owner 校验、过期/并发 revision、保存失败、初始化部分成功、只读缺失/归档/身份冲突诊断。原有绑定/退役/Runtime 测试继续核验共享生命周期。
+安装的 Web probe 直接调用固定 DSH `0.2.2-rc.5` 的 Settings/Credentials/LLM/Session 服务，验证数据配置 CAS、凭据只返回引用/掩码、原主 Session 模型事件与持久读取，不调用真实模型。具体执行结果记入 [RELEASE_NOTE](../RELEASE_NOTE.md)。
 
-`npm run test:gui-management` 使用隔离 DSH Web profile、真实 tarball 与 Chromium，检查创建/导入/去重、选择与会话绑定、修复、双窗口、刷新、断网重连、Host 重启、缺失数据诊断/失败后创建、注销、开关及卸载。无真实 API key，并检查管理未产生模型回合。环境准备见 [PLUGIN](../PLUGIN.md#浏览器验收)。此流程不代表 Runtime/模型/实体的跨层编辑已经交付。
+原有 `npm run test:gui-management` 使用隔离 Web profile、tarball 与 Chromium，覆盖创建/导入/选择/修复/双窗口/刷新/断网/重启/注销/开关/卸载。`npm run test:gui-config` 保留已交付的数据表单流程，使用 agent-browser、真实 tarball 和隔离 Web Host，核验创建/原主 Session/编辑/保存/恢复默认、双窗口配置 CAS/草稿保留、环境有效值、非法输入、重连、A/B 隔离、重启、开关和卸载。已脱敏保存值禁写掩码，仅可显式清除；表单只投递改动字段，后台刷新保留草稿。它不证明更广的多窗口 Runtime/Models 表单传播；这些流程继续由 `p2-gui` 验收。环境准备见 [PLUGIN](../PLUGIN.md#浏览器验收)。
+
+## 配置基线整合核验（2026-12-07）
+
+IssueQ 修复先核对分配 worktree 的 HEAD 为清单目标 `d13119860b41474df2257eb064a009b88d3819bf`，再合并维护基线 `e93a9da6699981b459fb7f6fbb757ed2bbee0ca3`；该基线包含已交付数据表单阶段 `5971497` 和已审查 SDK 核验。合并提交 `029a015` 保留数据表单、纯核心读取、独立 CLI/headless 和 `tests/gui-config.mjs`，将旧配置内容版本统一为 `config-v1`、管理请求统一为 descriptor v2 的 `expectedVersion`，没有接受缺版本或混用旧 `configVersion` 的请求。
+
+快照、显式读取与保存返回同一套 `configuration.fields`：保存值、有效值、来源、默认值及脱敏标记。数据表单保留显式恢复默认、改动字段投递、刷新保留草稿和旧版本拒绝；模型选择另用 `model-v1`，Runtime 继续使用官方 namespace revision。Bot/native/data 维护屏障、owner-only、未结算事务拒绝及原生 flush 失败保留事件沿用已有边界。Host 与浏览器 codec 同时拒绝未知配置字段、非法值类型及旧版本请求；核心内容版本算法只有一处。
+
+下列验证使用 Node 24.9.0；所有 Host/Runtime、恢复、安装与浏览器验证都经过主仓库 `validation.lock` 串行执行。纯核心和类型检查独立运行，无真实 DSH profile 或模型 key。
+
+| 验证 | 实际结果与证据 |
+|---|---|
+| 类型、语法、模块本地链接、diff | 通过 |
+| 纯核心配置专项 | 7/7；`/tmp/mbot-p2-config-repair-core.log` |
+| 管理/配置/原生模型专项 | 19/19；`/tmp/mbot-p2-config-repair-target.log`，含同 registry revision 并发 CAS、脱敏读写、原生模型选择、精确私人主 Session 切换说明及 flush 失败保留事件 |
+| 完整 `npm test` | Node 402 项：401 通过、1 真实模型跳过、0 失败；Bash 64/64；`/tmp/mbot-p2-config-repair-full.log` |
+| tarball/source/Git/Web tarball 安装 | 四类全部通过；`/tmp/mbot-p2-config-repair-install.log`、`/tmp/mbot-plugin-install.Tm5vYd`；Web probe 另确认真实 Settings/Credentials/LLM/Session、配置 CAS、凭据引用、原主 Session 模型事件及配置零模型调用 |
+| 既有 `gui-config` | 最终通过；`/tmp/mbot-p2-config-repair-gui8.log`、`/tmp/mbot-gui-config.0bpRsT/acceptance.json`；实际 `configuration-saved.png` 已检查 |
+
+最终 GUI 使用 agent-browser 0.26.0、现有 Chromium 1223 和隔离 Web tarball，实测创建 → 原主 Session → 编辑/保存/恢复默认、同 registry revision 的双窗口配置 CAS/草稿保留、环境有效值、非法输入、断线重连、A/B 数据隔离、Host 重启、开关和卸载。观察原生 Session 事件确认没有业务/模型回合；数据表单旁的模型引用投影也实际渲染。此结果限于保留的旧数据配置流程，更广的多窗口 Runtime/Models 编辑与传播继续由 `p2-gui` 验收。
+
+前七轮失败证据保留：日志 `/tmp/mbot-p2-config-repair-gui.log` 和 `gui2.log` 至 `gui7.log`；目录 `/tmp/mbot-gui-config.H8uMku`、`q98GmW`、`UUx7J4`、`yxV4QN`、`RPKSeO`、`tUM19t`、`j2Cg1t`（后六项同 `/tmp/mbot-gui-config.` 前缀）。原因涉及容器 Chromium 沙箱启动、英文引导控件、视口外按钮未点击、临时引用等待和卸载工具栏/确认按钮名称区别。夹具按完整可访问名称选择真实控件、显式滚动，再由 browser click/fill 执行；没有直接调用 UI handler 或伪造事件。按 agent-browser 文档设置隔离 Chromium 的容器启动参数，失败时保留浏览器错误/console 与页面快照。生产源码在这些夹具修正期间未变，最终通过后才记录 GUI 结果。
