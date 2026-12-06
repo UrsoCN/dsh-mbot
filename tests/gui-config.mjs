@@ -44,15 +44,28 @@ async function until(check, timeout = 20000) {
 const executable = process.env.MBOT_AGENT_BROWSER || 'agent-browser'
 const session = (await run(executable, ['session', 'id', '--scope', 'worktree', '--prefix', 'mbot-config'])).trim()
 async function browser(...args) {
+  if (['click', 'fill', 'select', 'check', 'uncheck'].includes(args[0]) && !args[1].startsWith('@')) {
+    await browser('wait', args[1])
+    await browser('scrollintoview', args[1])
+  }
   if (args[0] === 'find' && args[1] === 'role' && args.includes('--name')) {
     const index = args.indexOf('--name') + 1
     const names = { '插件': ['插件', 'Plugins'], '查看 MBot': ['查看 MBot', 'View MBot'],
       '启用 MBot': ['启用 MBot', 'Enable MBot'], '卸载 MBot': ['卸载 MBot', 'Uninstall MBot'], '卸载': ['卸载', 'Uninstall'] }[args[index]] ?? [args[index]]
-    const match = `element=>${JSON.stringify(names)}.includes(element.getAttribute('aria-label'))||${JSON.stringify(names)}.includes(element.textContent.trim())`
-    await browser('wait', '--fn', `Array.from(document.querySelectorAll('button,[role=switch]')).some(${match})`)
-    args[index] = await inspect(`(()=>{const element=Array.from(document.querySelectorAll('button,[role=switch]')).find(${match});return ${JSON.stringify(names)}.includes(element.getAttribute('aria-label'))?element.getAttribute('aria-label'):element.textContent.trim()})()`)
-    const selector = `[aria-label=${JSON.stringify(args[index])}]`
-    if (await inspect(`Boolean(document.querySelector(${JSON.stringify(selector)}))`)) await browser('scrollintoview', selector)
+    const controls = args[2] === 'switch' ? '[role=switch]' : 'button,[role=button]'
+    const match = `element=>${JSON.stringify(names)}.includes(element.getAttribute('aria-label')??element.textContent.trim())`
+    await browser('wait', '--fn', `Array.from(document.querySelectorAll(${JSON.stringify(controls)})).some(${match})`)
+    const control = await inspect(`(()=>{
+      const element=Array.from(document.querySelectorAll(${JSON.stringify(controls)})).find(${match});
+      const name=element.getAttribute('aria-label')??element.textContent.trim();
+      if(element.getAttribute('aria-label')) return {name,selector:'[aria-label='+JSON.stringify(name)+']'};
+      const path=[];let node=element;
+      while(node&&node!==document.body){path.unshift(node.localName+':nth-child('+(Array.from(node.parentElement.children).indexOf(node)+1)+')');node=node.parentElement}
+      return {name,selector:'body > '+path.join(' > ')}
+    })()`)
+    args[index] = control.name
+    if (args[3] === 'click') return browser('click', control.selector)
+
   }
   const answer = JSON.parse(await run(executable, ['--session', session, '--json', ...args]))
   assert.equal(answer.success, true, JSON.stringify(answer))
@@ -72,7 +85,7 @@ async function panel() {
       await browser('wait', '--fn', `!Array.from(document.querySelectorAll('button')).some(button=>button.textContent.trim()===${JSON.stringify(dismiss[1].name)}&&button.disabled)`)
       const fresh = await snapshot()
       const ready = Object.entries(fresh.refs ?? {}).find(([, ref]) => ref.role === 'button' && ref.name === dismiss[1].name)
-      if (ready) await browser('click', `@${ready[0]}`)
+      if (ready) await browser('find', 'role', 'button', 'click', '--name', ready[1].name, '--exact')
       return false
     }
     return inspect(`Array.from(document.querySelectorAll('button')).some(button=>{

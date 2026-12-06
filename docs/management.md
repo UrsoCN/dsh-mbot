@@ -75,5 +75,8 @@ IssueQ 修复先核对分配 worktree 的 HEAD 为清单目标 `d13119860b41474d
 | 管理/配置/原生模型专项 | 19/19；`/tmp/mbot-p2-config-repair-target.log`，含同 registry revision 并发 CAS、脱敏读写、原生模型选择、精确私人主 Session 切换说明及 flush 失败保留事件 |
 | 完整 `npm test` | Node 402 项：401 通过、1 真实模型跳过、0 失败；Bash 64/64；`/tmp/mbot-p2-config-repair-full.log` |
 | tarball/source/Git/Web tarball 安装 | 四类全部通过；`/tmp/mbot-p2-config-repair-install.log`、`/tmp/mbot-plugin-install.Tm5vYd`；Web probe 另确认真实 Settings/Credentials/LLM/Session、配置 CAS、凭据引用、原主 Session 模型事件及配置零模型调用 |
+| 既有 `gui-config` | 最终通过；`/tmp/mbot-p2-config-repair-gui8.log`、`/tmp/mbot-gui-config.0bpRsT/acceptance.json`；实际 `configuration-saved.png` 已检查 |
 
-GUI 前两轮失败分别发生于容器 Chromium 沙箱启动和英文 Preview Notice 引导页，产物保留 `/tmp/mbot-gui-config.H8uMku`、`/tmp/mbot-gui-config.q98GmW`，日志为 `/tmp/mbot-p2-config-repair-gui.log`、`/tmp/mbot-p2-config-repair-gui2.log`。随后按 agent-browser 文档设置隔离 Chromium 的容器启动参数，并使夹具同时识别中英文原生控件；不以这些失败计为页面流程通过。更广的多窗口 Runtime/Models GUI 传播继续由 `p2-gui` 验收。
+最终 GUI 使用 agent-browser 0.26.0、现有 Chromium 1223 和隔离 Web tarball，实测创建 → 原主 Session → 编辑/保存/恢复默认、同 registry revision 的双窗口配置 CAS/草稿保留、环境有效值、非法输入、断线重连、A/B 数据隔离、Host 重启、开关和卸载。观察原生 Session 事件确认没有业务/模型回合；数据表单旁的模型引用投影也实际渲染。此结果限于保留的旧数据配置流程，更广的多窗口 Runtime/Models 编辑与传播继续由 `p2-gui` 验收。
+
+前七轮失败证据保留：日志 `/tmp/mbot-p2-config-repair-gui.log` 和 `gui2.log` 至 `gui7.log`；目录 `/tmp/mbot-gui-config.H8uMku`、`q98GmW`、`UUx7J4`、`yxV4QN`、`RPKSeO`、`tUM19t`、`j2Cg1t`（后六项同 `/tmp/mbot-gui-config.` 前缀）。原因涉及容器 Chromium 沙箱启动、英文引导控件、视口外按钮未点击、临时引用等待和卸载工具栏/确认按钮名称区别。夹具按完整可访问名称选择真实控件、显式滚动，再由 browser click/fill 执行；没有直接调用 UI handler 或伪造事件。按 agent-browser 文档设置隔离 Chromium 的容器启动参数，失败时保留浏览器错误/console 与页面快照。生产源码在这些夹具修正期间未变，最终通过后才记录 GUI 结果。
