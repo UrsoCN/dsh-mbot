@@ -61,7 +61,7 @@ export async function verifyManagedCompactions(state, record, { open = false } =
   const selected = open ? slice.filter(event => !pending.some(start => event.data?.compactionId === start.data.compactionId)) : slice
   const meta = { run_id: record.lease.identity.runId, base_head: record.lease.snapshot.head,
     runtime: { bot_id: state.botId, session_id: state.agent.id, turn: record.turn, context: record.context,
-      ...(state.domainScope ? { conversation: state.domainScope, journal_schema_version: 6, compaction_policy_version: record.lease.compactionPolicyVersion } : {}) } }
+      ...(state.domainScope ? { conversation: state.domainScope, journal_contract: record.lease.journalContract, journal_schema_version: record.lease.journalContract ? 1 : 6, compaction_policy_version: record.lease.compactionPolicyVersion } : {}) } }
   const proofs = sealCompactionAudit(meta, selected) ?? []
   const trusted = new Map(state.compactionCatalog)
   const authorized = domainAuthority(state, log.events, record)
@@ -218,12 +218,7 @@ export async function runManualCompaction(runtime, agent, cell, options = {}) {
       const turnJournal = await readJournal(bot.workspacePath)
       if (turnJournal) throw new Error('Managed turn journal is pending; run /mbot recover before manual compact')
       const existing = await readMaintenanceJournal(bot.workspacePath)
-      if (existing && existing.record.kind !== 'compact') {
-        throw new Error(`Bot has an unfinished ${existing.record.kind} maintenance journal; recover it first`)
-      }
-      if (existing && await isMaintenanceOwnerLive(existing.record)) {
-        throw new Error('Another manual compaction owner is still active')
-      }
+      if (existing) throw new Error('Existing compact maintenance requires /mbot recover before new admission')
       const memoryCommit = gitSync(bot.workspacePath, ['rev-parse', 'HEAD']).trim()
       if (bot.defaultRole !== state.profile.role) throw new Error('Conversation maintenance role changed')
       const knowledge = readConversationKnowledge(bot.workspacePath, memoryCommit, state.profile)

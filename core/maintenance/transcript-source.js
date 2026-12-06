@@ -1,3 +1,4 @@
+import { validateCurrentAudit, isDomainTurn } from '../journal/contract.js'
 import { gitSync } from '../repo/index.js'
 
 const daily = /^transcripts\/(\d{4}-\d{2})-(\d{2})\/([^/]+\.md)$/u
@@ -59,10 +60,10 @@ export function transcriptVisibility(workspace, commit, path) {
   const read = (at, name) => JSON.parse(git(workspace, 'show', `${at}:${name.replace(/\.md$/u, '.meta.json')}`))
   const original = read(additions[0], originalPath), current = read(commit, path)
   const domain = meta => {
-    if (meta.runtime?.journal_schema_version !== undefined && ![1, 2, 3, 4, 5, 6].includes(meta.runtime.journal_schema_version)) {
+    if (meta.runtime?.journal_contract ? !validateCurrentAudit(meta) : meta.runtime?.journal_schema_version !== undefined && ![1, 2, 3, 4, 5, 6].includes(meta.runtime.journal_schema_version)) {
       throw new Error('Unknown transcript writer contract')
     }
-    return meta.runtime?.conversation !== undefined || [4, 5, 6].includes(meta.runtime?.journal_schema_version)
+    return meta.runtime?.conversation !== undefined || isDomainTurn(meta.runtime)
       || meta.runtime?.context?.snapshot?.schemaVersion === 2 || meta.runtime?.candidates !== undefined
   }
   if (original.run_id !== originalPath.split('/').at(-1).slice(0, -3) || current.run_id !== original.run_id) {

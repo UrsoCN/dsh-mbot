@@ -1,0 +1,54 @@
+# 统一持久 journal
+
+本模块以 core-handoff 的固定 source `1fb87582802b7bdf6a3782b9f8808810f3eba47d` 为输入。该 source 的独立 QA 已通过；本任务不将其待完成的 Integration 当作已交付。真实 SDK 使用安装的 DSH `0.2.2-rc.5`，未引入待 QA 的 host-primitives 补丁。代码更新沿用 drain 后真实 Host 重启，不恢复 ABI 原位升级。
+
+## 当前格式
+
+当前记录显式携带 `format: mbot-journal`、`schemaVersion: 1`、`journalContract` 和 `journalProof`。格式版本表示存储契约；能力由固定 `lifecycle`、`policy` 与该策略的完整 `proofs` 集合决定。未知组合、缺少证明集合或私自增加策略均拒绝。当前 reader 不把新记录转换为历史 wire。
+
+| lifecycle | policy | 证明边界 |
+|---|---|---|
+| data-turn | private-data | 原始输入、身份、双数据锁/Git inode、出生身份、Git 意图、outcome |
+| agent-turn | private-foreground | 数据证明、原生回合、已捕获 context/摘要、原生 flush |
+| agent-turn | private-workers | 前台证明及派生许可、连续子事件、原生 join/close、父回合单次提交 |
+| agent-turn | domain-readonly | 固定域 scope、知识内容版本、原生来源与域工具声明 |
+| agent-turn | domain-candidates | 域证明及本回合候选调用/脱敏/Git blob |
+| agent-turn | domain-compaction | 域候选证明及 policy 2 的已审计摘要来源/replacement |
+| maintenance | private-compact | 私人 Session、知识版本、原生 baseline、维护屏障与 flush |
+| maintenance | bot-sleep | 全域权限/cohort、原生/Git cutoff、Dreaming/可选 compact/checkpoint、sleeping |
+| maintenance | domain-dream | 域身份、阶段快照、候选消费、写集/报告/Git/原生完成证明 |
+| maintenance | domain-compact | 域知识与原生范围、阶段意图、replacement/报告/Git/flush |
+
+`runtimeOwnership` 保留精确的工具声明 ABI，用于校验已经捕获的原生执行范围；它不再选择当前 journal 存储版本。当前恢复使用 `current-lifecycle-v1` 和明确的 `captured-owner` / `recorded-writers` 权威来源，再按策略复核对应原生证明。没有 ownership 的 Agent 桥不能取得未知写者的冷恢复许可。
+
+## 生命周期与防降级
+
+turn 保留 `active → abandoned/committing → committed → 单次结算`。完整 header hash、不可变 ledger 身份 hash 和策略 hash 在 active-turn 发布之前写入私有 `journal-contract.json` 并 fsync。phase 和 actors 由各自阶段/Worker 证明核验，不能用重算身份 hash 代替原生闭合。当前私有现场位于 `<stateRoot>/journal-turns/<workspaceHash>/<runId>`；历史现场仍在 `turns/` 或旧 `/tmp/mbot-turn.*`，删除新字段无法通过历史目录校验。
+
+Host 取得当前 lease 后，使用官方 `appendPluginRecord` 先记录 `plugin:mbot/journal-contract`，然后捕获 context。该原生标记也覆盖 context 捕获失败的真实 blocked/cancelled 回合。Git runtime、原生标记和已捕获 snapshot 必须保持同一契约/证明；回复查询、checkpoint 与恢复均沿实际原生事件核验。标记是绑定证据之一，不能单独替代原生来源、Git、锁或 flush。纯数据桥没有原生 Agent，不伪造该标记。
+
+维护 journal 位于工作树外的 `maintenance/<workspaceHash>/current.json`。独立 `current.contract.json` 保存完整阶段记录：先封存阶段意图再发布 current；出版中断可恢复锚点中的精确记录。清理先 fsync 已结算标记，再删除 current 并 fsync，最后删除锚点，避免崩溃窗口变为新准入。各阶段保留原有私有快照、工作树 marker、持锁 Git、原生 flush 与已提交只补闭合的规则。
+
+已有未结算 journal 始终阻止新 turn/维护准入。旧维护只能由 `writeHistoricalMaintenanceRecovery` 在原版本上收尾，不升级旧现场。未知改动、证明缺失或写者未静止均保留现场并拒绝；Bash SDK 缺口和全进程扫描规则继续保留。
+
+## 冻结兼容对照
+
+| 历史格式 | 原能力 | 明确历史 reader |
+|---|---|---|
+| turn v1 | 早期私人/data outcome | core/history/turn-journal-v1-v6、turn-outcome-v1-v6 |
+| turn v2 | 前台完整 outcome | plugin/history/turn-recovery-v1-v6、turn-audit-v1-v6、turn-receipt-v1-v6 |
+| turn v3 | scoped Worker | 上述 reader 及 plugin/history/worker-journal-v3 |
+| turn v4 | 固定域只读 | 上述 reader，保留原 scope/context 来源 |
+| turn v5 | 域候选 | 上述 reader，保留 candidateVersion 与原始调用 |
+| turn v6 | 域活动摘要 | 上述 reader，保留 policy 2 和 replacement 来源 |
+| maintenance v1 | 私人 compact/早期 sleep | core/history/maintenance-journal-v1-v3 |
+| maintenance v2 | 独立域 Dreaming/compact | 同上，保留阶段快照和 Host 证明 |
+| maintenance v3 | 多域 sleep cohort | 同上，保留全部 cutoff/权限证明 |
+
+历史路径拒绝 current 标记，当前策略 selector 只在显式历史读取时解释旧版本。测试用固定 Git source 的真实旧 writer 产生历史记录，不删除当前 proof 来制造旧夹具。旧 v1 writer 固定于 `f82ad4ad6cedd495643f9f5739ebc75d8f0e0511`，v2–v6 固定于输入 source。对照测试包括原生/Git 恢复、域候选/摘要、维护及 drain/restart。
+
+## 验证记录
+
+2026-12-07 实施阶段：类型检查、纯核心策略/依赖检查、git diff --check 通过。定向真实 SDK 验收中，source drain/restart、旧私人 reader 对照、context 捕获失败闭合、旧活跃准入拒绝、域候选恢复以及历史仓库归档/GC 均通过。source 证据见运行日志 `/tmp/mbot-unified-focus3.log`，真实旧 PID 已退出，新 PID 保留同 Session、2 条 Inbox、旧 checkpoint/reply/摘要；重启模型调用为 0。
+
+定向回归仍发现历史域 reader 的版本选择错误（runtime.schemaVersion 与 journal_schema_version 混淆），已修正并等待最终回归。新增维护锚点/当前 proof 删除测试也待完整回归确认。最终 `npm test` 与 `npm run test:install` 正在 IssueQ validation.lock 排队；尚未宣称当前任务整体验收完成，也未取得当前 source/tarball 联合交付证据。所有 Host/Runtime、恢复 /proc、安装与浏览器验收均使用 IssueQ validation.lock 串行执行；类型检查可独立运行。不以合成模型夹具替代真实 SDK 或 source/tarball 的进程重启证据。

@@ -1,3 +1,4 @@
+import { hasCurrentContract, hasWorkers, isDomainTurn, hasCandidates, hasDomainCompaction, validateCurrentTurn } from '../core/journal/contract.js'
 import { resolveNativeAgent } from './dsh-adapter/sessions.js'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -44,7 +45,7 @@ export async function repairNativeReceipt(runtime, bot, options) {
       const workers = await runtime.workerLogs(events)
       try {
         const meta = JSON.parse(gitSync(bot.workspacePath, ['show', `${result.head}:${result.meta}`]))
-        const actors = meta.runtime?.journal_schema_version === 3 ? verifyWorkerAudit(meta.runtime.actors, workers,
+        const actors = hasWorkers(meta.runtime) ? verifyWorkerAudit(meta.runtime.actors, workers,
           { workspace: bot.workspacePath, sessionId: state.agent.id, runId: result.runId, memoryCommit: meta.base_head }) : undefined
         verifyRecoveryAudit(bot.workspacePath, { botId: bot.botId, sessionId: state.agent.id, turn: record.turn, writerScope: 'agent-runtime',
           messages: record.messages, ...(state.domainScope ? { conversation: state.domainScope } : {}) }, events, result, actors)
@@ -91,7 +92,7 @@ export async function recoverRuntime(runtime, bot, journal, options) {
     if (conversation) {
       validateDomainJournal(journal)
       if (!isDeepStrictEqual(journal.conversation, conversationViewScope(conversation))) throw new Error('Recovery journal changed its persistent domain ownership')
-    } else if (journal.conversation || [4, 5, 6].includes(journal.schemaVersion)) throw new Error('Domain recovery requires persistent conversation ownership')
+    } else if (journal.conversation || isDomainTurn(journal)) throw new Error('Domain recovery requires persistent conversation ownership')
     const agent = await awaited(options.signal, resolveNativeAgent(runtime.ctx, journal.sessionId))
     if (agent.id !== journal.sessionId || agent.session.header.cwd !== bot.workspacePath || agent.status !== 'idle') throw new Error('Native recovery Session ownership is not idle or does not match the Bot')
     const retired = runtime.ctx.mbot.registry().retiredBots.find(entry => entry.bot.botId === bot.botId)
@@ -102,8 +103,8 @@ export async function recoverRuntime(runtime, bot, journal, options) {
     const captured = journal.ownerPid === process.pid && journal.ownerStart === ownerStart
       && (journal.bootId === undefined || journal.bootId === bootId)
       && states.some(state => state.current?.lease?.identity.runId === journal.runId || state.failedAuditRunId === journal.runId)
-    if (journal.schemaVersion === 3) workerRecoveryContract(journal)
-    if (![4, 5, 6].includes(journal.schemaVersion) && !captured && journal.runtimeOwnership !== undefined) validateOwnership(journal.runtimeOwnership, journal.schemaVersion === 3)
+    if (hasWorkers(journal)) workerRecoveryContract(journal)
+    if (!isDomainTurn(journal) && !captured && journal.runtimeOwnership !== undefined) validateOwnership(journal.runtimeOwnership, hasWorkers(journal))
     options.signal?.throwIfAborted()
     if (runtime.closed || runtime.ctx.mbot.closed) throw new Error('MBot Runtime closed during recovery')
     await awaited(options.signal, runtime.ctx.sessions.flush(agent.session))
@@ -112,7 +113,7 @@ export async function recoverRuntime(runtime, bot, journal, options) {
     if ([1, 2].includes(journal.compactionPolicyVersion) || input.events.some(event => [compactInputType, compactOutputType].includes(event.type))) {
       const context = input.events.find(event => event.type === 'plugin:mbot/context-snapshot')
       const meta = { run_id: journal.runId, base_head: journal.baseHead, runtime: { bot_id: bot.botId, session_id: agent.id,
-        turn: journal.turn, context: context ? { snapshot: context.data } : undefined,
+        turn: journal.turn, ...(hasCurrentContract(journal) ? { journal_contract: journal.journalContract } : {}), context: context ? { snapshot: context.data } : undefined,
         ...(journal.conversation ? { conversation: journal.conversation, journal_schema_version: journal.schemaVersion,
           compaction_policy_version: journal.compactionPolicyVersion } : {}) } }
       const proofs = sealCompactionAudit(meta, input.events) ?? []
@@ -128,7 +129,7 @@ export async function recoverRuntime(runtime, bot, journal, options) {
       }
     }
     const workers = []
-    if (journal.schemaVersion === 3) {
+    if (hasWorkers(journal)) {
       for (const actor of journal.actors) {
         // Native creation owns rollback on cancellation. Never abandon a
         // resolving handle behind an observation-only Promise.race.
@@ -138,14 +139,16 @@ export async function recoverRuntime(runtime, bot, journal, options) {
       }
       input.actors = await workerRecoveryInput(journal, workers)
     }
-    const legacyEvidence = !captured && journal.runtimeOwnership === undefined ? readonlyLegacy(journal, input) : undefined
+    if (hasCurrentContract(journal) && !captured && journal.runtimeOwnership === undefined) throw new Error('Unowned current Agent turn needs its original captured owner; preserve the journal')
+    const legacyEvidence = !hasCurrentContract(journal) && !captured && journal.runtimeOwnership === undefined ? readonlyLegacy(journal, input) : undefined
     const start = input.events[0].seq, end = input.events.at(-1).seq
     directory = await mkdtemp('/tmp/mbot-runtime-recovery.')
     const proofFile = join(directory, 'proof.json')
     await writeFile(proofFile, JSON.stringify({ schemaVersion: 1, kind: 'runtime-quiescent', ownerPid: process.pid, ownerStart, bootId,
-      mode: journal.schemaVersion === 6 ? 'recorded-domain-compaction-v1' : journal.schemaVersion === 5 ? 'recorded-domain-candidates-v1' : journal.schemaVersion === 4 ? 'recorded-domain-v1' : journal.schemaVersion === 3 ? 'recorded-workers-v2' : captured ? 'captured-runtime' : legacyEvidence ? 'legacy-readonly' : 'recorded-foreground-v1',
+      mode: hasDomainCompaction(journal) ? 'recorded-domain-compaction-v1' : hasCandidates(journal) ? 'recorded-domain-candidates-v1' : isDomainTurn(journal) ? 'recorded-domain-v1' : hasWorkers(journal) ? 'recorded-workers-v2' : captured ? 'captured-runtime' : legacyEvidence ? 'legacy-readonly' : 'recorded-foreground-v1',
+      ...(hasCurrentContract(journal) ? { mode: 'current-lifecycle-v1', authority: captured ? 'captured-owner' : 'recorded-writers' } : {}),
       ...(captured ? { capturedRunId: journal.runId } : {}), ...(legacyEvidence ? { evidence: legacyEvidence } : {}),
-      journalHash: journalDigest(journal), ...(journal.schemaVersion === 3 ? { workers } : {}), log: { session: log.session, inheritedEventCount: log.inheritedEventCount,
+      journalHash: journalDigest(journal), ...(hasCurrentContract(journal) ? { journalContract: journal.journalContract } : {}), ...(hasWorkers(journal) ? { workers } : {}), log: { session: log.session, inheritedEventCount: log.inheritedEventCount,
         events: log.events.filter(event => event.seq >= start && event.seq <= end) }, input }), { mode: 0o600, flag: 'wx' })
     const result = await runtime.ctx.mbot.execute('mbot', ['recover'], { workspace: bot.workspacePath, signal: options.signal,
       recoveryOwner: { pid: process.pid, start: ownerStart, runtimeProof: proofFile } })

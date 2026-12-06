@@ -1,3 +1,4 @@
+import { hasCandidates } from '../journal/contract.js'
 import { requireMaintenanceEvidence } from './evidence.js'
 // Fixed-source Dreaming capture over an authenticated native/Git history port. No model, worktree mutation or cursor write.
 import { isDeepStrictEqual } from 'node:util'
@@ -66,7 +67,7 @@ export async function captureDomainDream(workspace, { scope: inputScope, role, l
   const candidates = []
   for (const audit of restored.audits) {
     const meta = audit.meta
-    if (![5, 6].includes(meta.runtime.journal_schema_version) || meta.outcome !== 'completed' || meta.success !== true) continue
+    if (!hasCandidates(meta.runtime) || meta.outcome !== 'completed' || meta.success !== true) continue
     if (meta.bot !== role) throw new Error('Domain Dreaming candidate role changed; migrate explicitly')
     if (!meta.runtime.candidates.count) continue
     // readContextEvidence already checked native dispatch, result, redactions,

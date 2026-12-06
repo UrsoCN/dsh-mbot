@@ -1,3 +1,4 @@
+import { selectTurnContract } from '../core/journal/contract.js'
 import { executeDomainData } from '../core/transaction/domain.js'
 import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
@@ -6,7 +7,7 @@ export { ActorLease } from './actor-lease.js'
 import { join } from 'node:path'
 import { redact, redactValue } from './redact.js'
 import { processStart } from './recovery.js'
-import { validateOwnership } from '../core/history/turn-journal-v1-v6.js'
+import { validateOwnership } from '../core/journal/ownership.js'
 import { freezeContext } from './context-state.js'
 import { validateDomainHeader, validateDomainJournal, validateDomainKnowledge, domainJournalVersion } from './domain-contract.js'
 import { safeRepoPathSync } from '../core/repo/index.js'
@@ -53,6 +54,8 @@ export class TurnLease {
     void child.done.then(() => { this.#transportEnded = true }, () => { this.#transportEnded = true })
     this.#finalizationTimeoutMs = finalizationTimeoutMs
     Object.defineProperty(this, 'identity', { value: Object.freeze({ ...identity, runId: ready.runId }) })
+    Object.defineProperty(this, 'journalContract', { value: freezeContext(ready.journalContract) })
+    Object.defineProperty(this, 'journalProof', { value: freezeContext(ready.journalProof) })
     Object.defineProperty(this, 'snapshot', { value: freezeContext(ready.snapshot) })
     Object.defineProperty(this, 'runtimeOwnership', { value: runtimeOwnership && Object.freeze({ ...runtimeOwnership, tools: Object.freeze([...runtimeOwnership.tools]),
       ...(runtimeOwnership.workerTools ? { workerTools: Object.freeze([...runtimeOwnership.workerTools]) } : {}) }) })
@@ -315,13 +318,14 @@ export async function openTurn(mbot, root, bot, options) {
     }
     const ready = JSON.parse(value)
     if (header.conversation) {
-      if (ready.journalSchemaVersion !== domainJournalVersion(header.runtimeOwnership)
+      if (!isDeepStrictEqual(ready.journalContract, selectTurnContract(header))
         || ready.snapshot?.candidateVersion !== header.runtimeOwnership.candidateVersion
         || !isDeepStrictEqual(ready.snapshot?.conversation, header.conversation)) throw new Error('Installed bridge cannot preserve domain ownership')
       validateDomainKnowledge(ready.snapshot.knowledge, bot.defaultRole)
     }
     if (header.compactionPolicyVersion !== undefined && ready.compactionPolicyVersion !== header.compactionPolicyVersion) throw new Error('Installed turn bridge cannot seal managed compaction')
-    if (header.runtimeOwnership?.schemaVersion === 2 && ready.journalSchemaVersion !== 3) throw new Error('Installed turn bridge cannot manage delegated actor permissions')
+    if (header.runtimeOwnership?.schemaVersion === 2 && !isDeepStrictEqual(ready.journalContract, selectTurnContract(header))) throw new Error('Installed turn bridge cannot manage delegated actor permissions')
+    if (!isDeepStrictEqual(ready.journalContract, selectTurnContract(header))) throw new Error('Installed bridge lacks the current journal contract')
     if (ready.kind !== 'ready' || !/^[a-f0-9]{64}$/u.test(ready.token) || ready.snapshot?.workspace !== bot.workspacePath
       || !Number.isSafeInteger(ready.expiresAt) || ready.expiresAt <= Date.now()) throw new Error('Invalid managed turn admission')
     if (mbot.writeProxy && !mbot.writeProxy.closed) {

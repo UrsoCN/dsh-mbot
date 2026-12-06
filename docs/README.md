@@ -34,6 +34,7 @@
 | [消息准入](message-admission.md) | 所有者身份/来源、原生 Inbox、去重与投递收据 |
 | [本地 IPC](host-ipc.md) | 终端 botctl、profile 私有端点、断连/归属与 drain |
 | [请求结果](request-replies.md) | 原生/Git/journal 联合核验及固定回复信封 |
+| [统一 journal](unified-journal.md) | 当前生命周期/策略/证明、旧 turn v1–v6 与维护 v1–v3 冻结兼容 |
 | [turn 事务](turn-transactions.md) | 基准/锁、lease/permit、guard 与数据恢复范围 |
 | [反馈与停止](runtime-feedback.md)、[outcome](turn-outcomes.md) | 控制/审计卡片、捕获回合停止、故障计数 |
 | [context checkpoint](context-checkpoints.md) | 知识版本/epoch、来源 cut、封存和发布 |

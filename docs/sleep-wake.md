@@ -1,5 +1,7 @@
 # 睡眠、唤醒与最小管理面板
 
+当前 journal 存储契约见 [统一 journal](unified-journal.md)。下文旧 v1–v6 / 维护 v1–v3 描述保留为冻结兼容依据；新写入以 lifecycle/policy/proofs 判别，旧未结算现场须先由原恢复路径收尾。
+
 当前基线 `0.2.0-rc.1`。本说明记录 R4 交付的受控 `sleep` / `wake` 维护闭环、只读 `overview` / `effectiveConfig` 视图与 DSH 最小管理面板。前置基础见 [持久恢复证据](durable-recovery.md)、[Runtime 架构与基线](runtime-architecture.md) 与 [自动与手动摘要](managed-compaction.md)。
 
 ## 1. 分阶段 Sleep 生命周期

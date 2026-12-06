@@ -1,5 +1,7 @@
 # 前台 Runtime 中断恢复
 
+当前 journal 存储契约见 [统一 journal](unified-journal.md)。下文旧 v1–v6 / 维护 v1–v3 描述保留为冻结兼容依据；新写入以 lifecycle/policy/proofs 判别，旧未结算现场须先由原恢复路径收尾。
+
 当前基线 `0.2.0-rc.1`。恢复受管理主 Session 与前台工具回合，并支持 [scoped botctl Worker v3](worker-recovery.md) 及 [compact](managed-compaction.md)/[sleep](sleep-wake.md) 维护中断。Worker 其他工具、PTC/后台或经 IPC 交接的写者，以及缺失原生日志的恢复仍待扩展。
 
 ## 使用

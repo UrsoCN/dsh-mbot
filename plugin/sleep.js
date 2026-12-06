@@ -106,7 +106,6 @@ export async function sleepBot(runtime, botId, options = {}) {
       }
       signal.throwIfAborted()
       await writeMaintenanceJournal(bot.workspacePath, {
-        schemaVersion: 3,
         kind: 'sleep',
         phase: skipDream ? 'post-dream' : 'dreaming',
         maintenanceId,
@@ -155,7 +154,6 @@ export async function sleepBot(runtime, botId, options = {}) {
     const postDreamHead = gitHead(bot.workspacePath)
     const afterKnowledge = readKnowledge(bot.workspacePath, postDreamHead, bot.defaultRole)
     await writeMaintenanceJournal(bot.workspacePath, {
-      schemaVersion: 3,
       kind: 'sleep',
       phase: 'checkpointing',
       maintenanceId,
@@ -202,7 +200,6 @@ export async function sleepBot(runtime, botId, options = {}) {
     // Stage 3: Publish durable sleeping state. The Bot stays blocked from business turns
     // until explicit wake(); native Inbox continues accepting new messages.
     await writeMaintenanceJournal(bot.workspacePath, {
-      schemaVersion: 3,
       kind: 'sleep',
       phase: 'sleeping',
       maintenanceId,

@@ -14,12 +14,14 @@ import { runManagedTurn, recoverManagedTurn } from '../core/transaction/turn-eng
 import { compactInputType, compactOutputType, sealCompactionAudit } from '../core/conversation/compaction.js'
 import { readKnowledge, sealContextAudit } from '../plugin/context-audit.js'
 import { candidatePath, readCandidateFile, sealDomainCandidates } from '../plugin/domain-candidates.js'
-import { domainJournalVersion, validateDomainHeader } from '../plugin/domain-contract.js'
+import { validateDomainHeader } from '../plugin/domain-contract.js'
 import { createManagedMeta } from '../plugin/dsh-adapter/turn-outcome.js'
 import { nativeReply } from '../plugin/native-reply.js'
 import { redactValue } from '../plugin/redact.js'
 import { redactionSpans } from '../plugin/reply-proof.js'
 
+import { hasCurrentContract, hasCandidates, selectTurnContract } from '../core/journal/contract.js'
+import { isDeepStrictEqual } from 'node:util'
 const root = fileURLToPath(new URL('../', import.meta.url))
 
 function execHelper(scriptRel, args, input) {
@@ -85,7 +87,7 @@ const hooks = {
 
   async domainCandidatePath(scratch, workspace) {
     const { journal: ledger } = readDomainTransaction(scratch, workspace)
-    if (![5, 6].includes(ledger.schemaVersion)) throw new Error('Readonly domain has no candidate path')
+    if (!hasCandidates(ledger)) throw new Error('Readonly domain has no candidate path')
     return candidatePath(ledger.conversation, ledger.runId)
   },
 
@@ -104,7 +106,7 @@ const hooks = {
     }
     if (header.conversation) {
       validateDomainHeader(header)
-      if (managedMeta.runtime.journal_schema_version !== domainJournalVersion(header.runtimeOwnership)) {
+      if (hasCurrentContract(turnLedger) ? !isDeepStrictEqual(managedMeta.runtime.journal_contract, selectTurnContract(header)) : managedMeta.runtime.journal_schema_version !== ({ 'domain-foreground': 4, 'domain-candidates': 5, 'domain-compaction': 6 })[header.runtimeOwnership.mode]) {
         throw new Error('Domain journal cannot be downgraded')
       }
       managedMeta.runtime.conversation = header.conversation
@@ -114,7 +116,7 @@ const hooks = {
     }
     const context = sealContextAudit(managedMeta, events, workspace)
     if (context) managedMeta.runtime.context = context
-    if ([5, 6].includes(managedMeta.runtime.journal_schema_version)) {
+    if (hasCandidates(managedMeta.runtime)) {
       const bytes = await readCandidateFile(workspace, candidatePath(header.conversation, managedMeta.run_id))
       managedMeta.runtime.candidates = sealDomainCandidates(managedMeta, events, bytes)
     }

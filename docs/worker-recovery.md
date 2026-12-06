@@ -1,5 +1,7 @@
 # Worker 回合恢复与运行时交接
 
+当前 journal 存储契约见 [统一 journal](unified-journal.md)。下文旧 v1–v6 / 维护 v1–v3 描述保留为冻结兼容依据；新写入以 lifecycle/policy/proofs 判别，旧未结算现场须先由原恢复路径收尾。
+
 当前基线 `0.2.0-rc.1`。本阶段扩展 [前台恢复](runtime-recovery.md)，支持 [原生 Worker](native-workers.md) 当前的 scoped botctl 契约：父 journal v3、runtimeOwnership v2、深度 1、最多两个并行 Worker。Bash/文件/PTC、跨系统写者、未知旧契约以及丢失原生日志的恢复仍须各自证明，不能套用本契约。
 
 ## 使用与原生写者

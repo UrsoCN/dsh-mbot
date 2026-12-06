@@ -1,3 +1,4 @@
+import { hasCurrentContract, hasWorkers, isDomainTurn, hasCandidates, hasDomainCompaction, validateCurrentTurn } from '../journal/contract.js'
 // In-process executor for managed turn and standalone botctl data operations.
 // Eliminates Node -> Bash -> Node subprocess ping-pong while preserving exact
 // lock, permit, domain scope, actor delegation, and redaction semantics.
@@ -65,7 +66,7 @@ export async function verifyPermit(workspace, permit, isMutation, env = process.
   if (!isDeepStrictEqual(ledger, saved)) throw new Error('managed permit identity changed')
 
   const validVersions = [1, 2, 3, 4, 5, 6]
-  if (!validVersions.includes(ledger.schemaVersion) || ledger.runId !== permit.runId) {
+  if (!(hasCurrentContract(ledger) ? validateCurrentTurn(ledger) : validVersions.includes(ledger.schemaVersion)) || ledger.runId !== permit.runId) {
     throw new Error('managed turn permit is stale or invalid')
   }
 
@@ -73,7 +74,7 @@ export async function verifyPermit(workspace, permit, isMutation, env = process.
   let actor = null
   if (ledger.token === permit.token) {
     role = ledger.role
-  } else if (ledger.schemaVersion === 3 && ledger.runtimeOwnership?.schemaVersion === 2
+  } else if (hasWorkers(ledger) && ledger.runtimeOwnership?.schemaVersion === 2
     && ledger.runtimeOwnership.mode === 'foreground-workers'
     && ledger.runtimeOwnership.workerDepth === 1 && ledger.runtimeOwnership.maxWorkers === 2) {
     const found = (ledger.actors ?? []).find(a => a.state === 'active' && a.token === permit.token)
@@ -86,7 +87,7 @@ export async function verifyPermit(workspace, permit, isMutation, env = process.
     throw new Error('managed turn permit is stale or invalid')
   }
 
-  if ([4, 5, 6].includes(ledger.schemaVersion)) {
+  if (isDomainTurn(ledger)) {
     if (allowDomain) return { inRun: true, runId: ledger.runId, role, actor: null, baseHead: ledger.baseHead, ledger, hasPermit: true, domain: true }
     throw new Error('DOMAIN_DELEGATE')
   }

@@ -1,8 +1,10 @@
+import { rejectCurrentInHistory } from '../journal/contract.js'
 // Frozen committed v1–v6 outcome reader; never synthesizes missing evidence.
 const versioned = version => [2, 3, 4, 5, 6].includes(version)
 
 /** Read old committed records without upgrading or synthesizing their evidence. */
 export function readManagedOutcome(meta, journalVersion) {
+  rejectCurrentInHistory(meta)
   if (![1, 2, 3, 4, 5, 6].includes(journalVersion)) throw new Error('Unsupported historical turn outcome version')
   if (typeof meta.success !== 'boolean') throw new Error('invalid success')
   if (versioned(journalVersion) && meta.runtime?.outcome_schema_version !== 1) throw new Error('versioned journal requires versioned outcome')

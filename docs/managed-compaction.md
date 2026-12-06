@@ -1,5 +1,7 @@
 # 受管理对话摘要
 
+当前 journal 存储契约见 [统一 journal](unified-journal.md)。下文旧 v1–v6 / 维护 v1–v3 描述保留为冻结兼容依据；新写入以 lifecycle/policy/proofs 判别，旧未结算现场须先由原恢复路径收尾。
+
 当前基线 `0.2.0-rc.1`。本模块接管 DSH 原生自动/手动 compaction 的摘要策略，与 [turn checkpoint](context-checkpoints.md) 一起审计和恢复；普通 turn 旧摘要退役、手动维护与 [sleep/wake](sleep-wake.md) 已交付。目标契约见 [Session Runtime](session-runtime.md)。
 
 ## 接口与归属
