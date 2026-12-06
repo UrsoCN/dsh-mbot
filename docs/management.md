@@ -59,3 +59,21 @@ P2 专项覆盖文件内容 CAS、相同 registry revision 的并发保存、环
 安装的 Web probe 直接调用固定 DSH `0.2.2-rc.5` 的 Settings/Credentials/LLM/Session 服务，验证数据配置 CAS、凭据只返回引用/掩码、原主 Session 模型事件与持久读取，不调用真实模型。具体执行结果记入 [RELEASE_NOTE](../RELEASE_NOTE.md)。
 
 原有 `npm run test:gui-management` 使用隔离 Web profile、tarball 与 Chromium，覆盖创建/导入/选择/修复/双窗口/刷新/断网/重启/注销/开关/卸载。`npm run test:gui-config` 保留已交付的数据表单流程，使用 agent-browser、真实 tarball 和隔离 Web Host，核验创建/原主 Session/编辑/保存/恢复默认、双窗口配置 CAS/草稿保留、环境有效值、非法输入、重连、A/B 隔离、重启、开关和卸载。已脱敏保存值禁写掩码，仅可显式清除；表单只投递改动字段，后台刷新保留草稿。它不证明更广的多窗口 Runtime/Models 表单传播；这些流程继续由 `p2-gui` 验收。环境准备见 [PLUGIN](../PLUGIN.md#浏览器验收)。
+
+## 配置基线整合核验（2026-12-07）
+
+IssueQ 修复先核对分配 worktree 的 HEAD 为清单目标 `d13119860b41474df2257eb064a009b88d3819bf`，再合并维护基线 `e93a9da6699981b459fb7f6fbb757ed2bbee0ca3`；该基线包含已交付数据表单阶段 `5971497` 和已审查 SDK 核验。合并提交 `029a015` 保留数据表单、纯核心读取、独立 CLI/headless 和 `tests/gui-config.mjs`，将旧配置内容版本统一为 `config-v1`、管理请求统一为 descriptor v2 的 `expectedVersion`，没有接受缺版本或混用旧 `configVersion` 的请求。
+
+快照、显式读取与保存返回同一套 `configuration.fields`：保存值、有效值、来源、默认值及脱敏标记。数据表单保留显式恢复默认、改动字段投递、刷新保留草稿和旧版本拒绝；模型选择另用 `model-v1`，Runtime 继续使用官方 namespace revision。Bot/native/data 维护屏障、owner-only、未结算事务拒绝及原生 flush 失败保留事件沿用已有边界。Host 与浏览器 codec 同时拒绝未知配置字段、非法值类型及旧版本请求；核心内容版本算法只有一处。
+
+下列验证使用 Node 24.9.0；所有 Host/Runtime、恢复、安装与浏览器验证都经过主仓库 `validation.lock` 串行执行。纯核心和类型检查独立运行，无真实 DSH profile 或模型 key。
+
+| 验证 | 实际结果与证据 |
+|---|---|
+| 类型、语法、模块本地链接、diff | 通过 |
+| 纯核心配置专项 | 7/7；`/tmp/mbot-p2-config-repair-core.log` |
+| 管理/配置/原生模型专项 | 19/19；`/tmp/mbot-p2-config-repair-target.log`，含同 registry revision 并发 CAS、脱敏读写、原生模型选择、精确私人主 Session 切换说明及 flush 失败保留事件 |
+| 完整 `npm test` | Node 402 项：401 通过、1 真实模型跳过、0 失败；Bash 64/64；`/tmp/mbot-p2-config-repair-full.log` |
+| tarball/source/Git/Web tarball 安装 | 四类全部通过；`/tmp/mbot-p2-config-repair-install.log`、`/tmp/mbot-plugin-install.Tm5vYd`；Web probe 另确认真实 Settings/Credentials/LLM/Session、配置 CAS、凭据引用、原主 Session 模型事件及配置零模型调用 |
+
+GUI 前两轮失败分别发生于容器 Chromium 沙箱启动和英文 Preview Notice 引导页，产物保留 `/tmp/mbot-gui-config.H8uMku`、`/tmp/mbot-gui-config.q98GmW`，日志为 `/tmp/mbot-p2-config-repair-gui.log`、`/tmp/mbot-p2-config-repair-gui2.log`。随后按 agent-browser 文档设置隔离 Chromium 的容器启动参数，并使夹具同时识别中英文原生控件；不以这些失败计为页面流程通过。更广的多窗口 Runtime/Models GUI 传播继续由 `p2-gui` 验收。
