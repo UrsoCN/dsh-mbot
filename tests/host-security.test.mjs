@@ -3,9 +3,12 @@ import assert from 'node:assert/strict'
 import { readFile, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { here, pins, patch, sha256, json, privateTmpPath, installedPackagePaths } from '../ops/host-security/common.mjs'
+import { here, pins, patch, sha256, json, privateTmpPath, installedPackagePaths, files, advisoryRange } from '../ops/host-security/common.mjs'
 
 test('security layer pins the entire actual Host closure, changes only reviewed dependencies, and removes every old undici', async () => {
+  assert.equal(advisoryRange('>= 6.7.0 < 6.28.1; 7.0.0 < 7.29.1; 8.0.0 < 8.10.2'),
+    '>= 6.7.0 < 6.28.1 || >=7.0.0 < 7.29.1 || >=8.0.0 < 8.10.2')
+  assert.equal(advisoryRange('=< 5.8.1'), '<= 5.8.1')
   const original = await json(join(here, 'original-package-lock.json'))
   const fixed = await json(join(here, 'package-lock.json'))
   const manifest = await json(join(here, 'package.json'))
@@ -72,6 +75,12 @@ test('installed package inventory includes unexpected nested dependencies and re
     await writeFile(join(root, path, 'package.json'), '{}')
   }
   assert.deepEqual(await installedPackagePaths(join(root, 'node_modules')), ['node_modules/host', 'node_modules/host/node_modules/undici'])
+  await mkdir(join(root, 'node_modules/host/dist/node_modules/vendor'), { recursive: true })
+  await writeFile(join(root, 'node_modules/host/dist/node_modules/vendor/index.js'), 'vendored byte')
+  assert.ok((await files(join(root, 'node_modules/host')))['dist/node_modules/vendor/index.js'], 'Hash bundled dependency bytes too')
+  await rm(join(root, 'node_modules/host/node_modules/undici/package.json'))
+  await assert.rejects(installedPackagePaths(join(root, 'node_modules')), { code: 'ENOENT' })
+  await writeFile(join(root, 'node_modules/host/node_modules/undici/package.json'), '{}')
   await symlink(join(root, 'node_modules/host'), join(root, 'node_modules/foreign'))
   await assert.rejects(installedPackagePaths(join(root, 'node_modules')), /Unexpected node_modules entry/u)
 })

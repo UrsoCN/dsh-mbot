@@ -35,7 +35,7 @@ export async function privateTmpPath(path) {
 export async function files(root, prefix = '') {
   const result = {}
   for (const entry of (await readdir(root, { withFileTypes: true })).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
-    if (entry.name === 'node_modules') continue
+    if (!prefix && entry.name === 'node_modules') continue
     const relative = prefix + entry.name
     const path = join(root, entry.name)
     if (entry.isDirectory()) Object.assign(result, await files(path, relative + '/'))
@@ -61,11 +61,24 @@ export async function installedPackagePaths(directory, base = 'node_modules') {
   async function inspect(path, relative) {
     await readFile(join(path, 'package.json'))
     const paths = [relative]
-    try { paths.push(...await installedPackagePaths(join(path, 'node_modules'), relative + '/node_modules')) }
+    let nested
+    try { nested = await lstat(join(path, 'node_modules')) }
     catch (error) { if (error.code !== 'ENOENT') throw error }
+    if (nested) {
+      assert.ok(nested.isDirectory() && !nested.isSymbolicLink(), 'Nested node_modules must be a real directory')
+      paths.push(...await installedPackagePaths(join(path, 'node_modules'), relative + '/node_modules'))
+    }
     return paths
   }
   return found.sort()
+}
+export function advisoryRange(raw) {
+  // GitHub's undici snapshot includes semicolon-separated major-version arms
+  // whose later lower bounds omit the >= token. Preserve the raw source in pins.
+  return raw.split(';').map(arm => {
+    const range = arm.trim().replaceAll(',', ' ').replace(/^=</u, '<=')
+    return /^\d+\.\d+\.\d+\s+</u.test(range) ? '>=' + range : range
+  }).join(' || ')
 }
 export async function verifyHost(prefix, maintained) {
   const lock = await json(join(prefix, 'package-lock.json'))
@@ -113,8 +126,12 @@ export async function verifyHost(prefix, maintained) {
   }
   assert.deepEqual(await installedPackagePaths(join(prefix, 'node_modules')), packages.map(p => p.path).sort(),
     'Unexpected installed package outside the complete pinned Host closure')
+  for (const advisory of pins.advisories) for (const v of advisory.vulnerabilities) {
+    if (v.package.name === 'undici') assert.ok(semver.validRange(advisoryRange(v.vulnerable_version_range)),
+      `Unparseable official advisory range: ${advisory.id}`)
+  }
   const affected = pins.advisories.filter(a => a.vulnerabilities.some(v => v.package.name === 'undici'
-    && semver.satisfies(target, v.vulnerable_version_range.replaceAll(',', ' '))))
+    && semver.satisfies(target, advisoryRange(v.vulnerable_version_range))))
   if (maintained) assert.equal(affected.length, 0, 'Pinned undici is affected by the dated official advisory snapshot')
   return { host: host.version, node: process.version, undici: target, hostPackage: hostFile, proxyFile, undiciFile,
     advisoryDate: pins.checkDate, affected: affected.map(a => a.id), packages }

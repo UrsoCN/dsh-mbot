@@ -1,12 +1,15 @@
 // Run UNDER the repository validation flock. Temporarily changes only this
 // worktree's ignored node_modules symlink; the shared dependency tree is read-only.
 import assert from 'node:assert/strict'
-import { lstat, readlink, unlink, symlink, mkdir, mkdtemp, writeFile, readFile, realpath } from 'node:fs/promises'
+import { lstat, readlink, unlink, symlink, mkdtemp, writeFile, realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { spawn } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { verifyPreparedHost, isolatedEnv } from '../ops/host-security/common.mjs'
+// Runtime permission tests deliberately create unsafe paths. Keep their normal
+// umask; this runner's logs/profile remain under its private mkdtemp root.
+process.umask(0o022)
 const [flag, supplied, mode] = process.argv.slice(2)
 assert.equal(flag, '--prefix', 'Usage: node tests/host-security-validation.mjs --prefix /tmp/<prepared>/maintained regression|install')
 assert.ok(['regression', 'install'].includes(mode))
@@ -24,8 +27,8 @@ assert.notEqual(await realpath(oldAbsolute), await realpath(hostModules), 'Suppl
 const env = isolatedEnv(root)
 env.NODE_OPTIONS = '--import ' + JSON.stringify(join(prefix, 'fetch-preload.mjs'))
 env.PATH = `${dirname(process.execPath)}:${join(prefix, 'bin')}:${join(hostModules, '.bin')}:${join(oldAbsolute, '.bin')}:${process.env.PATH || '/usr/bin:/bin'}`
-const npm = createRequire(join(oldAbsolute, 'typescript/package.json')) // Verify the compiler is actually present before replacing the link.
-assert.ok(npm.resolve('typescript'))
+const compilerRequire = createRequire(join(oldAbsolute, 'typescript/package.json')) // Verify the compiler is actually present before replacing the link.
+assert.ok(compilerRequire.resolve('typescript'))
 let npmCommand
 for (const directory of (process.env.PATH || '/usr/bin:/bin').split(':')) {
   try { npmCommand = await realpath(join(directory, 'npm')); break } catch {}

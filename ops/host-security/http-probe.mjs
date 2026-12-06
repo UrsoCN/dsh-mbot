@@ -46,8 +46,12 @@ export function apply(ctx, config) {
     await disposeDirect()
     assert.equal(proxy.proxyRouteFor(new URL(config.http)).proxied, true)
     // Invalid certificate names MUST remain rejected after the dependency edit.
-    await assert.rejects(fetch(config.badTls, { signal: AbortSignal.timeout(5000) }), error =>
-      error.cause?.code === 'ERR_TLS_CERT_ALTNAME_INVALID')
+    await assert.rejects(fetch(config.badTls, { signal: AbortSignal.timeout(5000) }), error => {
+      for (let current = error, depth = 0; current && depth < 5; current = current.cause, depth++) {
+        if (current.code === 'ERR_TLS_CERT_ALTNAME_INVALID') return true
+      }
+      return false
+    })
     const diagnostics = []
     const disposeUnsupported = await proxy.installProxyFromEnvironment(lookup({ HTTPS_PROXY: 'socks5://fixture.invalid:1' }), m => diagnostics.push(m))
     assert.equal(proxy.proxyRouteFor(new URL(config.https)).proxied, false)

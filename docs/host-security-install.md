@@ -71,4 +71,10 @@ flock /home/u/code/open_source/dsh-mbot/.issueq/validation.lock \
 
 ## 当前验收记录
 
-固定来源与完整锁核验通过；纯测试 5/5 通过（全依赖 pin、已有目录/软链/越界拒绝、跨 umask 确定性打包、未知 nested 包与 SDK launcher 篡改拒绝）。实际隔离安装、HTTP/SDK 及完整 MBot 回归/安装正在执行，结果将在后续验收提交补齐。本记录不开放额外 conversation，也不声明生产部署或真实 IM 验证完成。
+固定来源、完整锁、实际隔离安装及两套安装字节比较通过；677 个当前 Linux x64 平台包的版本/integrity/文件 hash 封存于 `/tmp/mbot-maintained-host-security-20261207-final-v2/preparation.json`，未知包及 bundled 字节也复核。原版对照使用 8.11.2，受维护 Host 使用 8.14.1，所列官方公告适用数分别为 24 / 0。纯测试 5/5、Node 24.9 类型、模块链接和 npm pack 文件清单通过。
+
+真实 Host HTTP 检查及 Node 24.9 原生 SDK 矩阵通过。实际启动器证实 Web APIs 来自 8.14.1，HTTP 使用 forward proxy、HTTPS 使用 CONNECT；NO_PROXY/loopback、凭据剥离、TLS 名称拒绝、dispatcher/子进程环境/释放通过。SDK 仍是原官方 rc.5 字节，warm maintenance 与崩溃后原 Inbox 保留通过；原生暂停/cold wake/每域贡献者缺口未改变，不开放额外 conversation。
+
+首轮完整 Node 回归 398 项中 396 通过、1 失败、1 个真实模型用例跳过。失败是验证器全局 `umask 077` 改变了刻意不安全的 IPC 权限夹具；验证器恢复普通测试权限语义，生产 IPC 和恢复检查不变，正在重跑完整回归。四种安装及 Node 24.22 HTTP/SDK 矩阵随后执行，未完成前不作完整兼容声明。
+
+固定来源、官方 Node 二进制 SHA-256、实际结果路径/hash 和当前状态见 [验收证据](host-security-evidence.json)。失败产物均保留，没有移除原生日志、写者、锁、Git 或恢复证明来放行。当前仅准备隔离安装，尚未独立 QA、远端 ARM64/真实 IM 或生产部署；部署仍交主代理审查。
