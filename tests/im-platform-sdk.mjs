@@ -149,11 +149,16 @@ try {
   qq = makeQq(coldQqStore); await qq.initialize(); assert.equal(sdkBot.middlewares.length, 0); assert.equal(qqRuntime.status.harnessReachable, false); await qq.close();
   const unit = spawnSync(process.execPath, ['--test', 'tests/im-platform.test.js'], { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8' });
   assert.equal(unit.status, 0, unit.stdout + unit.stderr);
+  const lifecycle = spawnSync(process.execPath, ['--test', '--test-concurrency=1', 'tests/im-platform-lifecycle.mjs'], {
+    cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8', timeout: 60_000,
+    env: { ...process.env, MBOT_IM_PACKAGE_ROOT: source },
+  });
+  assert.equal(lifecycle.status, 0, lifecycle.stdout + lifecycle.stderr);
   const report = { passed: true, upstreamIntegrity: result.upstreamIntegrity, artifactSha256: result.sha256,
     hostBundleSha256: result.hostBundleSha256, sdk: '@tencent-connect/qqbot-nodejs@1.0.4',
     telegram: { capture: true, cursorAfterAccepted: true, fixedReply: true, coldMode: true, sends: 1 },
     qq: { officialDispatcherAndSdk: true, unmodifiedRaw: true, passiveReply: true, coldMode: true, sends: 1 },
-    liveAccountConnected: false, externalMessagesSent: false, unitTests: 9 };
+    liveAccountConnected: false, externalMessagesSent: false, unitTests: 9, lifecycleTests: 13 };
   await writeFile(join(root, 'report.json'), JSON.stringify(report, null, 2) + '\n');
   console.log(JSON.stringify({ ...report, evidence: join(root, 'report.json') }));
 } catch (error) { console.error('IM SDK evidence retained at ' + root); throw error; }

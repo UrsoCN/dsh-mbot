@@ -21,15 +21,15 @@
     },
     "src/channels/shared/token-bot-controller.mjs": {
       "before": "db6c506cbbd634c5ac9fc44ea1c0f40680866b2e5f6b8981f73216a903ab0f6f",
-      "after": "79105126b66692ebaa953d90d52aa6be64075b562b7ce608b9196cc7adcd2c83"
+      "after": "dd26cc254753fba6784a0265fd9026f76f46121725119ad765df40b73292506b"
     },
     "src/channels/telegram/config-store.mjs": {
       "before": "12268f7c81065e362d6af9784a8ae188f543c4b44db9dd80635e8c97b90b99d5",
-      "after": "dca27e37aae8a45b613a20d93ed141ed61b9e279f08a98d5f6420de92fff343d"
+      "after": "c73c6e804e19c346e31dcb5772f2206d945bcd66f78274217998637284f54736"
     },
     "src/channels/qq/config-store.mjs": {
       "before": "77189bb732b3048a0bc191822e13aba1a612f40669854c89bc92273b31a9951d",
-      "after": "69e9a2521ceed0182bd5bcf1c5935c40cbb367e27eebc77e499554a581c71145"
+      "after": "6d41862faed85059dbae7e2b2af9b15423f8f50fdf6c22146a2e4e0b717bf85c"
     },
     "src/channels/telegram/telegram-runtime.mjs": {
       "before": "aa364feb3e8217bb1b2d80d725f5036d8bc6748f96248f3ac6cfbf6da9bd0ee3",
@@ -45,7 +45,7 @@
     },
     "src/channels/qq/qq-controller.mjs": {
       "before": "d6bd9a1126d6acf859a63b3845e27c1e84260d4abc255e9247d19d1d22e28c49",
-      "after": "bcb4e43c17656315799f205e12290bb652e098597a7a8de65bb875835524f26d"
+      "after": "ff90c9b3af1e6b005e67c937234dbb332f9ea2b286ad8887d938835cacba8ba2"
     },
     "plugin-src/host/channels/shared/production.mjs": {
       "before": "855dad5da4ad4437d464ef18ba487c7c3c3c0b7f862b9209368b35ba2e9a364f",
@@ -54,6 +54,10 @@
     "plugin-src/host/channels/qq/production.mjs": {
       "before": "615f0a4ea124034f22ce8a2c3015d9b15a47eddd86f5c442f9bf9c0507d04953",
       "after": "063628382c40818fff4248fa63f5ab0c456b3a913c277de2b48d267fafee4ecd"
+    },
+    "src/channels/shared/token-config-store.mjs": {
+      "before": "7592e40427b36bb537adfca15130ac8151bb05bf6deb88a1edd2f1fa5a8c3479",
+      "after": "9741cf90aa6eca848ced939df18b683e3fdd9394ce73d033a46e09ade6816e44"
     }
   },
   "addedFiles": {
@@ -66,8 +70,8 @@
       "sha256": "a400076c145104a5643b3ee2b33fd290fd740c94bd5618d1f6a5ed16cc922657"
     }
   },
-  "patchSha256": "eb4fc231d2372a07b15a82641cd29d34d274c3680a2c8737c7bc8d236567b6a8",
-  "hostBundleSha256": "394ee2cb065626c9a77490bbbd5cebbd9eab72477222fbcbbee3e3748d0bbeeb",
+  "patchSha256": "72d16aabf02fba6e65a21c6b7edeee7257116b1944a1efc24b35483934f549ad",
+  "hostBundleSha256": "37beb8ba5a931e6822f1fe6facf29454b940505f5f8bfb25152959b8b6b26205",
   "qqSdkSourceSha256": {
     "dist/QQBot.js": "0ee621d964824a41690827936f86b383e51e603dc19aa9e5a9492f77ca44a7d6",
     "dist/protocol/gateway/event-dispatcher.js": "7b18bc844d26ac2326a528989c7cf47c40acbe31bce9584a4ded41a148738a89",
