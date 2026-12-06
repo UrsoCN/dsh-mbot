@@ -67,7 +67,7 @@ Git 归档不加载或复制源 config/hooks，不启用源 include、fsmonitor�
 
 原始 SQLite、Markdown 和历史 Git 对象可能继承旧敏感内容；它们仅保存在 Git 外 `0700/0600` 私有归档，不连接 remote、不打包、不进入模型上下文或输出日志。`.env` 和常见凭据文件本身仍只留在原备份。显式进入新数据 Git 的 Markdown 会使用源凭据文件中解析的值及常见 key/Bearer/私钥/URL 模式脱敏，绝不执行配置。凭据排除与收集共用同一文件规则：`.env*`、credentials/secrets/token/password/cookie/private-key、api-keys/keychain/keystore、config/auth/oauth、常见私钥与凭据配置均须安全解析或拒绝；命名的 Git 元数据文件同样检查，普通历史对象仍只作为私人归档。
 
-固定凭据策略为 `credentialPolicyVersion: 2`，随 plan 的完整框架 hash 冻结。支持 UTF-8 dotenv 的字面赋值、严格 JSON（拒绝重复键/非有限数字）、YAML 的缩进映射/序列、JSON flow 值、引号/普通标量和确定的 literal/folded block，以及完整 PEM 私钥文本。YAML tag、alias、merge、复杂 flow/折行与其他未支持语法拒绝；未知格式（包括命中排除规则的代码文件）、非文本/控制字节、超过 4 MiB、格式错误、过深结构和不能安全处理的短/非字符串凭据均返回固定错误码，不静默跳过。空配置、空字符串、null/布尔配置不生成凭据。字符串 `"null"`/`"false"` 仍按真实字符串处理。秘密字段向嵌套映射/列表传播；独立凭据 store 的普通字段名也不能隐藏值。
+固定凭据策略为 `credentialPolicyVersion: 2`，随 plan 的完整框架 hash 冻结。支持 UTF-8 dotenv 的字面赋值、严格 JSON（拒绝重复键/非有限数字）、YAML 的缩进映射/序列、JSON flow 值、引号/普通标量和确定的 literal/folded block，以及完整 Base64 PEM 私钥文本（额外加密 header 等未支持格式拒绝）。YAML tag、alias、merge、复杂 flow/折行与其他未支持语法拒绝；未知格式（包括命中排除规则的代码文件）、非文本/控制字节、超过 4 MiB、格式错误、过深结构和不能安全处理的短/非字符串凭据均返回固定错误码，不静默跳过。空配置、空字符串、null/布尔配置不生成凭据。字符串 `"null"`/`"false"` 仍按真实字符串处理。秘密字段向嵌套映射/列表传播；独立凭据 store 的普通字段名也不能隐藏值。
 
 `plan` 在创建输出前检查每个凭据来源，`apply` 在任何新数据 Git 创建前重新检查全部身份；每份 payload 和初始化模板都在 Node 初始化/提交前检查。源文件通过 no-follow 打开，并核对读前/读后身份、大小和固定源 SHA。`verify` 按同一冻结规则重推文档并检查实际工作树和全部可达 Git blob，包含初始化提交。规则/工具变化需要新目录重新计划，不能改旧 receipt hash 或用新核心重封旧证明。旧 wikilink 转为普通文本，源指令明确标为参考。私有归档不能作为公开发布材料。
 
@@ -124,8 +124,22 @@ IssueQ 续跑从 `polaris-migration-20261206T180600Z` 检查点恢复本模块�
 
 Repair 输入绑定 `RUN-8ffff9ef / polaris-migration / QA-487600cc`，基准 HEAD `ef72ea8c1216dbb1e63ff71acb97a62c9d46e031`；只修复 `HERMES-CREDENTIAL-COLLECTOR-GAP`，没有合入 QA 文档提交 `e751e3d`。原 QA 用合成 `credentials.json` 复现：文件虽被排除，值仍进入 SOUL/wiki Git。上述策略使这类来源和嵌套 store 参与脱敏，未知解析明确阻止 plan/apply；Git 写前检查与实际 blob 回归覆盖该缺口。
 
-首轮增强只读扫描确认真实源中有凭据值命中，未输出值或正文。旧 v3 的原框架/plan/receipt/源清单与结果 SHA/私有权限保持一致；对已成功解析的值，实际工作树和可达新 Git blob 没有命中。但两个身份均存在命中凭据排除规则的未知格式及不支持的 YAML，完整新规则无法通过，**旧 v3 不再作为可部署候选**。此前来源/SQLite/Git/60 案例验收是历史证据，不能覆盖这项失败。
+最终冻结版本的增强只读扫描确认真实源中有凭据值命中，未输出值或正文。旧 v3 的原框架/plan/receipt/源清单与结果 SHA/私有权限保持一致；对已成功解析的值，实际工作树和可达新 Git blob 没有命中。但两个身份均存在命中凭据排除规则的未知格式及不支持的 YAML，完整新规则无法通过，**旧 v3 不再作为可部署候选**。此前来源/SQLite/Git/60 案例验收是历史证据，不能覆盖这项失败。
 
 新框架只放在另一个明确的私人设备目录，先核验完整框架与工具 hash，再从原封存 plan 的确切 spec/source 试建新 v4；plan 返回 `CREDENTIAL_SOURCE_UNSUPPORTED_FORMAT`，尚未生成转换目录、数据 Git 或新 receipt。没有重跑/覆盖旧 v3 apply，没有改写旧框架/core、原 plan/receipt 或备份文件。不能声称真实 v4 的 SQLite/Git/权限/60 案例和新 tracked 凭据排除已经验收。
 
 剩余执行顺序：由 Supervisor 独立 re-QA 此修复；再对扫描拒绝的确切来源准备固定、仅当数据的解析规则或经独立认证的离线数据导出，保留全部原来源与字节。所有来源通过后，以另一个全新私人目录冻结最终框架并重新 plan/apply，核验原压缩包及逐文件 SHA、SQLite 全表内容、旧 Git/新 Git/私有权限、60 条真实原文与权限期望、实际工作树/可达 blob 和重复 verify。未闭合前不激活真实 Host/Bot，不将原文匹配当作模型质量或 native Session/Inbox/checkpoint 证明。
+
+
+最终复验记录：源码与包内各 **25/25** 通过，Node **24.9.0**；QA 原 `/tmp/qa-polaris-credential-probe.py` 在源码与包内均返回 `created/verified`，合成凭据未进入任何 tracked 文件。回归另检查真实可达 Git blob（含已从当前工作树删除的旧凭据 blob）、原始归档字节、嵌套 JSON/YAML、PEM 裸编码正文、空配置/预算计数、解析拒绝、写前 payload/模板碰撞和重复 verify。类型、Python 语法、模块链接与 `git diff --check` 通过。源码包的 221 个文件逐项字节匹配；npm 对 64 个核心/模板文件做权限模式规范化，包与源码分别冻结自己的框架 hash，未重封任何旧 receipt。
+
+最终策略扫描统计（只含数量/固定错误码，不能把已解析子集当完整无泄漏证明）：
+
+| 身份 | 识别来源数 | 已收集不同值 | 未支持格式 | 未支持 YAML | 完整规则通过 |
+|---|---:|---:|---:|---:|---|
+| `u` | 15 | 4 | 7 | 1 | 否 |
+| `yuan` | 15 | 6 | 8 | 1 | 否 |
+
+实现提交 `12911578cb65b1c093e294f55e2d1593e75b2656`；源码冻结框架 SHA256 `db4b48cfd267596e6353587ee8d1a3d515c702cd5c0a7a219725de227aa5b8d1`，包内冻结框架 SHA256 `f612edeb8d3d2e2366d774b8957d65c55cb8cb13a6078ac52a635d65490bbebd`。增强扫描报告文件 SHA256 `f6bb4f540e5c6dfbfaaabbaad9a17ab0d5de9a8b90063d430217efbf01925cfc`；原 v3 来源复验报告文件 SHA256 `4f564d5c923cefeca301f4e388a87a2e87af3595c8c6dcbece47cb5366996cb6`。本地证据目录 `/tmp/polaris-repair-8ffff9ef`，远端最终框架独立保留在 `/tmp/mbot-hermes-migration-20261207-repair-8ffff9ef-v4-final/framework`；原 v3 与首次拒绝的 v4 均保留，最终新 plan 也在创建转换目录前拒绝。原压缩包三份 SHA、源清单、两份 SQLite 全表内容、六个旧 Git 与私有输出/60 案例已用原框架只读复验，属于来源证据，不能据此解除新凭据规则的部署阻塞。
+
+所有需要串行的验证通过共享 `validation.lock`。未修改真实 profile/服务，未执行模型、Host 激活、IM/cron、tag/推送/发布；未重复完整业务 `npm test`，由 Integration 候选执行。后续由 Supervisor 对最终修复提交独立 re-QA，再按上述剩余顺序处理真实转换拒绝项。
