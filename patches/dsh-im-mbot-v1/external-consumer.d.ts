@@ -34,7 +34,7 @@ export class CapturedInboundStore {
 export class ExternalConsumerController {
   constructor(options: {
     channel: 'telegram' | 'qq'; closed(): boolean; config(botId: string): { consumerMode?: string };
-    runtime(botId: string): { status: { ready: boolean }; externalAccount(): Promise<AccountEvidence>;
+    runtime(botId: string): { status: { ready: boolean }; readonly externalSignal?: AbortSignal; externalAccount(): Promise<AccountEvidence>;
       externalStore: CapturedInboundStore; replyFromCaptured(evidence: ExternalEvidence, text: string, signal?: AbortSignal): Promise<{ id: string }> };
     transition<T>(botId: string, operation: () => Promise<T>): Promise<T>;
     save(config: object): Promise<object>; stop(botId: string): Promise<void>; start(config: object): Promise<unknown>;
@@ -45,5 +45,6 @@ export class ExternalConsumerController {
     context: { signal: AbortSignal }): Promise<{ accepted: true }>; signal?: AbortSignal }): Promise<() => void>;
   accept(botId: string, runtime: object, event: unknown, context?: { signal?: AbortSignal }): Promise<{ accepted: true }>;
   reply(botId: string, route: CapturedRoute, text: string, options: { expectedFingerprint: string; signal?: AbortSignal }): Promise<DeliveryResult>;
+  drainRuntime(runtime: object): Promise<void>;
   history(): never; has(botId: string): boolean; remove(botId: string): void; close(): void;
 }

@@ -4,6 +4,7 @@ import { readFile, writeFile, mkdir, access, copyFile, symlink, rm, readdir } fr
 import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { buildQqSdkPatch } from './build-qq-sdk-patch.mjs';
 
 const patchRoot = fileURLToPath(new URL('../patches/dsh-im-mbot-v1/', import.meta.url));
 const sha = (bytes, kind = 'sha256') => createHash(kind).update(bytes).digest(kind === 'sha512' ? 'base64' : 'hex');
@@ -13,12 +14,15 @@ function run(command, args, cwd) {
   if (result.status !== 0) throw new Error(`${command} failed (${result.status}): ${result.stderr.slice(-3000)}`);
   return result.stdout;
 }
-export async function buildImPatch({ upstream, output, dependencies } = {}) {
+export async function buildImPatch({ upstream, qqUpstream, output, dependencies } = {}) {
   if (!output) throw new Error('An explicit new output directory is required');
   output = resolve(output);
   try { await access(output); throw new Error('Output already exists; refusing replacement'); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
   const manifest = JSON.parse(await readFile(join(patchRoot, 'manifest.json'), 'utf8'));
+  for (const [name, expected] of Object.entries(manifest.buildInputsSha256)) {
+    if (sha(await readFile(join(patchRoot, name))) !== expected) throw new Error('Build input mismatch: ' + name);
+  }
   const patch = await readFile(join(patchRoot, 'source.patch'));
   if (sha(patch) !== manifest.patchSha256) throw new Error('Patch manifest mismatch');
   let bytes;
@@ -54,7 +58,7 @@ export async function buildImPatch({ upstream, output, dependencies } = {}) {
   await copyFile(join(patchRoot, 'build-package-lock.json'), join(build, 'package-lock.json'));
   if (dependencies) {
     dependencies = resolve(dependencies);
-    for (const name of ['esbuild', '@deepseek-ai/cordis', '@tencent-connect/qqbot-nodejs', '@tencent-connect/qqbot-connector', 'qrcode', 'undici', 'semver']) {
+    for (const name of Object.keys(JSON.parse(await readFile(join(patchRoot, 'build-package.json'), 'utf8')).dependencies)) {
       const expected = JSON.parse(await readFile(join(patchRoot, 'build-package-lock.json'), 'utf8')).packages['node_modules/' + name].version;
       const actual = JSON.parse(await readFile(join(dependencies, name, 'package.json'), 'utf8')).version;
       if (actual !== expected) throw new Error(`Build dependency version mismatch: ${name}`);
@@ -64,6 +68,8 @@ export async function buildImPatch({ upstream, output, dependencies } = {}) {
     dependencies = join(build, 'node_modules');
   }
   await symlink(dependencies, join(source, 'node_modules'), 'dir');
+  const qqSdk = await buildQqSdkPatch({ output: join(source, 'vendor/qqbot-nodejs'), dependencies,
+    upstream: qqUpstream, expectedManifestSha256: manifest.qqSdkManifestSha256 });
   run(process.execPath, ['plugin-src/host/build.mjs', '--channels=' + manifest.buildChannels.join(',')], source);
   const hostBundleSha256 = sha(await readFile(join(source, 'lib/index.js')));
   if (hostBundleSha256 !== manifest.hostBundleSha256) throw new Error('Rebuilt Host bundle differs from the reviewed bytes');
@@ -76,7 +82,7 @@ export async function buildImPatch({ upstream, output, dependencies } = {}) {
   const artifact = join(output, packed.filename);
   const result = { schema: 1, version: manifest.outputVersion, source, artifact,
     sha256: sha(await readFile(artifact)), hostBundleSha256, upstreamIntegrity: manifest.upstream.integrity,
-    channels: manifest.buildChannels, platformContractVersion: 2 };
+    channels: manifest.buildChannels, platformContractVersion: 2, qqSdk };
   await writeFile(join(output, 'result.json'), JSON.stringify(result, null, 2) + '\n', { mode: 0o600 });
   return result;
 }
@@ -84,8 +90,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const options = {};
   for (let i = 2; i < process.argv.length; i += 2) {
     const key = process.argv[i];
-    if (!['--upstream', '--output', '--dependencies'].includes(key) || !process.argv[i + 1]) throw new Error('Usage: build-im-patch.mjs --output NEW_DIR [--upstream OFFICIAL_TGZ] [--dependencies NODE_MODULES]');
-    options[key.slice(2)] = process.argv[i + 1];
+    if (!['--upstream', '--qq-upstream', '--output', '--dependencies'].includes(key) || !process.argv[i + 1]) throw new Error('Usage: build-im-patch.mjs --output NEW_DIR [--upstream OFFICIAL_TGZ] [--qq-upstream OFFICIAL_QQ_TGZ] [--dependencies NODE_MODULES]');
+    options[key === '--qq-upstream' ? 'qqUpstream' : key.slice(2)] = process.argv[i + 1];
   }
-  console.log(JSON.stringify(await buildImPatch(options)));
+  const result = await buildImPatch(options);
+  const { qqSdk, ...summary } = result;
+  console.log(JSON.stringify({ ...summary, qqSdk: { lifecycleVersion: qqSdk.lifecycleVersion,
+    upstreamIntegrity: qqSdk.upstreamIntegrity, verifiedFiles: Object.keys(qqSdk.files).length } }));
 }

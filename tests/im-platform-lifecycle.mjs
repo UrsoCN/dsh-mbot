@@ -16,7 +16,7 @@ const { QqController } = await mod('src/channels/qq/qq-controller.mjs');
 const { QqRuntime } = await mod('src/channels/qq/qq-runtime.mjs');
 const { QqConfigStore, deriveQqBotIdentity } = await mod('src/channels/qq/config-store.mjs');
 const { QqStateStore } = await mod('src/channels/qq/state-store.mjs');
-const { QQBot } = await mod('node_modules/@tencent-connect/qqbot-nodejs/dist/QQBot.js');
+const { QQBot } = await mod('vendor/qqbot-nodejs/dist/QQBot.js');
 const logger = {error(){}, warn(){}, info(){}, debug(){}};
 const token = '90000:FIXTURE_ONLY_NEVER_A_REAL_TOKEN';
 const credentials = { resolve: async () => ({value:token}), set: async () => {}, unset: async () => {} };

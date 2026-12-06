@@ -1,16 +1,16 @@
 diff --git a/package.json b/package.json
-index 71245ce..7688858 100644
+index 71245ce..309fa6c 100644
 --- a/package.json
 +++ b/package.json
 @@ -1,6 +1,6 @@
  {
    "name": "@xmanrui/dsh-im",
 -  "version": "5.12.0",
-+  "version": "5.12.0-mbot.1",
++  "version": "5.12.0-mbot.2",
    "icon": "./assets/logo-plugin-message-link-gradient.webp",
    "description": "把微信、飞书、企微、钉钉、QQ、Telegram、WhatsApp、Slack、Discord、Matrix接入DSH。 Connect Telegram, WhatsApp, Slack, Discord, Matrix, WeChat, Feishu, WeCom, DingTalk, and QQ to DSH.",
    "keywords": [
-@@ -47,7 +47,11 @@
+@@ -47,7 +47,15 @@
      ".": "./lib/index.js",
      "./client": "./lib/client.js",
      "./package.json": "./package.json",
@@ -19,37 +19,67 @@ index 71245ce..7688858 100644
 +    "./mbot-contract": {
 +      "types": "./src/channels/shared/external-consumer.d.ts",
 +      "default": "./src/channels/shared/external-consumer.mjs"
++    },
++    "./mbot-qq-sdk": {
++      "types": "./vendor/qqbot-nodejs/dist/index.d.ts",
++      "default": "./vendor/qqbot-nodejs/dist/index.js"
 +    }
    },
    "files": [
      "assets",
-@@ -72,7 +76,8 @@
+@@ -72,7 +80,9 @@
      "LICENSE",
      "README.md",
      "README.en.md",
 -    "THIRD_PARTY_NOTICES.md"
 +    "THIRD_PARTY_NOTICES.md",
-+    "MBOT_PATCH.json"
++    "MBOT_PATCH.json",
++    "vendor/qqbot-nodejs"
    ],
    "dsh": {
      "bundle": {
-@@ -143,5 +148,14 @@
+@@ -122,7 +132,8 @@
+     "mailparser": "^3.9.43",
+     "nodemailer": "^10.1.4",
+     "qrcode": "1.5.4",
+-    "undici": "7.30.1"
++    "undici": "7.30.1",
++    "ws": "8.23.1"
+   },
+   "devDependencies": {
+     "@deepseek-ai/cordis": "4.0.1",
+@@ -143,5 +154,15 @@
    "optionalDependencies": {
      "@tencent-qqmail/agently-cli": "^1.0.18",
      "sharp": "0.35.5"
 +  },
 +  "mbotMaintainedPatch": {
-+    "version": 1,
++    "version": 2,
 +    "upstream": "5.12.0",
 +    "platformContractVersion": 2,
 +    "channels": [
 +      "telegram",
 +      "qq"
-+    ]
++    ],
++    "qqLifecycleVersion": 1
    }
  }
+diff --git a/plugin-src/host/build.mjs b/plugin-src/host/build.mjs
+index 7da5803..0c4e4b4 100644
+--- a/plugin-src/host/build.mjs
++++ b/plugin-src/host/build.mjs
+@@ -19,6 +19,9 @@ const outputPath = resolve(packageRoot, 'lib/index.js');
+ // those channels; unset keeps every channel (what the npm package ships).
+ const selection = parseChannelSelection(channelSelectionArgument(process.argv.slice(2)));
+ const externalRuntimePackages = [
++  'ws',
++  'silk-wasm',
++  'mpg123-decoder',
+   '@tencent-connect/qqbot-connector',
+   '@tencent-connect/qqbot-nodejs',
+   '@wecom/aibot-node-sdk',
 diff --git a/plugin-src/host/channels/qq/production.mjs b/plugin-src/host/channels/qq/production.mjs
-index f97070a..1b93f59 100644
+index f97070a..09cf4a1 100644
 --- a/plugin-src/host/channels/qq/production.mjs
 +++ b/plugin-src/host/channels/qq/production.mjs
 @@ -1,3 +1,4 @@
@@ -71,11 +101,11 @@ index f97070a..1b93f59 100644
      configStore: observedConfigStore,
      logger,
 -    createRuntime: async ({ botId, config: botConfig, appSecret }) => {
-+    createRuntime: async ({ botId, config: botConfig, appSecret, acceptExternal }) => {
++    createRuntime: async ({ botId, config: botConfig, appSecret, acceptExternal, drainExternal }) => {
        const state = await stateFor(botId);
 +      const externalStore = new CapturedInboundStore(resolve(paths.bots, botId, 'mbot-external'));
 +      if (botConfig.consumerMode === 'external-consumer') return new Runtime({
-+        config: botConfig, appSecret, harness, state, acceptExternal, externalStore, logger,
++        config: botConfig, appSecret, harness, state, acceptExternal, drainExternal, externalStore, logger,
 +      });
        await workspaces.ensure(botId, {
          defaultAgentPreset: config.agentPreset,
@@ -84,7 +114,7 @@ index f97070a..1b93f59 100644
        return new Runtime({
          config: botConfig,
          appSecret,
-+        acceptExternal, externalStore,
++        acceptExternal, drainExternal, externalStore,
          harness: workspaceScope.harness,
          state: workspaceScope.state,
          groupHistory: internals.groupHistory ?? getGroupHistoryStore(ctx, config),
@@ -163,8 +193,34 @@ index 295ba34..61e6630 100644
        const appCollision = bots.find(
          (bot) => bot.appId === normalized.appId && bot.botId !== normalized.botId,
        );
+diff --git a/src/channels/qq/markdown-reply.mjs b/src/channels/qq/markdown-reply.mjs
+index 9924662..22e87e9 100644
+--- a/src/channels/qq/markdown-reply.mjs
++++ b/src/channels/qq/markdown-reply.mjs
+@@ -2,7 +2,7 @@
+ // 平台拒绝 markdown 时逐条回退纯文本。
+ 
+ import { t } from '../shared/i18n.mjs';
+-import { ApiError } from '@tencent-connect/qqbot-nodejs';
++import { ApiError } from '../../../vendor/qqbot-nodejs/dist/index.js';
+ 
+ import { chunkMarkdownParts } from '../shared/markdown-chunks.mjs';
+ export { chunkMarkdownText } from '../shared/markdown-chunks.mjs';
+diff --git a/src/channels/qq/qq-bridge.mjs b/src/channels/qq/qq-bridge.mjs
+index 8a032f7..ae70cb6 100644
+--- a/src/channels/qq/qq-bridge.mjs
++++ b/src/channels/qq/qq-bridge.mjs
+@@ -78,7 +78,7 @@ import {
+   COMMAND_PERMISSION_DENIED_MESSAGE,
+   evaluateInboundAccess,
+ } from '../shared/inbound-access.mjs';
+-import { ApiError } from '@tencent-connect/qqbot-nodejs';
++import { ApiError } from '../../../vendor/qqbot-nodejs/dist/index.js';
+ import { sendMarkdownReply } from './markdown-reply.mjs';
+ import {
+   isQqMenuCommand, parseQqMenuCommand, QqMenuStore,
 diff --git a/src/channels/qq/qq-controller.mjs b/src/channels/qq/qq-controller.mjs
-index d66da36..7d51911 100644
+index d66da36..29ad579 100644
 --- a/src/channels/qq/qq-controller.mjs
 +++ b/src/channels/qq/qq-controller.mjs
 @@ -1,3 +1,4 @@
@@ -180,7 +236,7 @@ index d66da36..7d51911 100644
    #configStore;
    #createRuntime;
    #deleteState;
-@@ -74,6 +76,22 @@ export class QqController {
+@@ -74,6 +76,23 @@ export class QqController {
      this.#qrAuth = qrAuth;
      this.#credentials = credentials;
      this.#configStore = configStore;
@@ -192,6 +248,7 @@ index d66da36..7d51911 100644
 +        const runtime = this.#runtimes.get(id);
 +        if (!runtime || typeof runtime.stopForExternal !== 'function') throw Object.assign(new Error('consumer-unavailable'), { code: 'consumer-unavailable' });
 +        await runtime.stopForExternal();
++        await this.#external.drainRuntime(runtime);
 +        if (this.#runtimes.get(id) === runtime) this.#runtimes.delete(id);
 +      },
 +      start: async config => {
@@ -203,7 +260,7 @@ index d66da36..7d51911 100644
      this.#createRuntime = createRuntime;
      this.#deleteState = deleteState;
      this.#logger = logger;
-@@ -283,6 +301,11 @@ export class QqController {
+@@ -283,6 +302,11 @@ export class QqController {
      });
    }
  
@@ -215,15 +272,23 @@ index d66da36..7d51911 100644
    async sendProactiveText(botId, target, text, options = {}) {
      const config = this.#configStore.get(botId);
      if (!config) throw new Error('Unknown QQ bot');
-@@ -391,6 +414,7 @@ export class QqController {
+@@ -389,11 +413,13 @@ export class QqController {
+   }
+ 
    async close() {
-     if (this.#closed) return;
+-    if (this.#closed) return;
      this.#closed = true;
 +    this.#external.close();
      if (this.#activeAttemptId) await this.cancelProvisioning(this.#activeAttemptId);
      await Promise.allSettled([...this.#transitions.values()]);
-     await Promise.allSettled([...this.#runtimes.keys()].map((botId) => this.#stopRuntime(botId)));
-@@ -480,7 +504,14 @@ export class QqController {
+-    await Promise.allSettled([...this.#runtimes.keys()].map((botId) => this.#stopRuntime(botId)));
++    const results = await Promise.allSettled([...this.#runtimes.keys()].map((botId) => this.#stopRuntime(botId)));
++    const errors = results.filter(result => result.status === 'rejected').map(result => result.reason);
++    if (errors.length) throw new AggregateError(errors, 'QQ Runtime drain incomplete');
+   }
+ 
+   async #completeProvisioning(record, credentials) {
+@@ -480,7 +506,15 @@ export class QqController {
      if (this.#closed) throw new Error('QQ controller is closed');
      await this.#stopRuntime(config.botId);
      if (this.#closed) throw new Error('QQ controller is closed');
@@ -235,68 +300,104 @@ index d66da36..7d51911 100644
 +    let runtime;
 +    runtime = await atConnectionStage('runtime.prepare', () => this.#createRuntime({ botId: config.botId, config, appSecret,
 +      acceptExternal: (event, context) => this.#external.accept(config.botId, runtime, event, context),
++      drainExternal: () => this.#external.drainRuntime(runtime),
 +    }));
      if (!runtime || typeof runtime.start !== 'function' || typeof runtime.stop !== 'function') {
        throw new TypeError('createRuntime returned an invalid QQ runtime');
      }
-@@ -496,10 +527,14 @@ export class QqController {
+@@ -488,18 +522,22 @@ export class QqController {
+     try {
+       await runtime.start();
+     } catch (error) {
+-      await runtime.stop().catch(() => undefined);
+-      this.#runtimes.delete(config.botId);
++      // Failed activation may still own real SDK work. Only a proven drain
++      // authorizes deletion; otherwise retain this Runtime for close/retry.
++      await this.#stopRuntime(config.botId);
+       throw error;
+     }
+   }
  
    async #stopRuntime(botId) {
      const runtime = this.#runtimes.get(botId);
 -    this.#runtimes.delete(botId);
 -    await runtime?.stop().catch((error) => {
+-      this.#logger.warn?.(`[dsh-im:qq] bot ${botId} failed to stop cleanly:`, extractConnectionEvidence(error).details);
+-    });
 +    if (!runtime) return;
 +    if (this.#configStore.get(botId)?.consumerMode === 'external-consumer') {
 +      if (typeof runtime.stopForExternal !== 'function') throw new Error('consumer-unavailable');
 +      await runtime.stopForExternal();
-+    } else await runtime.stop().catch((error) => {
-       this.#logger.warn?.(`[dsh-im:qq] bot ${botId} failed to stop cleanly:`, extractConnectionEvidence(error).details);
-     });
++    } else await runtime.stop();
++    await this.#external.drainRuntime(runtime);
 +    if (this.#runtimes.get(botId) === runtime) this.#runtimes.delete(botId);
    }
  
    async #resolveSecret(ref) {
+diff --git a/src/channels/qq/qq-menu.mjs b/src/channels/qq/qq-menu.mjs
+index 58082cc..a5adf73 100644
+--- a/src/channels/qq/qq-menu.mjs
++++ b/src/channels/qq/qq-menu.mjs
+@@ -1,5 +1,5 @@
+ import { randomBytes } from 'node:crypto';
+-import { ApiError } from '@tencent-connect/qqbot-nodejs';
++import { ApiError } from '../../../vendor/qqbot-nodejs/dist/index.js';
+ import { conversationSessionWorkspace, workspacePathSnapshot } from '../shared/workspace-command.mjs';
+ import { t } from '../shared/i18n.mjs';
+ 
 diff --git a/src/channels/qq/qq-runtime.mjs b/src/channels/qq/qq-runtime.mjs
-index 514b6a3..15fae82 100644
+index 514b6a3..0d1560a 100644
 --- a/src/channels/qq/qq-runtime.mjs
 +++ b/src/channels/qq/qq-runtime.mjs
-@@ -1,3 +1,4 @@
+@@ -1,5 +1,6 @@
 +import { accountFingerprint, refusal } from '../shared/external-consumer.mjs';
  import { extractConnectionEvidence, createConnectionDiagnostics, atConnectionStage } from '../shared/connection-error.mjs';
- import { QQBot, contentSanitizer, typingIndicator } from '@tencent-connect/qqbot-nodejs';
+-import { QQBot, contentSanitizer, typingIndicator } from '@tencent-connect/qqbot-nodejs';
++import { QQBot, contentSanitizer, typingIndicator } from '../../../vendor/qqbot-nodejs/dist/index.js';
  
-@@ -31,6 +32,9 @@ export function createQqRuntimeStatus() {
+ import {
+   connectionTestTarget,
+@@ -31,6 +32,10 @@ export function createQqRuntimeStatus() {
  }
  
  export class QqRuntime {
 +  #acceptExternal;
++  #drainExternal;
 +  externalStore;
 +  #externalIdentity = null;
    #config;
    #appSecret;
    #harness;
-@@ -54,6 +58,7 @@ export class QqRuntime {
+@@ -50,10 +55,12 @@ export class QqRuntime {
+   #abortController = null;
+   #runTask = null;
+   #starting = null;
++  #stopping = null;
+ 
    constructor({
      config,
      appSecret,
-+    acceptExternal, externalStore,
++    acceptExternal, drainExternal, externalStore,
      harness,
      state,
      contextEnhancement,
-@@ -68,6 +73,9 @@ export class QqRuntime {
+@@ -68,6 +75,10 @@ export class QqRuntime {
      if (!config || !appSecret || !harness || !state) {
        throw new TypeError('QqRuntime requires config, app secret, Harness, and state');
      }
-+    if (config.consumerMode === 'external-consumer' && (typeof acceptExternal !== 'function' || !externalStore)) throw refusal('consumer-unavailable');
++    if (config.consumerMode === 'external-consumer' && (typeof acceptExternal !== 'function' || typeof drainExternal !== 'function' || !externalStore)) throw refusal('consumer-unavailable');
 +    this.#acceptExternal = acceptExternal;
++    this.#drainExternal = drainExternal;
 +    this.externalStore = externalStore;
      this.#config = config;
      this.#appSecret = appSecret;
      this.#harness = harness;
-@@ -86,7 +94,27 @@ export class QqRuntime {
+@@ -86,7 +97,29 @@ export class QqRuntime {
      return structuredClone(this.#status);
    }
  
++  get externalSignal() { return this.#abortController?.signal; }
++
 +  async stopForExternal() {
 +    const bridge = this.#bridge;
 +    await this.stop();
@@ -321,7 +422,7 @@ index 514b6a3..15fae82 100644
      if (!this.#status.ready || !this.#bot) {
        throw connectionTestTargetUnavailable(t('QQ机器人'));
      }
-@@ -119,6 +147,7 @@ export class QqRuntime {
+@@ -119,6 +152,7 @@ export class QqRuntime {
    }
  
    async sendProactiveText(target, text, { signal, format = 'plain' } = {}) {
@@ -329,7 +430,7 @@ index 514b6a3..15fae82 100644
      const nativeId = target?.kind === 'user'
        ? (typeof target?.route?.userOpenId === 'string' ? target.route.userOpenId.trim() : '')
        : target?.kind === 'group'
-@@ -162,8 +191,10 @@ export class QqRuntime {
+@@ -162,8 +196,10 @@ export class QqRuntime {
      this.#status.startedAt = new Date().toISOString();
      this.#status.qqConnectionState = 'connecting';
      this.#status.lastError = null; this.#status.error = null; this.#diagnostics.clear();
@@ -342,7 +443,15 @@ index 514b6a3..15fae82 100644
  
      const sdkLogger = {
        error: (...args) => this.#logger.error?.(...args),
-@@ -188,6 +219,8 @@ export class QqRuntime {
+@@ -182,12 +218,15 @@ export class QqRuntime {
+       // replies use the explicit msg_type=2 path in sendMarkdownReply().
+       markdownSupport: false,
+     });
+-    if (!bot || typeof bot.start !== 'function' || typeof bot.stop !== 'function') {
++    if (!bot || typeof bot.start !== 'function' || typeof bot.stop !== 'function'
++      || bot.lifecycleVersion !== 1 || typeof bot.drain !== 'function') {
+       throw new TypeError('QQ bot factory returned an invalid client');
+     }
      const controller = new AbortController();
      this.#abortController = controller;
      this.#bot = bot;
@@ -351,7 +460,7 @@ index 514b6a3..15fae82 100644
      this.#bridge = new QqHarnessBridge({
        bot,
        ownerUserOpenid: this.#config.ownerUserOpenid,
-@@ -201,7 +234,6 @@ export class QqRuntime {
+@@ -201,7 +240,6 @@ export class QqRuntime {
        replyTimeoutMs: this.#replyTimeoutMs,
        signal: controller.signal,
      });
@@ -359,7 +468,7 @@ index 514b6a3..15fae82 100644
      bot.use(async (ctx, next) => {
        ctx.message = normalizeQqMentions(ctx.message, botMentionIds);
        await next();
-@@ -228,6 +260,7 @@ export class QqRuntime {
+@@ -228,6 +266,7 @@ export class QqRuntime {
        },
      }));
  
@@ -367,10 +476,11 @@ index 514b6a3..15fae82 100644
      let readyResolve;
      let readyReject;
      const ready = new Promise((resolve, reject) => {
-@@ -235,6 +268,15 @@ export class QqRuntime {
+@@ -235,6 +274,16 @@ export class QqRuntime {
        readyReject = reject;
      });
      const onReady = (data) => {
++      if (controller.signal.aborted || this.#bot !== bot) return;
 +      if (data?.user?.id !== undefined) {
 +        const id = typeof data.user.id === 'string' ? data.user.id.trim() : '';
 +        if (!id || (this.#externalIdentity && this.#externalIdentity !== id)) {
@@ -383,22 +493,103 @@ index 514b6a3..15fae82 100644
        if (typeof data?.user?.id === 'string' && data.user.id.trim()) {
          botMentionIds.add(data.user.id.trim());
        }
-@@ -255,6 +297,7 @@ export class QqRuntime {
+@@ -247,6 +296,7 @@ export class QqRuntime {
+       readyResolve();
+     };
+     const onError = (error) => {
++      if (controller.signal.aborted || this.#bot !== bot) return;
+       if (!this.#status.ready) readyReject(error);
+       else {
+         this.#status.error = this.#diagnostics.report(error, { operation: 'connection.monitor', botId: this.#config?.botId, automatic: true }).publicError;
+@@ -254,7 +304,20 @@ export class QqRuntime {
+         this.#logger.warn?.(`[dsh-im:qq] bot ${this.#config.botId} connection error:`, extractConnectionEvidence(error).details);
        }
      };
-     const onMessage = (_ctx, message) => {
-+      if (this.#config.consumerMode === 'external-consumer') return this.#acceptExternal(message, { signal: controller.signal });
+-    const onMessage = (_ctx, message) => {
++    const onMessage = async (_ctx, message) => {
++      if (controller.signal.aborted || this.#bot !== bot) return;
++      if (this.#config.consumerMode === 'external-consumer') {
++        try { return await this.#acceptExternal(message, { signal: controller.signal }); }
++        catch (error) {
++          if (controller.signal.aborted && error === controller.signal.reason) return;
++          if (['consumer-unavailable', 'capability-unavailable', 'invalid-inbound', 'ingress-not-accepted']
++            .includes(error?.code) && error.message === error.code) {
++            this.#logger.warn?.('[dsh-im:qq] inbound refused:', error.code);
++            return;
++          }
++          throw error;
++        }
++      }
        const task = this.#bridge?.accept(message);
        if (!task) return;
        void task.catch((error) => {
-@@ -314,6 +357,7 @@ export class QqRuntime {
+@@ -283,6 +346,8 @@ export class QqRuntime {
+     });
+ 
+     let timer;
++    const aborted = () => readyReject(controller.signal.reason);
++    controller.signal.addEventListener('abort', aborted, { once: true });
+     try {
+       await Promise.race([
+         ready,
+@@ -290,6 +355,7 @@ export class QqRuntime {
+           timer = setTimeout(() => reject(timeoutError()), this.#connectTimeoutMs);
+         }),
+       ]);
++      controller.signal.throwIfAborted();
+       this.#status.ready = true;
+       this.#status.qqConnectionState = 'connected';
+       this.#status.lastCheckedAt = Date.now();
+@@ -304,29 +370,38 @@ export class QqRuntime {
+       throw error;
+     } finally {
+       clearTimeout(timer);
++      controller.signal.removeEventListener('abort', aborted);
+     }
+   }
+ 
+   async stop() {
++    if (this.#stopping) return this.#stopping;
++    this.#stopping = this.#stop().finally(() => { this.#stopping = null; });
++    return this.#stopping;
++  }
++
++  async #stop() {
+     const bot = this.#bot;
+     const bridge = this.#bridge;
+     const runTask = this.#runTask;
      this.#abortController?.abort();
++    this.#status.ready = false;
++    this.#status.qqConnectionState = 'stopping';
++    // The maintained public SDK drain includes background reconnect, complete
++    // token/gateway acquisition, real socket close and callback promises.
++    // Preserve every handle on pending/rejected drain; no timeout is success.
++    if (bot) {
++      bot.stop();
++      await this.#drainExternal?.();
++      await bot.drain();
++    }
++    await runTask;
++    await bridge?.waitForIdle();
      this.#abortController = null;
      this.#bot = null;
 +    this.#externalIdentity = null;
      this.#bridge = null;
      this.#runTask = null;
-     try {
+-    try {
+-      bot?.stop();
+-    } catch (error) {
+-      this.#logger.warn?.(`[dsh-im:qq] bot ${this.#config.botId} failed to stop cleanly:`, extractConnectionEvidence(error).details);
+-    }
+-    await Promise.race([
+-      runTask?.catch(() => undefined) ?? Promise.resolve(),
+-      new Promise((resolve) => setTimeout(resolve, 2_000)),
+-    ]);
+-    await bridge?.waitForIdle();
+-    this.#status.ready = false;
+     this.#status.qqConnectionState = 'idle';
+     return this.status;
+   }
 diff --git a/src/channels/shared/token-bot-controller.mjs b/src/channels/shared/token-bot-controller.mjs
 index dd6e243..ceb9df9 100644
 --- a/src/channels/shared/token-bot-controller.mjs

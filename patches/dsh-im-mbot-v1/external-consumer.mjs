@@ -5,6 +5,16 @@ import { mkdir, lstat, open, link, unlink } from 'node:fs/promises';
 import { resolve, dirname, join, parse } from 'node:path';
 
 export function refusal(code) { return Object.assign(new Error(code), { code }); }
+function awaitWithAbort(task, signal) {
+  if (!signal) return task;
+  let abort;
+  const cancelled = new Promise((_, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    if (signal.aborted) abort();
+  });
+  return Promise.race([task, cancelled]).finally(() => signal.removeEventListener('abort', abort));
+}
 export function canonical(value) {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
   if (value && typeof value === 'object') return '{' + Object.keys(value).sort()
@@ -215,6 +225,14 @@ export class CapturedInboundStore {
 export class ExternalConsumerController {
   #options;
   #entries = new Map();
+  #callbacks = new WeakMap();
+  #callbackErrors = new WeakMap();
+  async drainRuntime(runtime) {
+    const tasks = this.#callbacks.get(runtime);
+    while (tasks?.size) await Promise.allSettled([...tasks]);
+    const error = this.#callbackErrors.get(runtime);
+    if (error) throw error;
+  }
   constructor(options) { this.#options = options; }
   #assert(botId, runtime, expectedFingerprint) {
     const o = this.#options;
@@ -280,8 +298,12 @@ export class ExternalConsumerController {
   }
   async accept(botId, runtime, event, { signal } = {}) {
     const o = this.#options;
-    // Account transitions must be released before entering application work.
-    const prepared = await o.transition(botId, async () => {
+    // Read/capture the fixed Runtime without acquiring its transition queue.
+    // A stop owns that queue while joining SDK callbacks. Repeated identity,
+    // readiness and abort checks guard each async boundary instead of making
+    // the callback wait behind the very stop that is trying to drain it.
+    const prepared = await (async () => {
+      signal?.throwIfAborted();
       const entry = this.#entries.get(botId);
       if (!entry) throw refusal('consumer-unavailable');
       this.#assert(botId, runtime, entry.fingerprint);
@@ -293,7 +315,7 @@ export class ExternalConsumerController {
       const evidence = await runtime.externalStore.capture(normalized);
       this.#assert(botId, runtime, entry.fingerprint);
       return { entry, evidence, deliverySignal };
-    });
+    })();
     const { entry, evidence, deliverySignal } = prepared;
     let abort;
     const cancelled = new Promise((_, reject) => {
@@ -302,7 +324,16 @@ export class ExternalConsumerController {
       if (deliverySignal.aborted) abort();
     });
     try {
-      const result = await Promise.race([entry.onEvent(structuredClone(evidence), { signal: deliverySignal }), cancelled]);
+      deliverySignal.throwIfAborted();
+      const callback = Promise.resolve().then(() => { deliverySignal.throwIfAborted(); return entry.onEvent(structuredClone(evidence), { signal: deliverySignal }); });
+      let tasks = this.#callbacks.get(runtime);
+      if (!tasks) this.#callbacks.set(runtime, tasks = new Set());
+      tasks.add(callback);
+      callback.then(() => tasks.delete(callback), error => {
+        if (!(deliverySignal.aborted && error === deliverySignal.reason)) this.#callbackErrors.set(runtime, error);
+        tasks.delete(callback);
+      });
+      const result = await Promise.race([callback, cancelled]);
       deliverySignal.throwIfAborted();
       this.#assert(botId, runtime, entry.fingerprint);
       if (result?.accepted !== true) throw refusal('ingress-not-accepted');
@@ -312,16 +343,23 @@ export class ExternalConsumerController {
   }
   reply(botId, route, text, { expectedFingerprint, signal } = {}) {
     const o = this.#options;
-    return o.transition(botId, async () => {
-      signal?.throwIfAborted();
+    const original = o.runtime(botId), originalEntry = this.#entries.get(botId);
+    const signals = [signal, original?.externalSignal, originalEntry?.controller.signal].filter(Boolean);
+    const requestSignal = signals.length ? AbortSignal.any(signals) : undefined;
+    const task = o.transition(botId, async () => {
+      requestSignal?.throwIfAborted();
       const runtime = o.runtime(botId), entry = this.#assert(botId, runtime, expectedFingerprint);
+      if (runtime !== original || entry !== originalEntry) throw refusal('consumer-unavailable');
       if (!entry || !/^[a-f0-9]{64}$/.test(expectedFingerprint ?? '')) throw refusal('bad-request');
       const account = await this.#account(botId, runtime);
       if (account.fingerprint !== expectedFingerprint) throw refusal('account-changed');
-      const deliverySignal = signal ? AbortSignal.any([signal, entry.controller.signal]) : entry.controller.signal;
+      const deliverySignal = requestSignal ?? entry.controller.signal;
       return runtime.externalStore.reply(o.channel, botId, expectedFingerprint, structuredClone(route), text,
         (evidence, body, sendSignal) => runtime.replyFromCaptured(evidence, body, sendSignal), deliverySignal);
     });
+    // The unstarted queued send still checks the captured abort before doing
+    // any work. Its caller can close promptly during a draining transition.
+    return awaitWithAbort(task, requestSignal);
   }
   history() { throw refusal('capability-unavailable'); }
   has(botId) { return this.#entries.has(botId); }

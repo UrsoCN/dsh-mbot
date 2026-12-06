@@ -35,8 +35,25 @@ try {
   assert.equal(hash(await readFile(join(source, 'lib/index.js'))), manifest.hostBundleSha256);
   const host = await module('lib/index.js'); assert.equal(typeof host.apply, 'function');
   const packageJson = JSON.parse(await readFile(join(source, 'package.json'), 'utf8'));
-  assert.equal(packageJson.version, '5.12.0-mbot.1'); assert.equal(packageJson.mbotMaintainedPatch.platformContractVersion, 2);
+  assert.equal(packageJson.version, manifest.outputVersion); assert.equal(packageJson.mbotMaintainedPatch.platformContractVersion, 2);
   assert.equal(packageJson.exports['./mbot-contract'].types, './src/channels/shared/external-consumer.d.ts');
+  assert.equal(packageJson.exports['./mbot-qq-sdk'].types, './vendor/qqbot-nodejs/dist/index.d.ts');
+  const typeFixture = join(root, 'maintained-sdk-types.mts');
+  await writeFile(typeFixture, `import { QQBot } from ${JSON.stringify(join(source, 'vendor/qqbot-nodejs/dist/index.js'))};
+import { ExternalConsumerController } from ${JSON.stringify(join(source, 'src/channels/shared/external-consumer.mjs'))};
+const bot = new QQBot({ appId: 'fixture', appSecret: 'fixture', transport: 'websocket' });
+const abi: 1 = bot.lifecycleVersion;
+const started: Promise<void> = bot.start(new AbortController().signal);
+const stopped: void = bot.stop();
+const drained: Promise<void> = bot.drain();
+declare const consumer: ExternalConsumerController;
+const callbacks: Promise<void> = consumer.drainRuntime(bot);
+void [abi, started, stopped, drained, callbacks];
+`);
+  const types = spawnSync(process.execPath, [join(dependencies, 'typescript/bin/tsc'), '--noEmit',
+    '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--target', 'ES2022',
+    '--typeRoots', join(dependencies, '@types'), '--types', 'node', typeFixture], { encoding: 'utf8' });
+  assert.equal(types.status, 0, types.stdout + types.stderr);
   const { CapturedInboundStore } = await module('src/channels/shared/external-consumer.mjs');
   const { TelegramRuntime } = await module('src/channels/telegram/telegram-runtime.mjs');
   const { TelegramController } = await module('src/channels/telegram/telegram-controller.mjs');
@@ -107,8 +124,8 @@ try {
   const { QqController } = await module('src/channels/qq/qq-controller.mjs');
   const { QqConfigStore, deriveQqBotIdentity } = await module('src/channels/qq/config-store.mjs');
   const { QqStateStore } = await module('src/channels/qq/state-store.mjs');
-  const qqRoot = resolve(source, 'node_modules/@tencent-connect/qqbot-nodejs');
-  for (const [name, expected] of Object.entries(manifest.qqSdkSourceSha256)) assert.equal(hash(await readFile(join(qqRoot, name))), expected);
+  const qqRoot = resolve(source, 'vendor/qqbot-nodejs');
+  for (const [name, expected] of Object.entries(result.qqSdk.files)) assert.equal(hash(await readFile(join(qqRoot, name))), expected);
   const { QQBot } = await importFile(join(qqRoot, 'dist/QQBot.js'));
   const { dispatchEvent } = await importFile(join(qqRoot, 'dist/protocol/gateway/event-dispatcher.js'));
   const qqDir = join(root, 'qq'); await mkdir(qqDir, { mode: 0o700 });
@@ -154,11 +171,23 @@ try {
     env: { ...process.env, MBOT_IM_PACKAGE_ROOT: source },
   });
   assert.equal(lifecycle.status, 0, lifecycle.stdout + lifecycle.stderr);
+  const naturalReport = join(root, 'qq-natural-drain.json');
+  const natural = spawnSync(process.execPath, ['--test', '--test-concurrency=1', 'tests/im-platform-qq-drain.mjs'], {
+    cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8', timeout: 120_000,
+    env: { ...process.env, MBOT_IM_PACKAGE_ROOT: source, MBOT_IM_QQ_DRAIN_REPORT: naturalReport },
+  });
+  assert.equal(natural.status, 0, natural.stdout + natural.stderr);
+  const qqDrain = JSON.parse(await readFile(naturalReport, 'utf8'));
+  assert.equal(qqDrain.passed, true);
   const report = { passed: true, upstreamIntegrity: result.upstreamIntegrity, artifactSha256: result.sha256,
-    hostBundleSha256: result.hostBundleSha256, sdk: '@tencent-connect/qqbot-nodejs@1.0.4',
+    hostBundleSha256: result.hostBundleSha256, sdk: '@tencent-connect/qqbot-nodejs@1.0.4-mbot.1 (maintained from official 1.0.4)',
+    qqSdkIntegrity: result.qqSdk.upstreamIntegrity, qqSdkFiles: result.qqSdk.files, qqDrain,
     telegram: { capture: true, cursorAfterAccepted: true, fixedReply: true, coldMode: true, sends: 1 },
     qq: { officialDispatcherAndSdk: true, unmodifiedRaw: true, passiveReply: true, coldMode: true, sends: 1 },
-    liveAccountConnected: false, externalMessagesSent: false, unitTests: 9, lifecycleTests: 13 };
+    liveAccountConnected: false, externalMessagesSent: false, unitTests: 9, lifecycleTests: 13, naturalDrainTests: 8 };
   await writeFile(join(root, 'report.json'), JSON.stringify(report, null, 2) + '\n');
-  console.log(JSON.stringify({ ...report, evidence: join(root, 'report.json') }));
+  const { qqSdkFiles, qqDrain: detail, ...summary } = report;
+  console.log(JSON.stringify({ ...summary, verifiedSdkFiles: Object.keys(qqSdkFiles).length,
+    qqDrain: { passed: detail.passed, tests: detail.tests, sdkStartStopUnreplaced: detail.sdkStartStopUnreplaced },
+    artifactDeclarationsChecked: true, evidence: join(root, 'report.json') }));
 } catch (error) { console.error('IM SDK evidence retained at ' + root); throw error; }

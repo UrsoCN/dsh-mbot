@@ -2,7 +2,7 @@
 
 `patches/dsh-im-mbot-v1/` 是本仓库维护的显式补丁，基于官方 npm
 `@xmanrui/dsh-im@5.12.0` 的固定 SHA-512 字节，产物版本为
-`5.12.0-mbot.1`。它只构建 Telegram、QQ Host；其他渠道被官方构建器的
+`5.12.0-mbot.2`。它只构建 Telegram、QQ Host；其他渠道被官方构建器的
 disabled-channel stub 关闭。上游 5.12.0 本身没有这些平台的外部消费能力。
 
 补丁复用原 same-Host delivery service，保留公共门面的 version 1；平台新增
@@ -32,6 +32,21 @@ ownerMailbox。原始 payload 只作来源证据，不能作为系统提示或�
 读取当前记录并核验有效模式；遗漏或 undefined 保留 external，显式降级拒绝。
 TG/QQ 凭据重绑、QQ 扫码激活和已排队的重连，在账号 transition 内重新读取持久配置
 选择 Runtime；旧 Runtime 未成功 drain 时保留原句柄并拒绝替换。
+QQ 使用本仓库的 `patches/dsh-qq-sdk-mbot-v1/`，固定官方
+`@tencent-connect/qqbot-nodejs@1.0.4` tarball integrity，生成维护版
+`1.0.4-mbot.1`。上游 1.0.4 没有本补丁的静止证明能力；其 timer 发起的后台
+`connect()` 在旧实现中可以越过 abort、在 gateway 查询迟到返回后打开 socket。
+维护版提供声明过的 `lifecycleVersion: 1` 与 `QQBot.drain()`，并通过
+`./mbot-qq-sdk` export 提供实际源码生成的 ESM/类型。SDK 实例只使用一次；
+不支持的 webhook/custom transport drain 显式拒绝。
+
+维护版登记自然 reconnect/初次连接、完整 token/gateway 查询、token 刷新循环、
+真实 WebSocket close 以及 READY/收信/其他事件回调；异步查询返回后、创建 socket
+和派发事件前复核 abort，旧 socket 关闭不能改写新 socket 的状态。
+Runtime 停止先撤销收信、等待实际应用 `onEvent`，再等待 SDK drain/主 start 和
+bridge；取消的 consumer receipt 不代表应用回调已结束。未完成或失败时保留
+原 SDK、Runtime 和 Controller 句柄；关闭失败向调用者报告，重复关闭仍可核验
+原句柄。没有将两秒 timeout、主 start 返回或外部收据当作停止成功。
 冷启动的外部 Runtime 不调用 Harness.ensureRunning，不创建业务 Session
 或独立 Agent，不装普通文本/typing 中间件，也不启用原私聊命令或主动发送路径。
 
@@ -64,10 +79,16 @@ esbuild 二进制；生成的 ESM 包可在目标 Linux arm64 的 Node 上安装
 node ops/build-im-patch.mjs --output /tmp/mbot-im-review
 # 离线使用经验证的官方 tarball，可选复用精确版本的隔离构建依赖：
 node ops/build-im-patch.mjs --output /tmp/mbot-im-review-offline \
-  --upstream /tmp/dsh-im-5.12.0.tgz --dependencies /tmp/im-build/node_modules
+  --upstream /tmp/dsh-im-5.12.0.tgz --qq-upstream /tmp/qqbot-nodejs-1.0.4.tgz \
+  --dependencies /tmp/im-build/node_modules
 ```
 
 工具核验原 tarball、全部修改前/后源码、附加模块与最终 Host bundle hash。
+QQ SDK 从独立官方 tarball 解包到产物的 `vendor/qqbot-nodejs/`，应用三份 TypeScript
+源码修改，用固定 TypeScript 5.9.3 与声明依赖重建全部 dist/map/声明；294 个
+源码/产物文件及附加 `MBOT_PATCH.json` 共 295 个文件受固定 hash 约束。
+SDK manifest、编译配置、独立 npm lock 和 IM bundle 都被核验；不修改上游仓库
+或共享 node_modules，也不通过未声明的字段/私有驱动 monkey patch 修改运行对象。
 `result.json` 绑定实际 tarball SHA-256、上游 integrity、平台版本与构建渠道。
 安装包保留 LICENSE、客户端/patch 资源、`MBOT_PATCH.json`、源码和声明；没有
 node_modules、私有证据、profile 或凭据。不要以普通 npm update 替代受维护补丁。
@@ -80,12 +101,18 @@ TelegramApi 与固定 QQ SDK 的公开 protocol primitives / dispatcher 运行�
 scripted transport。`MBOT_IM_UPSTREAM_TGZ`、`MBOT_IM_BUILD_DEPS` 可提供离线材料；
 `MBOT_IM_PATCH_RESULT` 可指定已经构建的确切 result.json。报告明确区分模拟发送
 与真实外部投递，保留原始失败证据；没有真实账号连接或外部消息发送证明。
+专项 `tests/im-platform-qq-drain.mjs` 使用原生 QQBot/GatewayConnection、真实
+本地 HTTP token/gateway 和 RFC6455 socket，包含自然 RECONNECT、迟到查询、
+延迟 close 握手、迟到 READY/消息、实际应用回调、失败 drain、重复重绑和新 OS
+进程的持久 external 独占消费。夹具不替换 SDK start/stop/token/gateway 方法；
+start/stop 的源码属于上述显式受维护补丁，不宣称仍是未修改的上游实现。
 
 实际 polaris 安装与 MBot 绑定必须在补丁独立 QA、Host 修复、域准入和 outbox
 交付后用官方安装/ConfigEditor 执行；现有服务仍保持原样。R5 不在本阶段范围。
 
-当前证据见 [平台验收记录](im-platform-evidence.json)：9 项契约与 13 项生命周期测试、
-类型检查和实际 tarball 的 TelegramApi/QQ SDK 流程通过。独立 npm ci 重建的包字节
-一致；DSH rc.5 官方隔离安装后的 11 个修改源文件、2 个新增模块、声明及 bundle
-与固定 hash 一致。生命周期回归覆盖凭据重绑、QQ 扫码、旧重连快照、并发降级、
-消费者附着/释放与 drain 失败。真实账号连接、生产投递和 polaris 安装仍未执行；R5 暂缓。
+实现阶段已通过 8 项真实 QQ SDK drain 专项，覆盖自然重连、迟到查询、真实 close、
+回调/回复重入和新 OS 进程冷启动。最终包的独立 npm ci、官方 rc.5 隔离安装及
+全部文件 hash 核验正在串行执行；完成后更新 [平台验收记录](im-platform-evidence.json)。
+该 JSON 当前保留上一轮较窄的验证记录；QA-cd32c3e0 已发现并持久记录旧版后台
+connect 未 drain 的失败，不将旧 `passed` 记录当作本次 repair 的完整验收。
+真实账号连接、生产投递和 polaris 安装仍未执行；R5 暂缓。
