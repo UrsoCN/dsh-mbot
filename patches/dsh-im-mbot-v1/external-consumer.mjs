@@ -185,7 +185,14 @@ export class CapturedInboundStore {
     try { await directory.sync(); } finally { await directory.close(); }
     if (!claimed) {
       if (canonical(JSON.parse(await safeRead(attemptPath))) !== canonical(attempt)) throw refusal('reply-conflict');
-      try { return JSON.parse(await safeRead(resultPath)); }
+      try {
+        const saved = JSON.parse(await safeRead(resultPath));
+        if (saved.version !== 1 || saved.evidenceHash !== attempt.evidenceHash || saved.textHash !== attempt.textHash
+          || !['confirmed', 'unknown'].includes(saved.deliveryOutcome)
+          || saved.sent !== (saved.deliveryOutcome === 'confirmed')
+          || (saved.sent && !id(saved.receipt?.messageId))) throw refusal('invalid-receipt');
+        return saved;
+      }
       catch (error) { if (error.code !== 'ENOENT') throw error; return { sent: false, deliveryOutcome: 'unknown' }; }
     }
     let result;
@@ -199,6 +206,7 @@ export class CapturedInboundStore {
       // Dispatch may have reached the platform. No automatic second send.
       result = { sent: false, deliveryOutcome: 'unknown' };
     }
+    result = { ...attempt, ...result };
     await publish(resultPath, result);
     return result;
   }

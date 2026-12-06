@@ -59,7 +59,7 @@
   "addedFiles": {
     "src/channels/shared/external-consumer.mjs": {
       "source": "external-consumer.mjs",
-      "sha256": "86a8135055fab6f01d92dd66aac02fdeabd3250b3dc6c386b3e061e409d4841c"
+      "sha256": "a869ecd05a134ce6fa66f7cc427e36c23cf3995668ab0ecaed6ba15872b5efd6"
     },
     "src/channels/shared/external-consumer.d.ts": {
       "source": "external-consumer.d.ts",
@@ -67,7 +67,7 @@
     }
   },
   "patchSha256": "044f753074e4bb14006f4cfea6a714ddfcd48a0ac0b79a0f7a3f0bca7d5877d7",
-  "hostBundleSha256": "abaf7bbd6eb17e46a04ba53dcbf56e7fa5b62e2457a47654ef1999f10607376f",
+  "hostBundleSha256": "8df84361d67d08137332cfedf9e62bbfc9b1e592e4b4b5063c089995b202a430",
   "qqSdkSourceSha256": {
     "dist/QQBot.js": "0ee621d964824a41690827936f86b383e51e603dc19aa9e5a9492f77ca44a7d6",
     "dist/protocol/gateway/event-dispatcher.js": "7b18bc844d26ac2326a528989c7cf47c40acbe31bce9584a4ded41a148738a89",

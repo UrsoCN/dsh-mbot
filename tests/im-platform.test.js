@@ -91,3 +91,25 @@ test('consumer persists takeover, drains standalone and remains exclusive after 
   await assert.rejects(controller.accept('fixture', runtime, update()), { code: 'consumer-unavailable' });
   assert.throws(() => controller.history(), { code: 'capability-unavailable' });
 });
+test('cancellation after persisting external mode still drains the old standalone consumer', async () => {
+  let config = { consumerMode: 'standalone' }, stopped = false, started = false;
+  const signal = new AbortController(), runtime = { status: { ready: true }, externalAccount: async () => account };
+  const controller = new ExternalConsumerController({ channel: 'telegram', closed: () => false,
+    config: () => config, runtime: () => runtime, transition: async (_, action) => action(),
+    save: async next => { config = next; signal.abort(new Error('cancel fixture')); return next; },
+    stop: async () => { stopped = true; runtime.status.ready = false; }, start: async () => { started = true; }, normalize: normalizeTelegramExternal });
+  await assert.rejects(controller.consume('fixture', { expectedFingerprint: account.fingerprint,
+    signal: signal.signal, onEvent: async () => ({ accepted: true }) }));
+  assert.equal(config.consumerMode, 'external-consumer'); assert.equal(stopped, true); assert.equal(started, false);
+});
+test('cached reply receipt must remain bound to the original evidence and body', async t => {
+  const path = await temporary(t), store = new CapturedInboundStore(path);
+  const evidence = await store.capture(normalizeTelegramExternal(update(), account)); await store.accept(evidence);
+  let calls = 0;
+  const send = async () => { calls++; return { id: 'receipt' }; };
+  await store.reply('telegram', 'fixture', account.fingerprint, evidence.reply, 'reply', send);
+  const file = join(path, (await readdir(path)).find(name => name.endsWith('.result.json')));
+  const result = JSON.parse(await readFile(file, 'utf8')); result.evidenceHash = 'another'; await writeFile(file, JSON.stringify(result));
+  await assert.rejects(store.reply('telegram', 'fixture', account.fingerprint, evidence.reply, 'reply', send), { code: 'invalid-receipt' });
+  assert.equal(calls, 1);
+});

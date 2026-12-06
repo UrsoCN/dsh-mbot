@@ -152,7 +152,7 @@ try {
     hostBundleSha256: result.hostBundleSha256, sdk: '@tencent-connect/qqbot-nodejs@1.0.4',
     telegram: { capture: true, cursorAfterAccepted: true, fixedReply: true, coldMode: true, sends: 1 },
     qq: { officialDispatcherAndSdk: true, unmodifiedRaw: true, passiveReply: true, coldMode: true, sends: 1 },
-    liveAccountConnected: false, externalMessagesSent: false, unitTests: 7 };
+    liveAccountConnected: false, externalMessagesSent: false, unitTests: 9 };
   await writeFile(join(root, 'report.json'), JSON.stringify(report, null, 2) + '\n');
   console.log(JSON.stringify({ ...report, evidence: join(root, 'report.json') }));
 } catch (error) { console.error('IM SDK evidence retained at ' + root); throw error; }
