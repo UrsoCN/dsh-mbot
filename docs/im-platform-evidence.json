@@ -1,8 +1,8 @@
 {
   "passed": true,
   "upstreamIntegrity": "sha512-Hica+fHIfBrWWx+O0AXYOQKx98/6nyQ/co55umBe3tHUNOd7cqBQMFKht3sYmE3aP1A+qZY57ggmlzhRLuRn9w==",
-  "artifactSha256": "8942be7f7ccf669e17d36212ca4a4e1241806b8b567433d2a4ab417119061ac4",
-  "hostBundleSha256": "394ee2cb065626c9a77490bbbd5cebbd9eab72477222fbcbbee3e3748d0bbeeb",
+  "artifactSha256": "f9d31d47eeee5df84100d3a172ab39c21e69b80283e942d65867c60775f6d992",
+  "hostBundleSha256": "37beb8ba5a931e6822f1fe6facf29454b940505f5f8bfb25152959b8b6b26205",
   "sdk": "@tencent-connect/qqbot-nodejs@1.0.4",
   "telegram": {
     "capture": true,
@@ -21,15 +21,33 @@
   "liveAccountConnected": false,
   "externalMessagesSent": false,
   "unitTests": 9,
+  "lifecycleTests": 13,
   "officialInstallation": {
     "installedViaOfficialDsh": true,
     "version": "5.12.0-mbot.1",
-    "hostBundleSha256": "394ee2cb065626c9a77490bbbd5cebbd9eab72477222fbcbbee3e3748d0bbeeb",
+    "artifactSha256": "f9d31d47eeee5df84100d3a172ab39c21e69b80283e942d65867c60775f6d992",
+    "hostBundleSha256": "37beb8ba5a931e6822f1fe6facf29454b940505f5f8bfb25152959b8b6b26205",
     "sourceAndTypesMatch": true,
+    "modifiedSourceFiles": 11,
+    "addedFiles": 2,
+    "allPackageFilesMatch": true,
     "liveProfileModified": false,
-    "evidenceRoot": "/tmp/mbot-im-dsh-install-20261207"
+    "evidenceRoot": "/tmp/mbot-im-repair-00ca-dsh-install"
   },
-  "recordedAt": "2026-12-06T18:15:00Z",
+  "rebuild": {
+    "independentNpmCi": true,
+    "artifactBytesIdentical": true,
+    "result": "/tmp/mbot-im-repair-00ca-build-clean/result.json"
+  },
+  "repair": {
+    "credentialRebind": true,
+    "qqQrActivation": true,
+    "undefinedOrOmittedModePreserved": true,
+    "queuedStaleDowngradeRejected": true,
+    "staleReconnectRejected": true,
+    "drainFailureRetainsRuntime": true
+  },
+  "recordedAt": "2026-12-06T19:20:29.613374+00:00",
   "host": "DSH 0.2.2-rc.5",
   "node": "24.9.0"
 }

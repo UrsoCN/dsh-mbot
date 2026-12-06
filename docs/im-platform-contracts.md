@@ -28,8 +28,11 @@ ownerMailbox。原始 payload 只作来源证据，不能作为系统提示或�
 `consumeInbound` 先核对认证 fingerprint、登记独占消费者，再持久保存
 `consumerMode=external-consumer`。模式保存后必须停止旧 poll/bridge，等待已捕获
 的会话/工具工作收尾，再建立外部模式 Runtime。取消、缺失凭据或启动失败保留
-外部模式；释放消费者、插件重启与凭据重绑不恢复 standalone。配置保存拒绝显式
-降级。冷启动的外部 Runtime 不调用 Harness.ensureRunning，不创建业务 Session
+外部模式；释放消费者、插件重启与凭据重绑不恢复 standalone。配置保存在线性写队列内
+读取当前记录并核验有效模式；遗漏或 undefined 保留 external，显式降级拒绝。
+TG/QQ 凭据重绑、QQ 扫码激活和已排队的重连，在账号 transition 内重新读取持久配置
+选择 Runtime；旧 Runtime 未成功 drain 时保留原句柄并拒绝替换。
+冷启动的外部 Runtime 不调用 Harness.ensureRunning，不创建业务 Session
 或独立 Agent，不装普通文本/typing 中间件，也不启用原私聊命令或主动发送路径。
 
 Telegram 冷启动在消费者附着前只认证账号，不发起 getUpdates；附着后的 Runtime 沿用原 cursor。
@@ -81,4 +84,8 @@ scripted transport。`MBOT_IM_UPSTREAM_TGZ`、`MBOT_IM_BUILD_DEPS` 可提供离�
 实际 polaris 安装与 MBot 绑定必须在补丁独立 QA、Host 修复、域准入和 outbox
 交付后用官方安装/ConfigEditor 执行；现有服务仍保持原样。R5 不在本阶段范围。
 
-当前证据见 [平台验收记录](im-platform-evidence.json)：9项契约测试和类型检查通过，实际 tarball 的 TelegramApi/QQ SDK流程通过，DSH rc.5官方安装后的源码/声明/bundle与固定hash一致。真实账号连接、生产投递和polaris安装仍未执行；R5暂缓。
+当前证据见 [平台验收记录](im-platform-evidence.json)：9 项契约与 13 项生命周期测试、
+类型检查和实际 tarball 的 TelegramApi/QQ SDK 流程通过。独立 npm ci 重建的包字节
+一致；DSH rc.5 官方隔离安装后的 11 个修改源文件、2 个新增模块、声明及 bundle
+与固定 hash 一致。生命周期回归覆盖凭据重绑、QQ 扫码、旧重连快照、并发降级、
+消费者附着/释放与 drain 失败。真实账号连接、生产投递和 polaris 安装仍未执行；R5 暂缓。
