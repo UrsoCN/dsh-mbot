@@ -1,3 +1,4 @@
+import { rejectCurrentInHistory } from '../journal/contract.js'
 // Frozen v1–v6 persisted turn contracts. Read/validate only; no migration or writes.
 // New lifecycle/schema support belongs in a separate codec, never by widening this reader.
 import { isDeepStrictEqual } from 'node:util'
@@ -102,6 +103,7 @@ const runIdPattern = /^\d{8}T\d{6}Z-turn-[a-f0-9]{16}$/u
 const isSingleLineNonEmpty = value => typeof value === 'string' && value.length > 0 && !/[\0\r\n]/u.test(value)
 
 export function validateHistoricalJournalIdentity(ledger, workspace) {
+  rejectCurrentInHistory(ledger)
   const validVersion = supportsTurnJournal(ledger?.schemaVersion, ledger?.writerScope)
   const validJournal = Boolean(
     validVersion

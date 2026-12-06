@@ -1,3 +1,4 @@
+import { validateTurnAnchor, hasCurrentContract } from '../journal/contract.js'
 // Durable private turn state directory management, validation, and atomic fsync writes.
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, open, realpath, rename } from 'node:fs/promises'
@@ -60,7 +61,7 @@ async function ensureAncestors(root) {
   return ensurePrivateDir(root)
 }
 
-export async function createDurableTurnDir(workspace, runId, env = process.env) {
+export async function createDurableTurnDir(workspace, runId, env = process.env, { current = false } = {}) {
   const realWs = await realpath(workspace)
   if (realWs !== workspace) throw new Error('Bot workspace must be canonical')
   const loc = durableTurnLocation(workspace, runId, env)
@@ -69,7 +70,7 @@ export async function createDurableTurnDir(workspace, runId, env = process.env) 
   if (realRoot === realWs || realRoot.startsWith(`${realWs}/`) || realWs.startsWith(`${realRoot}/`)) {
     throw new Error('Durable turn state root must be outside the Bot data worktree')
   }
-  const turnsRoot = join(realRoot, 'turns')
+  const turnsRoot = join(realRoot, current ? 'journal-turns' : 'turns')
   const bucket = join(turnsRoot, loc.key)
   const dir = join(bucket, runId)
   await ensurePrivateDir(turnsRoot)
@@ -109,7 +110,7 @@ export async function validateTurnScratch(journal, env = process.env) {
   if (realRoot === workspace || realRoot.startsWith(`${workspace}/`) || workspace.startsWith(`${realRoot}/`)) {
     throw new Error('Durable turn state root overlaps Bot data worktree')
   }
-  const expectedTurns = join(realRoot, 'turns')
+  const expectedTurns = join(realRoot, hasCurrentContract(journal) ? 'journal-turns' : 'turns')
   const expectedBucket = join(expectedTurns, loc.key)
   const expectedDir = join(expectedBucket, runId)
   if (scratch !== expectedDir) throw new Error('Durable turn snapshot path does not match workspace/run identity')
@@ -120,6 +121,7 @@ export async function validateTurnScratch(journal, env = process.env) {
     }
   }
   if (basename(expectedDir) !== runId) throw new Error('Durable turn snapshot directory name mismatch')
+  validateTurnAnchor(journal)
   return { mode: 'durable', path: expectedDir }
 }
 

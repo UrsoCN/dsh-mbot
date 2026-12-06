@@ -1,3 +1,4 @@
+import { historicalJournalBridge } from './historical-journal-bridge.mjs'
 import { createHash } from 'node:crypto'
 import { HostWriteProxy } from '../core/transaction/write-proxy.js'
 import { proveTurnReceipt, pendingReceipt } from '../plugin/receipt-proof.js'
@@ -782,7 +783,7 @@ async function domainTurn(t, { failures, prepare, mailbox = false, ownership = d
     onExpiry: async () => {}, onCancel: async () => {} }
   // Production service rejects reserved activation. Exercise the internal bridge contract directly.
   const lease = await openTurn(ctx.mbot, plugin.packageRoot, bot, options)
-  const snapshot = { schemaVersion: 2, ...(ownership.candidateVersion ? { candidateVersion: ownership.candidateVersion } : {}), kind: 'turn-input', visibility: scope.visibility, botId: bot.botId,
+  const snapshot = { schemaVersion: 2, journalContract: lease.journalContract, journalProof: lease.journalProof, ...(ownership.candidateVersion ? { candidateVersion: ownership.candidateVersion } : {}), kind: 'turn-input', visibility: scope.visibility, botId: bot.botId,
     sessionId: record.sessionId, conversationId: record.conversationId, turn: 1, runId: lease.identity.runId,
     role: 'chief', memoryCommit: lease.snapshot.head, knowledge: lease.snapshot.knowledge, contextEpoch: 1, previous: null,
     sourceCut: { throughSeq: session.seq - 1, events: contextReferences([]) }, input: [{ messageId: user.id, hash: contextHash(user) }] }
@@ -907,7 +908,7 @@ test('domain candidates bind native provenance and redaction, deduplicate retrie
   const omitted = structuredClone(meta)
   omitted.runtime.journal_schema_version = 4
   delete omitted.runtime.candidates
-  assert.throws(() => sealContextAudit(omitted, f.log().events, f.ws), /original domain audit/u)
+  assert.throws(() => sealContextAudit(omitted, f.log().events, f.ws), /original domain audit|cannot be downgraded/u)
   const native = structuredClone(f.log().events)
   native.find(event => event.type === 'tool/call').data.arguments = JSON.stringify({ action: 'remember', text: 'forged' })
   assert.throws(() => verifyCandidateAudit(f.ws, result.head, meta, native), /native tool dispatch|successful native receipt/u)
@@ -971,11 +972,11 @@ test('domain candidate recovery rejects readonly proofs and preserves cancellati
   const directory = await mkdtemp('/tmp/mbot-runtime-recovery.')
   t.after(() => rm(directory, { recursive: true, force: true }))
   const proof = join(directory, 'proof.json'), ownerStart = await processStart()
-  const evidence = { schemaVersion: 1, kind: 'runtime-quiescent', mode: 'recorded-domain-v1',
+  const evidence = { schemaVersion: 1, kind: 'runtime-quiescent', mode: 'recorded-domain-readonly-v1', journalContract: journal.journalContract, authority: 'recorded-writers',
     ownerPid: process.pid, ownerStart, bootId: await currentBootId(), journalHash: journalDigest(journal), log: f.log(), input }
   await writeFile(proof, JSON.stringify(evidence), { mode: 0o600 })
-  await assert.rejects(validateRecoveryProof(proof, journal), /writer contract/u)
-  evidence.mode = 'recorded-domain-candidates-v1'
+  await assert.rejects(validateRecoveryProof(proof, journal), /writer contract|journal lifecycle|historical proof mode/u)
+  evidence.mode = 'current-lifecycle-v1'
   await writeFile(proof, JSON.stringify(evidence), { mode: 0o600 })
   const before = git(f.ws, 'rev-parse', 'HEAD')
   const output = await f.ctx.mbot.execute('mbot', ['recover'], { workspace: f.ws, recoveryOwner: { pid: process.pid, start: ownerStart, runtimeProof: proof } })
@@ -1104,7 +1105,7 @@ test('domain v4 bridge pins filtered context and tools, seals Git audit, and res
   assert.deepEqual(lease.snapshot.conversation, scope)
   assert.ok(!JSON.stringify(lease.snapshot).includes('# 全局记忆'))
   const journal = JSON.parse(await readFile(join(ws, '.mbot/runs/active-turn.json'), 'utf8'))
-  assert.equal(journal.schemaVersion, 4)
+  assert.equal(journal.schemaVersion, 1)
   assert.deepEqual(journal.conversation, scope)
   const boot = await lease.execute('botctl', ['boot', 'chief'])
   assert.equal(boot.exitCode, 0, boot.stderr)
@@ -1118,7 +1119,7 @@ test('domain v4 bridge pins filtered context and tools, seals Git audit, and res
   for (const [args, expected] of [[['boot', 'chief'], boot.stdout], [['view', policy.references[0]], view.stdout]]) {
     assert.equal(JSON.stringify(await executeDomainData(ws, captured.journal, captured.snapshot, args)) + '\n', expected)
   }
-  assert.throws(() => readDomainTransaction(journal.scratch, `${ws}-foreign`), /identity changed/u)
+  assert.throws(() => readDomainTransaction(journal.scratch, `${ws}-foreign`), /identity changed|journal proof/u)
   for (const args of [['view', 'MEMORY.md'], ['boot', 'coder'], ['boot', 'chief', '--task', '001']]) {
     assert.equal((await lease.execute('botctl', args)).exitCode, 1)
   }
@@ -1140,7 +1141,7 @@ test('domain v4 bridge pins filtered context and tools, seals Git audit, and res
   assert.equal(git(ws, 'rev-list', '--count', `${base}..HEAD`), '1')
   assert.equal(git(ws, 'status', '--porcelain'), '')
   const meta = JSON.parse(git(ws, 'show', `${result.head}:${result.meta}`))
-  assert.equal(meta.runtime.journal_schema_version, 4)
+  assert.equal(meta.runtime.journal_schema_version, 1)
   assert.deepEqual(meta.runtime.conversation, scope)
   assert.deepEqual(meta.runtime.context.snapshot, snapshot)
   assert.deepEqual(sealContextAudit(meta, log().events, ws), meta.runtime.context)
@@ -1199,7 +1200,7 @@ test('interrupted domain v4 data bridge recovers the original snapshot and commi
   const directory = await mkdtemp('/tmp/mbot-runtime-recovery.')
   t.after(() => rm(directory, { recursive: true, force: true }))
   const ownerStart = await processStart(), proof = join(directory, 'proof.json')
-  await writeFile(proof, JSON.stringify({ schemaVersion: 1, kind: 'runtime-quiescent', mode: 'recorded-domain-v1',
+  await writeFile(proof, JSON.stringify({ schemaVersion: 1, kind: 'runtime-quiescent', mode: 'current-lifecycle-v1', journalContract: journal.journalContract, authority: 'recorded-writers',
     ownerPid: process.pid, ownerStart, bootId: await currentBootId(), journalHash: journalDigest(journal), log: log(), input }), { mode: 0o600 })
   const before = git(ws, 'rev-parse', 'HEAD')
   const output = await ctx.mbot.execute('mbot', ['recover'], { workspace: ws, recoveryOwner: { pid: process.pid, start: ownerStart, runtimeProof: proof } })
@@ -1209,7 +1210,7 @@ test('interrupted domain v4 data bridge recovers the original snapshot and commi
   assert.equal(git(ws, 'rev-list', '--count', `${before}..HEAD`), '1')
   const meta = JSON.parse(await readFile(join(ws, result.meta), 'utf8'))
   assert.deepEqual(meta.runtime.conversation, scope)
-  assert.equal(meta.runtime.journal_schema_version, 4)
+  assert.equal(meta.runtime.journal_schema_version, 1)
   assert.equal(meta.runtime.context.snapshot.schemaVersion, 2)
   assert.equal((await ctx.mbot.execute('mbot', ['recover'], { workspace: ws })).stdout.trim(), '{"kind":"recovered","needed":false}')
   assert.equal(git(ws, 'rev-parse', 'HEAD'), result.head)
@@ -1542,7 +1543,7 @@ test('delegated actors share one commit with fixed role/task snapshots and rejec
   const candidate = git(ws, 'ls-tree', '-r', '--name-only', 'HEAD').split('\n').find(path => path.startsWith('inbox/') && path.endsWith('.md'))
   assert.match(git(ws, 'show', `HEAD:${candidate}`), new RegExp(`by: coder;.*task: ${tasks[0]}`, 'u'))
   const meta = JSON.parse(await readFile(join(ws, result.meta), 'utf8'))
-  assert.equal(meta.runtime.journal_schema_version, 3)
+  assert.equal(meta.runtime.journal_schema_version, 1)
   assert.equal(meta.runtime.actors[0].state, 'revoked')
   assert.equal(meta.runtime.actors[0].role, 'coder')
   assert.ok(!JSON.stringify(meta).includes(token))
@@ -1649,7 +1650,7 @@ test('delegated journal downgrade or missing ownership proof cannot enable actor
   await writeFile(journalPath, JSON.stringify({ ...JSON.parse(original), schemaVersion: 2 }))
   const denied = await actor.execute('botctl', ['remember', 'downgraded journal'])
   assert.equal(denied.exitCode, 1)
-  assert.match(denied.stderr, /identity changed/u)
+  assert.match(denied.stderr, /identity changed|journal proof/u)
   await writeFile(journalPath, original)
   lease.child.terminate()
   await lease.child.waitForExit()
@@ -1907,7 +1908,7 @@ test('recovery preserves evidence when private snapshot, journal or lock identit
   t.after(() => rm(record.scratch, { recursive: true, force: true }))
   const base = git(ws, 'rev-parse', 'HEAD')
   await writeFile(journal, JSON.stringify({ ...record, turn: record.turn + 1 }))
-  await assert.rejects(recoverDataAfterExitedScan(ctx, bot.botId, ws), /does not match/u)
+  await assert.rejects(recoverDataAfterExitedScan(ctx, bot.botId, ws), /does not match|journal proof/u)
   await writeFile(journal, text)
   const saved = join(record.scratch, 'ignored/.mbot')
   const backup = join(record.scratch, 'ignored-mbot-backup')
@@ -1955,13 +1956,14 @@ for (const { outcome, crashAt } of recoveryOutcomeCases) {
     }
     const base = git(ws, 'rev-parse', 'HEAD')
     let lease
+    if (outcome === 'legacy') (await historicalJournalBridge(t, 'v1')).install(ctx)
     try {
       process.env.PATH = `${fixture}:${path}`
       lease = await ctx.mbot.beginTurn({ botId: bot.botId, sessionId: `crash-${crashAt}`, turn: 1, request: 'durable outcome' })
     } finally { process.env.PATH = path }
     const record = JSON.parse(await readFile(join(ws, '.mbot/runs/active-turn.json'), 'utf8'))
     t.after(() => rm(record.scratch, { recursive: true, force: true }))
-    assert.equal(record.schemaVersion, 2)
+    assert.equal(record.schemaVersion, 1)
     const reason = outcome === 'completed' ? { kind: 'completed' }
       : outcome === 'failed' ? { kind: 'error', error: { message: 'genuine fixture failure' } }
         : { kind: 'aborted', reason: { kind: 'user' } }
@@ -1984,15 +1986,8 @@ for (const { outcome, crashAt } of recoveryOutcomeCases) {
       head = git(ws, 'rev-parse', 'HEAD')
     }
     if (outcome === 'legacy') {
-      // A historical journal has version 1 in both durable/private copies.
-      await writeFile(join(ws, '.mbot/runs/active-turn.json'), JSON.stringify({ ...JSON.parse(await readFile(join(ws, '.mbot/runs/active-turn.json'), 'utf8')), schemaVersion: 1 }))
-      await writeFile(join(record.scratch, 'ledger.json'), JSON.stringify({ ...JSON.parse(await readFile(join(record.scratch, 'ledger.json'), 'utf8')), schemaVersion: 1 }))
-      const data = JSON.parse(savedMeta)
-      delete data.outcome
-      delete data.failure_count_effect
-      delete data.runtime.outcome_schema_version
-      delete data.runtime.execution_fault
-      await amendMeta(data)
+      assert.equal(record.schemaVersion, 1)
+      assert.equal(record.journalContract, undefined)
     } else if (outcome === 'cancelled' && crashAt === 'commit') {
       await amendMeta({ ...JSON.parse(savedMeta), failure_count_effect: 'reset' })
       await assert.rejects(recoverDataAfterExitedScan(ctx, bot.botId, ws), /invalid managed outcome/u)
@@ -2035,14 +2030,13 @@ test('unfinished v1 journal retains legacy failure semantics when recovered by t
   await configEditor(ctx, owner, ws)
   const bot = await ctx.mbot.importBot(ws)
   await writeFile(join(ws, '.mbot/failures'), '2\n')
+  const historical = await historicalJournalBridge(t, 'v1'); historical.install(ctx)
   const lease = await ctx.mbot.beginTurn({ botId: bot.botId, sessionId: 'legacy-unfinished', turn: 1, request: 'old turn stop' })
   const journalPath = join(ws, '.mbot/runs/active-turn.json')
   const record = JSON.parse(await readFile(journalPath, 'utf8'))
   t.after(() => rm(record.scratch, { recursive: true, force: true }))
   lease.child.stdin.end()
   await lease.child.done
-  await writeFile(journalPath, JSON.stringify({ ...JSON.parse(await readFile(journalPath, 'utf8')), schemaVersion: 1 }))
-  await writeFile(join(record.scratch, 'ledger.json'), JSON.stringify({ ...JSON.parse(await readFile(join(record.scratch, 'ledger.json'), 'utf8')), schemaVersion: 1 }))
   await writeFile(join(record.scratch, 'finish.json'), JSON.stringify({ kind: 'finish', token: record.token,
     reason: { kind: 'aborted', reason: { kind: 'user' } }, text: '' }))
   const result = await recoverDataAfterExitedScan(ctx, { botId: bot.botId })
@@ -2058,6 +2052,7 @@ test('durable turn state survives outside /tmp, validates cross-boot PID reuse, 
   const { ctx, ws, owner } = await app(t)
   await configEditor(ctx, owner, ws)
   const bot = await ctx.mbot.importBot(ws)
+  const historical = await historicalJournalBridge(t); historical.install(ctx)
   const lease = await ctx.mbot.beginTurn({ botId: bot.botId, sessionId: 'durable-session', turn: 1, request: 'durable evidence' })
   const journalPath = join(ws, '.mbot/runs/active-turn.json')
   const record = JSON.parse(await readFile(journalPath, 'utf8'))
@@ -2076,7 +2071,7 @@ test('durable turn state survives outside /tmp, validates cross-boot PID reuse, 
   const badVersion = { ...JSON.parse(originalJournal), scratchFormatVersion: 2 }
   await writeFile(journalPath, JSON.stringify(badVersion))
   await writeFile(join(record.scratch, 'ledger.json'), JSON.stringify({ ...JSON.parse(originalLedger), scratchFormatVersion: 2 }))
-  await assert.rejects(recoverDataAfterExitedScan(ctx, { botId: bot.botId }), /incomplete turn journal|unsafe/iu)
+  await assert.rejects(recoverDataAfterExitedScan(ctx, { botId: bot.botId }), /incomplete turn journal|unsafe|journal proof/iu)
   // 2. Replacing scratch directory permissions with group/other bits must be refused.
   await writeFile(journalPath, originalJournal)
   await writeFile(join(record.scratch, 'ledger.json'), originalLedger)
@@ -2114,6 +2109,7 @@ test('legacy /tmp/mbot-turn.* snapshots remain readable for pre-R1 journal recov
   const { ctx, ws, owner } = await app(t)
   await configEditor(ctx, owner, ws)
   const bot = await ctx.mbot.importBot(ws)
+  const historical = await historicalJournalBridge(t, 'v1'); historical.install(ctx)
   const lease = await ctx.mbot.beginTurn({ botId: bot.botId, sessionId: 'legacy-tmp-reader', turn: 1, request: 'pre-r1 snapshot' })
   const journalPath = join(ws, '.mbot/runs/active-turn.json')
   const record = JSON.parse(await readFile(journalPath, 'utf8'))
@@ -2645,6 +2641,7 @@ test('unsettled historical journal blocks fresh admission and version edits pres
   const { ctx, ws, owner } = await app(t)
   await configEditor(ctx, owner, ws)
   const bot = await ctx.mbot.importBot(ws)
+  ;(await historicalJournalBridge(t)).install(ctx)
   const lease = await ctx.mbot.beginTurn({ botId: bot.botId, sessionId: 'frozen-journal', turn: 1, request: 'Keep original journal contract' })
   lease.child.stdin.end(); await lease.child.done
   const path = join(ws, '.mbot/runs/active-turn.json'), bytes = await readFile(path, 'utf8'), journal = JSON.parse(bytes)
@@ -2658,7 +2655,7 @@ test('unsettled historical journal blocks fresh admission and version edits pres
     assert.equal(await readFile(path, 'utf8'), altered)
     assert.equal(await readFile(join(journal.scratch, 'ledger.json'), 'utf8'), saved)
     if (version === 1) {
-      await assert.rejects(recoverDataAfterExitedScan(ctx, bot.botId, ws), /does not match/u)
+      await assert.rejects(recoverDataAfterExitedScan(ctx, bot.botId, ws), /does not match|journal proof/u)
       assert.equal(await readFile(path, 'utf8'), altered)
     }
     assert.equal(git(ws, 'rev-parse', 'HEAD'), baseline)
@@ -2725,4 +2722,30 @@ test('browser and Host management codecs accept the same CAS requests and reject
     assert.throws(() => managementRequest(request), /Invalid/u)
     assert.throws(() => browser(request), /Invalid/u)
   }
+})
+
+
+test('current durable proof cannot become historical by deleting markers or changing versions', async t => {
+  const { ctx, ws, owner } = await app(t)
+  await configEditor(ctx, owner, ws)
+  const bot = await ctx.mbot.importBot(ws)
+  const lease = await ctx.mbot.beginTurn({ botId: bot.botId, sessionId: 'current-contract', turn: 1, request: 'Retain the durable input proof' })
+  lease.child.stdin.end(); await lease.child.done
+  const path = join(ws, '.mbot/runs/active-turn.json'), bytes = await readFile(path, 'utf8'), journal = JSON.parse(bytes)
+  t.after(() => rm(journal.scratch, { recursive: true, force: true }))
+  const originalLedger = await readFile(join(journal.scratch, 'ledger.json'), 'utf8'), head = git(ws, 'rev-parse', 'HEAD')
+  const stripped = { ...journal, schemaVersion: 2 }
+  delete stripped.format; delete stripped.journalContract; delete stripped.journalProof
+  for (const altered of [{ ...journal, schemaVersion: 3 }, { ...journal, journalProof: undefined }, stripped]) {
+    await writeFile(path, JSON.stringify(altered))
+    await assert.rejects(recoverDataAfterExitedScan(ctx, bot.botId, ws), /journal|contract|snapshot|proof/u)
+    assert.equal(await readFile(path, 'utf8'), JSON.stringify(altered))
+    assert.equal(await readFile(join(journal.scratch, 'ledger.json'), 'utf8'), originalLedger)
+    assert.equal(git(ws, 'rev-parse', 'HEAD'), head)
+  }
+  await writeFile(path, bytes)
+  assert.equal((await recoverDataAfterExitedScan(ctx, bot.botId, ws)).needed, true)
+  const settled = git(ws, 'rev-parse', 'HEAD')
+  assert.equal((await recoverDataAfterExitedScan(ctx, bot.botId, ws)).needed, false)
+  assert.equal(git(ws, 'rev-parse', 'HEAD'), settled)
 })

@@ -705,17 +705,19 @@ test('core remains independent of the Host and SDK', async () => {
 })
 
 test('fresh write policy rejects unknown ownership without changing persisted contracts', () => {
-  assert.deepEqual(selectTurnWriteContract({}), { lifecycle: 'data-subprocesses', policy: 'private', schemaVersion: 2 })
+  assert.equal(selectTurnWriteContract({}).lifecycle, 'data-turn')
+  assert.equal(selectTurnWriteContract({}).policy, 'private-data')
+  assert.ok(selectTurnWriteContract({}).proofs.includes('repo-locks-v1'))
   const privateHeader = { writerScope: 'agent-runtime', runtimeOwnership: { schemaVersion: 1, mode: 'foreground-only', workerDepth: 0, tools: ['botctl'] } }
-  assert.equal(selectTurnWriteContract(privateHeader).schemaVersion, 2)
-  assert.equal(selectTurnWriteContract({ ...privateHeader, runtimeOwnership: { schemaVersion: 2, mode: 'foreground-workers', workerDepth: 1, maxWorkers: 2, tools: ['botctl'], workerTools: ['botctl'] } }).schemaVersion, 3)
+  assert.equal(selectTurnWriteContract(privateHeader).policy, 'private-foreground')
+  assert.equal(selectTurnWriteContract({ ...privateHeader, runtimeOwnership: { schemaVersion: 2, mode: 'foreground-workers', workerDepth: 1, maxWorkers: 2, tools: ['botctl'], workerTools: ['botctl'] } }).policy, 'private-workers')
   const conversation = { botId: 'bot-00000000-0000-4000-8000-000000000001', sessionId: 'session-00000000-0000-4000-8000-000000000002',
     conversationId: 'conversation-00000000-0000-4000-8000-000000000003', conversationKey: `domain:${'a'.repeat(64)}`, visibility: 'group', accessHash: 'b'.repeat(64) }
   for (const [ownership, version] of [[domainOwnership, 4], [domainCandidateOwnership, 5], [domainCompactionOwnership, 6]]) {
     const header = { writerScope: 'agent-runtime', botId: conversation.botId, sessionId: conversation.sessionId, conversation, runtimeOwnership: ownership,
       compactionPolicyVersion: ownership.compactionPolicyVersion }
     const original = JSON.stringify(header)
-    assert.equal(selectTurnWriteContract(header).schemaVersion, version)
+    assert.equal(selectTurnWriteContract(header).policy, ({ 4: 'domain-readonly', 5: 'domain-candidates', 6: 'domain-compaction' })[version])
     assert.equal(JSON.stringify(header), original)
     assert.throws(() => selectTurnWriteContract({ ...header, runtimeOwnership: { ...ownership, schemaVersion: 7 } }), /Unsupported/u)
     assert.throws(() => selectTurnWriteContract({ ...header, sessionId: 'another-session' }), /identity/u)
@@ -1209,4 +1211,24 @@ test('configuration CAS fences file bytes, ignores unrelated HEAD changes and pr
   await assert.rejects(updateWorkspaceConfig(ws, { MBOT_TIMEOUT: 252 }, { env, expectedVersion: changed.version }), /CONFIG_CONFLICT/u)
   await assert.rejects(updateWorkspaceConfig(ws, { MBOT_TIMEOUT: 0 }, { env: { ...env, MBOT_TIMEOUT: '333' } }), /positive integer/u)
   assert.equal((await readWorkspaceConfiguration(ws, { env })).effective.MBOT_TIMEOUT.value, 241)
+})
+
+
+test('maintenance publication anchor preserves exact intent and forbids history downgrade', async t => {
+  const { ws, env } = await reviewFixture(t, 'current-maintenance-anchor')
+  const { writeMaintenanceJournal, readMaintenanceJournal, clearMaintenanceJournal } = await import('../core/maintenance/journal.js')
+  const written = await writeMaintenanceJournal(ws, { kind: 'compact', phase: 'running', maintenanceId: 'compact-fixture',
+    botId: 'fixture-bot', sessionId: 'fixture-session', baselineSeq: -1, memoryCommit: 'a'.repeat(40), knowledgeVersion: 'b'.repeat(64) }, env)
+  const bytes = await readFile(written.file, 'utf8'), current = JSON.parse(bytes)
+  await rm(written.file)
+  assert.deepEqual((await readMaintenanceJournal(ws, env)).record, current)
+  await writeFile(written.file, bytes, { mode: 0o600 })
+  const stripped = { ...current }
+  delete stripped.format; delete stripped.journalContract; delete stripped.journalProof
+  await writeFile(written.file, JSON.stringify(stripped), { mode: 0o600 })
+  await assert.rejects(readMaintenanceJournal(ws, env), /drop.*anchor/u)
+  assert.equal(await readFile(written.file, 'utf8'), JSON.stringify(stripped))
+  await writeFile(written.file, bytes, { mode: 0o600 })
+  await clearMaintenanceJournal(ws, env)
+  assert.equal(await readMaintenanceJournal(ws, env), null)
 })

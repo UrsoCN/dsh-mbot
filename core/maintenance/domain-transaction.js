@@ -1,3 +1,4 @@
+import { hasCurrentContract } from '../journal/contract.js'
 // Runs inside the locked maintenance helper; Git inherits its scoped lock descriptors.
 import { mkdir, readFile, lstat, realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -6,7 +7,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { contextHash } from '../conversation/hash.js'
 import { resolveStateRoot, atomicWriteSync, syncDir } from '../transaction/state.js'
 import { currentBootId, processStart } from '../transaction/process.js'
-import { maintenanceLocation, readMaintenanceJournal, writeMaintenanceJournal, clearMaintenanceJournal, isMaintenanceOwnerLive } from './journal.js'
+import { maintenanceLocation, readMaintenanceJournal, writeMaintenanceJournal, writeHistoricalMaintenanceRecovery, clearMaintenanceJournal, isMaintenanceOwnerLive } from './journal.js'
 import { baseline, lockIdentity, verifyBaseline, applyWrites, rollbackWrites, maintenanceHead, maintenanceMarker, markerMatches, ensureMaintenanceParents } from './files.js'
 
 async function privateJson(path, max = 32 * 1024 * 1024) {
@@ -28,7 +29,7 @@ export class DomainMaintenanceTransaction {
     const state = { ...this.state, ...additions, phase }, hash = contextHash(state)
     const path = join(this.directory, `${hash}.json`)
     await atomicWriteSync(path, JSON.stringify(state) + '\n')
-    await writeMaintenanceJournal(this.workspace, { schemaVersion: 2, kind: this.kind, phase,
+    await (this.historicalRecovery ? writeHistoricalMaintenanceRecovery : writeMaintenanceJournal)(this.workspace, { ...(this.historicalRecovery ? { schemaVersion: 2 } : {}), kind: this.kind, phase,
       maintenanceId: state.maintenanceId, botId: state.scope.botId, sessionId: state.scope.sessionId,
       directory: this.directory, stateHash: hash, host: state.host,
       ...(this.kind === 'domain-compact' ? { baselineSeq: state.capture.cut.throughSeq } : {}) })
@@ -127,7 +128,7 @@ export class DomainMaintenanceTransaction {
   async recover({ scope, role, log, captured = false, host }) {
     if (host.pid !== process.ppid || host.start !== await processStart(host.pid) || host.bootId !== await currentBootId()) throw new Error('Recovery Host birth identity changed')
     const journal = await readMaintenanceJournal(this.workspace), record = journal?.record
-    if (!record || record.schemaVersion !== 2 || record.kind !== this.kind) throw new Error('No supported domain maintenance journal')
+    if (!record || (!hasCurrentContract(record) && record.schemaVersion !== 2) || record.kind !== this.kind) throw new Error('No supported domain maintenance journal')
     if (await isMaintenanceOwnerLive(record)) throw new Error('Original maintenance writer is still alive')
     if (await isMaintenanceOwnerLive({ ownerPid: record.host?.pid, ownerStart: record.host?.start, bootId: record.host?.bootId })
       && !(captured && record.host.pid === host.pid && record.host.start === host.start && record.host.bootId === host.bootId)) throw new Error('Original maintenance Host has no drained ownership proof')
@@ -153,6 +154,7 @@ export class DomainMaintenanceTransaction {
       || ['committing', 'committed'].includes(state.phase) && (!/^[a-f0-9]{40,64}$/u.test(state.commit ?? '') || !/^[a-f0-9]{40,64}$/u.test(state.tree ?? ''))
       || state.phase === 'settled' && !['committed', 'aborted'].includes(state.settledFrom)) throw new Error('Invalid maintenance phase evidence')
     this.state = state
+    this.historicalRecovery = !hasCurrentContract(record)
     try { markerMatches(this.workspace, state.marker) }
     catch (error) {
       if (error.code !== 'ENOENT' || !['prepared', 'settled'].includes(state.phase)) throw error

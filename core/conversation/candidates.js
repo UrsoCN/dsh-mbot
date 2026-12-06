@@ -1,3 +1,4 @@
+import { hasCandidates, isDomainTurn } from '../journal/contract.js'
 // Domain candidates are untrusted suggestions, never live memory. Their bytes
 // and native tool provenance are sealed by the parent turn's Git audit.
 import { isDeepStrictEqual } from 'node:util'
@@ -65,7 +66,7 @@ export function readCandidateFileSync(workspace, relative) {
 }
 
 export async function appendCandidate(workspace, journal, snapshot, callId, raw, clean) {
-  if (![5, 6].includes(journal.schemaVersion) || snapshot.candidateVersion !== 1) throw new Error('This domain contract cannot write candidates')
+  if (!hasCandidates(journal) || snapshot.candidateVersion !== 1) throw new Error('This domain contract cannot write candidates')
   candidateText(raw); candidateText(clean)
   if (typeof callId !== 'string' || !/^[^\x00-\x1f\x7f]{1,256}$/u.test(callId)) throw new Error('Invalid candidate tool call identity')
   const path = candidatePath(journal.conversation, journal.runId)
@@ -138,7 +139,7 @@ export function sealDomainCandidates(meta, events, bytes) {
 /** Independent read proof uses the original audit commit, never current files. */
 export function verifyCandidateAudit(workspace, commit, meta, events) {
   const version = meta.runtime.journal_schema_version
-  if (![5, 6].includes(version)) {
+  if (!hasCandidates(meta.runtime)) {
     if (meta.runtime.candidates !== undefined) throw new Error('Candidate audit cannot be downgraded')
     return
   }

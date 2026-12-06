@@ -1,3 +1,4 @@
+import { rejectCurrentInHistory } from '../../core/journal/contract.js'
 // Frozen historical turn proof reader; orchestration/writer changes belong outside this module.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -30,6 +31,7 @@ export function verifyRecoveryAudit(workspace, header, events, result, actors, p
     parentHash = git('show', '-s', '--format=%P', result.head).trim()
     commitBody = git('show', '-s', '--format=%B', result.head)
   }
+  rejectCurrentInHistory(meta)
   const end = events.findLast(event => event.type === 'turn/end' && event.data.turn === header.turn)
   const assistant = events.findLast(event => event.type === 'assistant/message' && event.data.turn === header.turn && event.seq < end?.seq)
   const text = assistant?.data.message.content.filter(block => block.type === 'text').map(block => block.text).join('\n') ?? ''

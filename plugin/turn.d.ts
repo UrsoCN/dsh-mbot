@@ -20,6 +20,8 @@ export interface ContextSnapshot {
   readonly candidateVersion?: 1
   readonly documents?: readonly (ConversationKnowledge['documents'][number] & { readonly text: string })[]
 }
+export interface JournalContract { readonly format: 'mbot-journal'; readonly version: 1; readonly proofs: readonly string[]; readonly lifecycle: 'data-turn' | 'agent-turn' | 'maintenance'; readonly policy: 'private-data' | 'private-foreground' | 'private-workers' | 'domain-readonly' | 'domain-candidates' | 'domain-compaction' | 'private-compact' | 'bot-sleep' | 'domain-dream' | 'domain-compact' }
+export interface JournalProof { readonly version: 1; readonly contractHash: string; readonly headerHash: string; readonly identityHash: string }
 export interface TurnIdentity { readonly botId: string; readonly sessionId: string; readonly turn: number; readonly runId: string }
 export interface TurnOutcome { reason: { kind: string; [key: string]: unknown }; text: string }
 export type ManagedOutcome = 'completed' | 'cancelled' | 'failed'
@@ -56,6 +58,8 @@ export declare class ActorLease {
 }
 export interface BeginTurnOptions { compactionPolicyVersion?: 1 | 2; runtimeOwnership?: RuntimeOwnership; botId?: string; sessionId: string; turn: number; request: string; requestIds?: string[]; /** Native claimed input, required to seal agent-runtime replies. */ messages?: readonly import('@deepseek-ai/dsh-llm').UserMessage[]; /** Admission cancellation; published work uses cancel(). */ signal?: AbortSignal; finalizationTimeoutMs?: number; writerScope?: 'data-subprocesses' | 'agent-runtime'; /** Required for agent-runtime: cancel and join the model/tools before settlement. */ onExpiry?: () => Promise<void>; onCancel?: (message: string) => Promise<void> }
 export declare class TurnLease {
+  readonly journalContract: Readonly<JournalContract>
+  readonly journalProof: Readonly<JournalProof>
   readonly identity: TurnIdentity
   readonly snapshot: ContextSnapshot
   readonly runtimeOwnership?: Readonly<RuntimeOwnership>

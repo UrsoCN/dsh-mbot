@@ -1,3 +1,4 @@
+import { journalFormat, createTurnProof, validateCurrentTurn, validateTurnAnchor, hasCurrentContract, hasWorkers, isDomainTurn, hasCandidates } from '../journal/contract.js'
 import { archiveJournalPath } from '../maintenance/archive.js'
 // Pure Node managed-turn and recovery transaction engine.
 // Replaces bin/mbot-turn, lib/turn.sh, and lib/turn-recovery.sh without DSH/Cordis dependencies.
@@ -409,7 +410,7 @@ async function finalizeTurn({
   runtimeRecoveryProof = '',
   hooks,
 }) {
-  if (ledger.schemaVersion === 3) {
+  if (hasWorkers(ledger)) {
     if (recovering) {
       await hooks.validateRecoveryProof(runtimeRecoveryProof, workspace)
     } else {
@@ -420,7 +421,7 @@ async function finalizeTurn({
     throw new Error('Git directory replaced during managed turn')
   }
 
-  const isDomain = [4, 5, 6].includes(ledger.schemaVersion)
+  const isDomain = isDomainTurn(ledger)
   const domainGuard = isDomain
     ? rel => hooks.checkDomainGuard(scratch, workspace, rel, eventsFile)
     : null
@@ -437,7 +438,7 @@ async function finalizeTurn({
   })
 
   let candidate = ''
-  if ([5, 6].includes(ledger.schemaVersion)) {
+  if (hasCandidates(ledger)) {
     candidate = await hooks.domainCandidatePath(scratch, workspace)
     if (!hooks.checkDomainGuard(scratch, workspace, candidate, eventsFile)) {
       recordViolation(scratch, candidate, 'candidate_receipt_mismatch')
@@ -516,7 +517,7 @@ async function finalizeTurn({
   copyFileSync(eventsFile, join(workspace, '.mbot/runs', `${runId}.session.jsonl`))
 
   repoGit(workspace, ['add', '-A', '--', 'BOARD.md', 'tasks', 'inbox', transcriptRel, metaRel], { gitDir })
-  if ([5, 6].includes(ledger.schemaVersion) && candidate && existsSync(join(workspace, candidate))) {
+  if (hasCandidates(ledger) && candidate && existsSync(join(workspace, candidate))) {
     repoGit(workspace, ['add', '--', candidate], { gitDir })
   }
 
@@ -628,7 +629,7 @@ export async function runManagedTurn({
       const stamp = now.toISOString().replace(/[-:]/gu, '').replace(/\.\d{3}Z$/u, 'Z')
       const runId = `${stamp}-turn-${randomBytes(8).toString('hex')}`
       const bootId = await currentBootId()
-      const createdDir = await createDurableTurnDir(workspace, runId, env)
+      const createdDir = await createDurableTurnDir(workspace, runId, env, { current: true })
       scratch = createdDir.dir
 
       lineReader = createLineReader(stdin)
@@ -671,7 +672,7 @@ export async function runManagedTurn({
         lockInode = lockInodeStamp(workspace)
 
         ledger = {
-          schemaVersion: writeContract.schemaVersion,
+          format: journalFormat, schemaVersion: 1, journalContract: writeContract,
           phase: 'active',
           runId,
           token: permitToken,
@@ -702,6 +703,9 @@ export async function runManagedTurn({
           ...(header.conversation == null ? {} : { conversation: header.conversation, contextHash }),
           ...(header.runtimeOwnership?.schemaVersion === 2 ? { actors: [] } : {}),
         }
+        ledger.journalProof = createTurnProof(ledger, header)
+        validateCurrentTurn(ledger, header)
+        writeFileSync(join(scratch, 'journal-contract.json'), JSON.stringify({ journalContract: ledger.journalContract, journalProof: ledger.journalProof }) + '\n', { encoding: 'utf8', mode: 0o600 })
         writeFileSync(join(scratch, 'ledger.json'), JSON.stringify(ledger) + '\n', { encoding: 'utf8', mode: 0o600 })
         writeFileSync(join(scratch, 'violations.jsonl'), '', { encoding: 'utf8', mode: 0o600 })
         writeFileSync(join(scratch, 'session-events.jsonl'), '', { encoding: 'utf8', mode: 0o600 })
@@ -714,7 +718,7 @@ export async function runManagedTurn({
         saveTurnSettings(scratch, config)
 
         for (const name of [
-          'header.json', 'token.json', 'ledger.json', 'ignored.list', 'settings',
+          'header.json', 'token.json', 'ledger.json', 'journal-contract.json', 'ignored.list', 'settings',
           'secrets.json', 'grants.json', 'session-events.jsonl', 'violations.jsonl', 'stderr',
         ]) {
           await syncFile(join(scratch, name))
@@ -760,7 +764,7 @@ export async function runManagedTurn({
 
         const readyFrame = {
           kind: 'ready',
-          journalSchemaVersion: ledger.schemaVersion,
+          journalSchemaVersion: ledger.schemaVersion, journalContract: ledger.journalContract, journalProof: ledger.journalProof,
           runId: ledger.runId,
           token: ledger.token,
           expiresAt: ledger.expiresAt,
@@ -990,7 +994,8 @@ export async function recoverManagedTurn({
         throw new Error('Agent Runtime recovery needs the live Host and native Session/tool coordination; use /mbot recover or botctl recover')
       }
 
-      validateHistoricalJournalIdentity(ledger, workspace)
+      if (hasCurrentContract(ledger)) validateCurrentTurn(ledger)
+      else validateHistoricalJournalIdentity(ledger, workspace)
 
       try {
         await validateTurnScratch(ledger, env)
@@ -1016,7 +1021,11 @@ export async function recoverManagedTurn({
 
       const header = readJsonSync(join(scratch, 'header.json'))
       const savedToken = readJsonSync(join(scratch, 'token.json'))
-      validateHistoricalHeaderIdentity(header, savedLedger, savedToken)
+      validateTurnAnchor(savedLedger)
+      if (hasCurrentContract(savedLedger)) {
+        validateCurrentTurn(savedLedger, header)
+        if (header.botId !== savedLedger.botId || header.sessionId !== savedLedger.sessionId || header.turn !== savedLedger.turn || savedToken !== savedLedger.token) throw new Error('Current turn input identity changed')
+      } else validateHistoricalHeaderIdentity(header, savedLedger, savedToken)
 
       await hooks.checkWriters(ledgerPath, env.MBOT_RECOVERY_OWNER || '0', env.MBOT_RECOVERY_START || '', runtimeRecoveryProof)
 
@@ -1102,7 +1111,7 @@ export async function recoverManagedTurn({
             await hooks.materializeRuntimeRecovery(runtimeRecoveryProof, workspace)
             eventsFile = join(scratch, 'runtime-recovery.events.jsonl')
             finishFile = join(scratch, 'runtime-recovery.finish.json')
-            if (ledger.schemaVersion === 3) {
+            if (hasWorkers(ledger)) {
               turnLedger = readJsonSync(join(scratch, 'runtime-recovery.ledger.json'))
             }
           } else if (!existsSync(finishFile)) {

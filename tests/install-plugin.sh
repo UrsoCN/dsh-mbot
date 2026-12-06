@@ -66,7 +66,7 @@ const required = [
   "core/maintenance/domain-dream-transaction.js", "core/maintenance/domain-compact-audit.js", "core/maintenance/domain-compact-transaction.js",
   "plugin/dsh-adapter/maintenance-evidence.js", "core/maintenance/index.js", "core/maintenance/lifecycle.js", "core/maintenance/archive.js", "core/maintenance/transcript-source.js",
   "core/transaction/outcome.js", "core/transaction/write-proxy.js", "core/transaction/journal-write-contract.js",
-  "core/history/turn-journal-v1-v6.js", "core/history/turn-outcome-v1-v6.js",
+  "docs/unified-journal.md", "core/journal/native.js", "plugin/turn-audit.js", "plugin/context-history.js", "plugin/worker-journal.js", "core/journal/contract.js", "core/journal/ownership.js", "core/journal/maintenance.js", "core/history/maintenance-journal-v1-v3.js", "plugin/turn-recovery.js", "plugin/turn-receipt.js", "core/history/turn-journal-v1-v6.js", "core/history/turn-outcome-v1-v6.js",
   "plugin/history/turn-recovery-v1-v6.js", "plugin/history/worker-journal-v3.js",
   "plugin/history/turn-receipt-v1-v6.js", "plugin/history/turn-audit-v1-v6.js", "plugin/history/context-v1-v2.js",
   "core/transaction/state.js", "core/transaction/process.js", "core/transaction/reply-proof.js",
@@ -233,7 +233,7 @@ async function probe(ctx) {
       messages: [domainUser], onExpiry: async () => {}, onCancel: async () => {} }
     await assert.rejects(ctx.mbot.beginTurn({ botId: bot.botId, ...domainOptions }), /admission path/u)
     const domainLease = await openTurn(ctx.mbot, packageRoot, bot, domainOptions)
-    appendPluginRecord(session, contextSnapshotType, { schemaVersion: 2, kind: 'turn-input', visibility: 'group', botId: bot.botId,
+    appendPluginRecord(session, contextSnapshotType, { schemaVersion: 2, journalContract: domainLease.journalContract, journalProof: domainLease.journalProof, kind: 'turn-input', visibility: 'group', botId: bot.botId,
       sessionId: conversation.sessionId, conversationId: conversation.conversationId, turn: 1, runId: domainLease.identity.runId,
       role: 'chief', memoryCommit: domainLease.snapshot.head, knowledge: domainLease.snapshot.knowledge, contextEpoch: 1, previous: null,
       sourceCut: { throughSeq: session.seq - 1, events: contextReferences([]) }, input: [{ messageId: domainUser.id, hash: contextHash(domainUser) }] })
@@ -247,14 +247,14 @@ async function probe(ctx) {
     const domainResult = await domainLease.finish({ reason: { kind: 'completed' }, text: '' })
     assert.equal(domainResult.success, true)
     const domainMeta = JSON.parse(execFileSync('git', ['-C', bot.workspacePath, 'show', `${domainResult.head}:${domainResult.meta}`], { encoding: 'utf8' }))
-    assert.equal(domainMeta.runtime.journal_schema_version, 4)
+    assert.equal(domainMeta.runtime.journal_schema_version, 1)
     assert.equal(domainMeta.runtime.context.snapshot.knowledge.version, view.knowledge.version)
-    // Upgrade the same internal Session to v5, preserving the original v4 audit.
+    // Change the same Session policy to candidates while retaining the readonly audit.
     const candidateUser = createUserMessage({ content: [{ type: 'text', text: 'installed domain candidate' }], source: { kind: 'user' } })
     session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [candidateUser] })
     const candidateStart = session.append('turn/start', { turn: 2 })
     const candidateLease = await openTurn(ctx.mbot, packageRoot, bot, { ...domainOptions, turn: 2, messages: [candidateUser], runtimeOwnership: domainCandidateOwnership })
-    appendPluginRecord(session, contextSnapshotType, { schemaVersion: 2, candidateVersion: 1, kind: 'turn-input', visibility: 'group', botId: bot.botId,
+    appendPluginRecord(session, contextSnapshotType, { schemaVersion: 2, journalContract: candidateLease.journalContract, journalProof: candidateLease.journalProof, candidateVersion: 1, kind: 'turn-input', visibility: 'group', botId: bot.botId,
       sessionId: conversation.sessionId, conversationId: conversation.conversationId, turn: 2, runId: candidateLease.identity.runId,
       role: 'chief', memoryCommit: candidateLease.snapshot.head, knowledge: candidateLease.snapshot.knowledge, contextEpoch: 1,
       previous: { schemaVersion: 1, snapshotHash: domainMeta.runtime.context.snapshotHash, knowledgeVersion: view.knowledge.version, contextEpoch: 1, commit: domainResult.head },
@@ -273,7 +273,7 @@ async function probe(ctx) {
     const candidateResult = await candidateLease.finish({ reason: { kind: 'completed' }, text: '' })
     assert.equal(candidateResult.success, true)
     const candidateMeta = JSON.parse(execFileSync('git', ['-C', bot.workspacePath, 'show', `${candidateResult.head}:${candidateResult.meta}`], { encoding: 'utf8' }))
-    assert.equal(candidateMeta.runtime.journal_schema_version, 5)
+    assert.equal(candidateMeta.runtime.journal_schema_version, 1)
     assert.equal(candidateMeta.runtime.candidates.count, 1)
     const { verifyCandidateAudit } = await installed('plugin/domain-candidates.js')
     verifyCandidateAudit(bot.workspacePath, candidateResult.head, candidateMeta, session.snapshotEvents().filter(event => event.seq >= candidateStart.seq))

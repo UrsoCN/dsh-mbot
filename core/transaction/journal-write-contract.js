@@ -1,15 +1,14 @@
-// Current writer policy. This selects a fresh turn's wire format; it never
-// converts a persisted journal. A unified turn/maintenance codec is deferred.
-import { validateOwnership, validateDomainHeader } from '../history/turn-journal-v1-v6.js'
+// Admission validates captured ownership before selecting the current durable contract.
+import { validateOwnership, validateDomainHeader } from '../journal/ownership.js'
 
-const contract = (lifecycle, policy, schemaVersion) => Object.freeze({ lifecycle, policy, schemaVersion })
-const data = contract('data-subprocesses', 'private', 2)
-const foreground = contract('agent-turn', 'private-foreground', 2)
-const workers = contract('agent-turn', 'private-workers', 3)
+import { journalContract } from '../journal/contract.js'
+const data = journalContract('private-data')
+const foreground = journalContract('private-foreground')
+const workers = journalContract('private-workers')
 const domains = Object.freeze({
-  'domain-foreground': contract('agent-turn', 'domain-readonly', 4),
-  'domain-candidates': contract('agent-turn', 'domain-candidates', 5),
-  'domain-compaction': contract('agent-turn', 'domain-compaction', 6),
+  'domain-foreground': journalContract('domain-readonly'),
+  'domain-candidates': journalContract('domain-candidates'),
+  'domain-compaction': journalContract('domain-compaction'),
 })
 
 export function selectTurnWriteContract(header) {
@@ -25,8 +24,7 @@ export function selectTurnWriteContract(header) {
   }
   if (scope !== 'agent-runtime') throw new Error('Unsupported turn write lifecycle')
   if (header.compactionPolicyVersion != null && header.compactionPolicyVersion !== 1) throw new Error('Unsupported private turn compaction policy')
-  // The public data bridge still accepts the legacy unowned Host header.
-  // Its recovery restrictions remain those of the frozen v1–v6 reader.
+  // Data-only callers may omit Agent ownership; their native recovery remains restricted.
   if (ownership == null) return foreground
   validateOwnership(ownership, true)
   return ownership.mode === 'foreground-workers' ? workers : foreground
