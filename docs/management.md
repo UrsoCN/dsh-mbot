@@ -134,7 +134,10 @@ GUI 夹具在 Host 启动前逐文件比较安装后的 core/plugin/bin/lib/temp
 |---|---|
 | 孤立 writer 专项 | 4/4，退出码 0；确定性退出检测及真实 write-tree/update-ref 锁忙拒绝、退出后恢复；`/tmp/mbot-p2-gui-b9bc-target.log` |
 | 完整 `npm test` | 在 `b504e7c` 上退出码 0；Node 421 项，420 通过、1 真实 API 跳过、0 失败/取消；Bash 64/64（16 数据、15 Runtime、11 Dreaming、8 调度、14 ops）；`/tmp/mbot-p2-gui-b9bc-full.log` |
+| 四安装 | tarball/source/Git/Web tarball 全部通过，退出码 0；`/tmp/mbot-p2-gui-b9bc-install.log`、`/tmp/mbot-plugin-install.EFwpOM`。实际安装源提交 `a8d260c092c260a2292259a151ce51227f5bc5ee`；四份 `<mode>.package-evidence.json` 的 171 个产品文件及清单 hash 都与已通过的 GUI 完全一致，本次安装 tarball SHA-256 为 `b40f97327b063bdc84b563d67939b74e882ba00a70cf90ab6d7516881a51505a` |
 | 类型、语法、模块链接、diff | 通过；`/tmp/mbot-p2-gui-b9bc-types.log`，32 个模块文件链接已核对 |
 | 既有 Chromium 与最终产品绑定 | 171 个产品文件、GUI fixture/harness 逐字节一致，原 GUI tarball hash 一致；产品 hash 仍为 `2642e6f57c41e08a4926e73087b08810a3dc5112e7f38e4815046428a39f8841`；当前未发现原 GUI 夹具浏览器进程。仅按产品未变复用之前五次审计对话和冷日志，不重新运行 Chromium；[机器可读证据](p2-gui-validation.json) |
 
-四安装已通过共享锁排队，待本次实际执行结果后补齐；上表完整回归无需重试，没有放宽任何 `/proc`、锁、原生日志或 Git 恢复条件。
+上表专项、完整回归与四安装均无需重试，原失败/中断日志保留；所有 native、安装操作使用共享锁串行执行。已直接核对实际 DSH 0.2.2-rc.5 的 ConfigEditor `configuration()/edit()`：锁内重新读取当前/继承配置、校验 entry 身份并走官方 reconciliation；原生 `agent/request` 的公开契约位于 `step/start` 之后，系统 replacement 在已打开 step 内记录。对应 SDK 源文件 hash 及日志/GUI/原生冷日志 hash 保存在机器可读证据中。
+
+最终模块记录只增加验证事实，产品字节继续保持上述 hash；最终提交的全包文件与工作树字节核验记录保存在 `/tmp/mbot-p2-gui-b9bc-final-package.json`，绑定其中的确切最终 HEAD 和 tarball hash。此续接未进行真实 API 评测或 R5，Bash SDK 缺口与扫描器清理继续暂缓；没有修改生产 profile/service、放宽恢复条件、改其他 worktree、创建 tag、推送或发布。交付 root 独立 QA，Worker 的通过记录不代替 QA 结论。

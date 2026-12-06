@@ -34,6 +34,80 @@
       "log": "/tmp/mbot-p2-gui-b9bc-types.log",
       "sha256": "073ad974df3c68a5b2ff68b4f754c905ea5d0a891db08ad888c46f8c0e003b48",
       "exitCode": 0
+    },
+    "installation": {
+      "exitCode": 0,
+      "log": "/tmp/mbot-p2-gui-b9bc-install.log",
+      "sha256": "92efd8e54e008eef13a2c5341e74b113caed8bf8b299b203e49819456a3fcc98",
+      "artifacts": "/tmp/mbot-plugin-install.EFwpOM",
+      "modes": [
+        {
+          "mode": "tarball",
+          "sourceCommit": "a8d260c092c260a2292259a151ce51227f5bc5ee",
+          "productFiles": 171,
+          "productSha256": "2642e6f57c41e08a4926e73087b08810a3dc5112e7f38e4815046428a39f8841",
+          "tarballSha256": "b40f97327b063bdc84b563d67939b74e882ba00a70cf90ab6d7516881a51505a",
+          "path": "/tmp/mbot-plugin-install.EFwpOM/tarball.package-evidence.json",
+          "sha256": "d996cc7c4133197f0ec8d4fba8599016a116287c730220ba5f82eb0d477cc212"
+        },
+        {
+          "mode": "source",
+          "sourceCommit": "a8d260c092c260a2292259a151ce51227f5bc5ee",
+          "productFiles": 171,
+          "productSha256": "2642e6f57c41e08a4926e73087b08810a3dc5112e7f38e4815046428a39f8841",
+          "tarballSha256": "b40f97327b063bdc84b563d67939b74e882ba00a70cf90ab6d7516881a51505a",
+          "path": "/tmp/mbot-plugin-install.EFwpOM/source.package-evidence.json",
+          "sha256": "777b8038f3d674dc4315f1e5317a2f8b6feaa839e7f29a3468b49dae0743cd03"
+        },
+        {
+          "mode": "git",
+          "sourceCommit": "a8d260c092c260a2292259a151ce51227f5bc5ee",
+          "productFiles": 171,
+          "productSha256": "2642e6f57c41e08a4926e73087b08810a3dc5112e7f38e4815046428a39f8841",
+          "tarballSha256": "b40f97327b063bdc84b563d67939b74e882ba00a70cf90ab6d7516881a51505a",
+          "path": "/tmp/mbot-plugin-install.EFwpOM/git.package-evidence.json",
+          "sha256": "1ea97692368ad625c5f3af0240600a2abb964c38cf2be9dc75b3f9c6a29bda91"
+        },
+        {
+          "mode": "web-tarball",
+          "sourceCommit": "a8d260c092c260a2292259a151ce51227f5bc5ee",
+          "productFiles": 171,
+          "productSha256": "2642e6f57c41e08a4926e73087b08810a3dc5112e7f38e4815046428a39f8841",
+          "tarballSha256": "b40f97327b063bdc84b563d67939b74e882ba00a70cf90ab6d7516881a51505a",
+          "path": "/tmp/mbot-plugin-install.EFwpOM/web-tarball.package-evidence.json",
+          "sha256": "5e89dc81231deb2e7c4b2b8111a39b06421c0af1277f54953104c734f5e606af"
+        }
+      ]
+    }
+  },
+  "guiEvidence": {
+    "package-evidence.json": {
+      "path": "/tmp/mbot-gui-config.aWhTEx/package-evidence.json",
+      "sha256": "5b88f62b7b896e7e80a877b25df6ff43e5bc52e90c533a86ba6ad6c2bd615511"
+    },
+    "acceptance.json": {
+      "path": "/tmp/mbot-gui-config.aWhTEx/acceptance.json",
+      "sha256": "a692a79ca315d5588df0b76362dca8b7fb8a8a6541f6c9a5a30fb006719c1fb4"
+    },
+    "session-f72ba0c5-5caf-49d3-b6b5-d73f868511cb.native.json": {
+      "path": "/tmp/mbot-gui-config.aWhTEx/session-f72ba0c5-5caf-49d3-b6b5-d73f868511cb.native.json",
+      "sha256": "7a5f9b0d957b89087a637aa032ff6dd7ef68dd3983f961118cf54d9c2e01f1c7"
+    },
+    "session-270d7ceb-2221-4e22-b1ec-35f342c8ae7e.native.json": {
+      "path": "/tmp/mbot-gui-config.aWhTEx/session-270d7ceb-2221-4e22-b1ec-35f342c8ae7e.native.json",
+      "sha256": "da5142af3a6e6413868513aa966a775ebc5fc0f2a8e21828664b7c69a86eea41"
+    }
+  },
+  "sdk": {
+    "@deepseek-ai/dsh-config-editor": {
+      "version": "0.2.2-rc.5",
+      "source": "src/index.ts",
+      "sourceSha256": "fcf65a78ac251cc23b3dc361d52a6d5e102593382510dd6adfda4594e996da90"
+    },
+    "@deepseek-ai/dsh-agent": {
+      "version": "0.2.2-rc.5",
+      "source": "src/runtime-types.ts",
+      "sourceSha256": "2efd41d7b0e1c52d3b1cada23c4af63d9f6cd58f62812bdc9147bbfb282e3203"
     }
   }
 }
