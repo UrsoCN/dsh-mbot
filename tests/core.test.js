@@ -482,6 +482,18 @@ test('conversation profile, git batch reader, reply redaction spans, process ide
   assert.equal(caps.coldWakeApi, false)
 })
 
+test('Host capability probing does not mistake an unverified wake method for public domain lifecycle support', () => {
+  const caps = probeHostCapabilities({ get: name => name === 'sessionController'
+    ? { wakeSession() { throw new Error('Unverified method must not be invoked') } } : null })
+  assert.equal(caps.sessionController, true)
+  assert.equal(caps.coldWakeApi, false)
+  assert.equal(caps.nativePauseApi, false)
+  assert.equal(caps.scopedInstructionExclusion, false)
+  assert.equal(caps.publicDomainLifecycle, false)
+  assert.equal(caps.domainLifecycleBlockers.length, 3)
+  assert.ok(Object.isFrozen(caps.domainLifecycleBlockers))
+})
+
 test('Node guard, render, and in-process botctl enforce memory protection, HEAD rollback, symlink safety, and redaction', async t => {
   const dir = await mkdtemp('/tmp/mbot-guard-render.')
   t.after(() => rm(dir, { recursive: true, force: true }))

@@ -25,6 +25,7 @@
 | [Runtime 架构与基准](runtime-architecture.md) | 四层模块、维护屏障及 R2/R5 性能记录 |
 | [核心架构重构方案](core-refactor-plan.md) | 进行中的核心迁移：共享 Node 核心、Host 代理写、统一 Conversation 与 DSH 行为适配；范围以根 DESIGN 为准 |
 | [原生 Runtime](native-runtime.md) | Agent 组装、前台工具、准入和结束边界 |
+| [DSH SDK 兼容核验](sdk-compatibility.md) | rc.5/alpha 候选的 undici、Node、公开域原生前置能力与隔离 Host 证据 |
 
 ## 消息、事务与维护
 
