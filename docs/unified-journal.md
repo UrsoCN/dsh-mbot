@@ -61,3 +61,8 @@ Host 取得当前 lease 后，使用官方 `appendPluginRecord` 先记录 `plugi
 3. 用这次 npm pack 的确切 tarball 解包目录（仅临时链接同一套受忽略 SDK 依赖），设置 `MBOT_DRAIN_PACKAGE_ROOT` 运行 `tests/runtime.test.js` 的 `graceful Host drain` 测试；记录旧 PID 退出、新 PID、原 Session、Inbox 字节 hash、原生前缀/Git/checkpoint/reply/摘要、重放模型数与审计提交数。
 4. 核对冻结 turn v1–v6 / maintenance v1–v3 的实际旧 source 读取与未结算恢复矩阵，确认旧记录不改版、不补新 proof，已提交仅补闭合且再次恢复无新提交。遇缺失原生事件或未知写者保留现场，不修改 scanner/Bash 边界。
 5. 收集以上证据后更新本模块验证记录并提交；依赖 core-handoff 的 Integration delivery 完成之后再由本任务自己的 Integration 验证，不宣称 source commit 等于 target 交付。
+
+
+## 超时后的实现候选保全（2026-12-07）
+
+原 Run `RUN-30f2188a` 在一小时期限内提交了实现和阶段文档。原完整回归/安装是否完成以原日志与 Run 终态为准；本次保全不提升旧结果，不把排队或中断记成通过。该实现候选须重新进行确切来源的独立 QA。主审预审已发现维护 current 与完整持久锚点之间的阶段认证问题，将由正式 QA/Repair 复现并修复；统一 journal 与依赖它的公开准入仍未交付。
