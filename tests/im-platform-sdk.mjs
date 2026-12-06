@@ -76,6 +76,7 @@ try {
       externalStore: new CapturedInboundStore(join(tgDir, 'evidence')),
       createHttpTransport: () => ({ fetchImpl, FormDataImpl: FormData, destroy: async () => {} }) }) });
   let tg = makeTgController(tgStore); await tg.initialize();
+  assert.equal(requests.filter(request => request.method === 'getUpdates').length, 0);
   const account = await tg.describeDeliveryAccount(botIdentity.botId);
   assert.equal(account.replyVerification, 'captured-route-v1'); assert.equal(account.history, false);
   let finishAdmission, evidence;

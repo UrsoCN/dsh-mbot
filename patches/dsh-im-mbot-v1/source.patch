@@ -104,13 +104,14 @@
      await Promise.allSettled([...this.#transitions.values()]);
      await Promise.allSettled([...this.#runtimes.keys()].map((botId) => this.#stopRuntime(botId)));
    }
-@@ -382,7 +406,10 @@
+@@ -382,7 +406,11 @@
      if (this.#closed) throw new Error(`${this.#descriptor.label} controller is closed`);
      await this.#stopRuntime(config.botId);
      if (this.#closed) throw new Error(`${this.#descriptor.label} controller is closed`);
 -    const runtime = await atConnectionStage('runtime.prepare', () => this.#createRuntime({ botId: config.botId, config, token }));
 +    let runtime;
 +    runtime = await atConnectionStage('runtime.prepare', () => this.#createRuntime({ botId: config.botId, config, token,
++      externalConsumerAttached: this.#external?.has(config.botId) === true,
 +      acceptExternal: (event, context) => this.#external.accept(config.botId, runtime, event, context),
 +    }));
      if (!runtime || typeof runtime.start !== 'function' || typeof runtime.stop !== 'function') {
@@ -185,34 +186,36 @@
  import { captureGroupHistory, groupHistoryEntry } from '../shared/group-history.mjs';
  import { extractConnectionEvidence, createConnectionDiagnostics, atConnectionStage } from '../shared/connection-error.mjs';
  
-@@ -1487,6 +1488,8 @@
+@@ -1487,6 +1488,9 @@
  }
  
  export class TelegramRuntime {
++  #externalConsumerAttached;
 +  #acceptExternal;
 +  externalStore;
    #config;
    #token;
    #harness;
-@@ -1525,6 +1528,7 @@
+@@ -1525,6 +1529,7 @@
    constructor({
      config,
      token,
-+    acceptExternal, externalStore,
++    acceptExternal, externalStore, externalConsumerAttached = false,
      harness,
      state,
      contextEnhancement,
-@@ -1541,6 +1545,9 @@
+@@ -1541,6 +1546,10 @@
      if (!config || !token || !harness || !state) {
        throw new TypeError('TelegramRuntime requires config, token, Harness, and state');
      }
 +    if (config.consumerMode === 'external-consumer' && (typeof acceptExternal !== 'function' || !externalStore)) throw refusal('consumer-unavailable');
++    this.#externalConsumerAttached = externalConsumerAttached;
 +    this.#acceptExternal = acceptExternal;
 +    this.externalStore = externalStore;
      this.#config = config;
      this.#token = token;
      this.#harness = harness;
-@@ -1572,7 +1579,34 @@
+@@ -1572,7 +1581,34 @@
      return structuredClone(this.#status);
    }
  
@@ -223,7 +226,7 @@
 +    await bridge?.waitForIdle();
 +  }
 +  async externalAccount() {
-+    if (!this.#status.ready || !this.#api) throw refusal('account-unverified');
++    if (!this.#api || this.#abortController?.signal.aborted) throw refusal('account-unverified');
 +    const bot = await this.#api.getMe({ signal: this.#abortController.signal });
 +    if (bot?.is_bot !== true || String(bot.id) !== this.#config.platformId) throw refusal('account-changed');
 +    const identity = { id: String(bot.id), username: typeof bot.username === 'string' ? bot.username.toLowerCase() : '' };
@@ -247,7 +250,7 @@
      if (!this.#status.ready || !this.#bridge) {
        const error = new Error('Telegram bot is not connected');
        error.code = 'test-target-unavailable';
-@@ -1592,6 +1626,7 @@
+@@ -1592,6 +1628,7 @@
    }
  
    async sendProactiveText(target, text, options = {}) {
@@ -255,7 +258,7 @@
      if (!this.#status.ready || !this.#bridge) {
        const error = new Error('Telegram bot is not connected');
        error.code = 'bot-not-connected';
-@@ -1630,8 +1665,10 @@
+@@ -1630,8 +1667,10 @@
      this.#status.startedAt = new Date().toISOString();
      this.#status.connectionState = 'connecting';
      this.#status.lastError = null; this.#status.error = null; this.#diagnostics.clear();
@@ -268,7 +271,7 @@
  
      const controller = new AbortController();
      this.#abortController = controller;
-@@ -1658,6 +1695,7 @@
+@@ -1658,6 +1697,7 @@
          error.code = 'webhook-configured';
          throw error;
        }
@@ -276,7 +279,7 @@
        try {
          await this.#sendCommandMenu(api, controller.signal);
          await api.setChatMenuButton({ menuButton: COMMANDS_MENU_BUTTON, signal: controller.signal });
-@@ -1689,7 +1727,12 @@
+@@ -1689,7 +1729,12 @@
          signal: controller.signal,
        });
  
@@ -289,16 +292,17 @@
        if (cursor === null) {
          const latest = await api.getUpdates({ offset: -1, timeout: 0, signal: controller.signal });
          cursor = latest.length > 0 ? latest.at(-1).update_id + 1 : 0;
-@@ -1715,7 +1758,7 @@
+@@ -1715,7 +1760,8 @@
            );
          }
        }
 -      await this.#replayPendingVoice(controller.signal);
 +      if (this.#config.consumerMode !== 'external-consumer') await this.#replayPendingVoice(controller.signal);
++      if (this.#config.consumerMode === 'external-consumer' && !this.#externalConsumerAttached) return this.status;
        this.#pollTask = this.#poll(cursor, controller.signal);
        this.#pollTask.catch((error) => {
          if (controller.signal.aborted) return;
-@@ -1768,6 +1811,7 @@
+@@ -1768,6 +1814,7 @@
     * @returns whether a connected bot accepted the refreshed menu.
     */
    async refreshCommandMenu() {
@@ -306,7 +310,7 @@
      const api = this.#api;
      const signal = this.#abortController?.signal;
      if (!this.#status.ready || !api || !signal || signal.aborted) {
-@@ -1947,13 +1991,20 @@
+@@ -1947,13 +1994,20 @@
            ?? update?.callback_query?.message?.chat?.type;
          return {
            update,
@@ -578,11 +582,11 @@
        defaultWorkspace,
      } : {}),
 -    createRuntime: async ({ botId, config: botConfig, token, credential, createTransport }) => {
-+    createRuntime: async ({ botId, config: botConfig, token, credential, createTransport, acceptExternal }) => {
++    createRuntime: async ({ botId, config: botConfig, token, credential, createTransport, acceptExternal, externalConsumerAttached }) => {
        const state = await stateFor(botId);
 +      const externalStore = new CapturedInboundStore(resolve(paths.bots, botId, 'mbot-external'));
 +      if (botConfig.consumerMode === 'external-consumer') return new ResolvedRuntime({
-+        ...channelRuntimeOptions, config: botConfig, token, harness, state, acceptExternal, externalStore, logger,
++        ...channelRuntimeOptions, config: botConfig, token, harness, state, acceptExternal, externalStore, externalConsumerAttached, logger,
 +      });
        await ensureWorkspace(botId, botConfig);
        const workspaceScope = createBotWorkspaceScope(harness, {
@@ -591,7 +595,7 @@
          ...channelRuntimeOptions,
          config: botConfig,
          token,
-+        acceptExternal, externalStore,
++        acceptExternal, externalStore, externalConsumerAttached,
          // The mailbox may authenticate with an OAuth pair instead of a password.
          ...(credential ? { credential } : {}),
          // A transport that rotates its tokens needs them written back.

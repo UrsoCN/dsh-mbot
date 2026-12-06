@@ -45,5 +45,5 @@ export class ExternalConsumerController {
     context: { signal: AbortSignal }): Promise<{ accepted: true }>; signal?: AbortSignal }): Promise<() => void>;
   accept(botId: string, runtime: object, event: unknown, context?: { signal?: AbortSignal }): Promise<{ accepted: true }>;
   reply(botId: string, route: CapturedRoute, text: string, options: { expectedFingerprint: string; signal?: AbortSignal }): Promise<DeliveryResult>;
-  history(): never; remove(botId: string): void; close(): void;
+  history(): never; has(botId: string): boolean; remove(botId: string): void; close(): void;
 }

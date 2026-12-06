@@ -21,7 +21,7 @@
     },
     "src/channels/shared/token-bot-controller.mjs": {
       "before": "db6c506cbbd634c5ac9fc44ea1c0f40680866b2e5f6b8981f73216a903ab0f6f",
-      "after": "0dd26ecc4b4aae148c6568589ecca61525737b20a258d14b6d812df3abdd92cf"
+      "after": "79105126b66692ebaa953d90d52aa6be64075b562b7ce608b9196cc7adcd2c83"
     },
     "src/channels/telegram/config-store.mjs": {
       "before": "12268f7c81065e362d6af9784a8ae188f543c4b44db9dd80635e8c97b90b99d5",
@@ -33,7 +33,7 @@
     },
     "src/channels/telegram/telegram-runtime.mjs": {
       "before": "aa364feb3e8217bb1b2d80d725f5036d8bc6748f96248f3ac6cfbf6da9bd0ee3",
-      "after": "8af76ac2a3a5887537ca8ea1d60eae7930ac9d1225ff61ad7789b458db687a35"
+      "after": "fd3c85899a3d1c0b2293b9869a60d9af0d85989b089226158b2b53af5cbccb51"
     },
     "src/channels/telegram/telegram-api.mjs": {
       "before": "92e5cd668d6cf377596f33aa5b6f22921ca37c5a1ddb3e91414abe01c1943fe3",
@@ -49,7 +49,7 @@
     },
     "plugin-src/host/channels/shared/production.mjs": {
       "before": "855dad5da4ad4437d464ef18ba487c7c3c3c0b7f862b9209368b35ba2e9a364f",
-      "after": "7fea0b813b602f51bde2e399255f2b4bb283f3c83a3f76decac43287ffd7e4a5"
+      "after": "7afc4ad3c44cdd55539de9452fc3adccae6e8b3161aa1329a620048ade37a7e7"
     },
     "plugin-src/host/channels/qq/production.mjs": {
       "before": "615f0a4ea124034f22ce8a2c3015d9b15a47eddd86f5c442f9bf9c0507d04953",
@@ -59,15 +59,15 @@
   "addedFiles": {
     "src/channels/shared/external-consumer.mjs": {
       "source": "external-consumer.mjs",
-      "sha256": "a869ecd05a134ce6fa66f7cc427e36c23cf3995668ab0ecaed6ba15872b5efd6"
+      "sha256": "e35a6fa404f63814a019b6b3232f165abe28fccf49bcf5c0ce636f194f3db4c9"
     },
     "src/channels/shared/external-consumer.d.ts": {
       "source": "external-consumer.d.ts",
-      "sha256": "a548f934af03747bda8346be4bbcdd9564bf8d08b5bca76f53e947ad960df0a0"
+      "sha256": "a400076c145104a5643b3ee2b33fd290fd740c94bd5618d1f6a5ed16cc922657"
     }
   },
-  "patchSha256": "044f753074e4bb14006f4cfea6a714ddfcd48a0ac0b79a0f7a3f0bca7d5877d7",
-  "hostBundleSha256": "8df84361d67d08137332cfedf9e62bbfc9b1e592e4b4b5063c089995b202a430",
+  "patchSha256": "eb4fc231d2372a07b15a82641cd29d34d274c3680a2c8737c7bc8d236567b6a8",
+  "hostBundleSha256": "394ee2cb065626c9a77490bbbd5cebbd9eab72477222fbcbbee3e3748d0bbeeb",
   "qqSdkSourceSha256": {
     "dist/QQBot.js": "0ee621d964824a41690827936f86b383e51e603dc19aa9e5a9492f77ca44a7d6",
     "dist/protocol/gateway/event-dispatcher.js": "7b18bc844d26ac2326a528989c7cf47c40acbe31bce9584a4ded41a148738a89",

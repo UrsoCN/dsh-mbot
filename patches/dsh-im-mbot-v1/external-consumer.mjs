@@ -218,8 +218,9 @@ export class ExternalConsumerController {
   constructor(options) { this.#options = options; }
   #assert(botId, runtime, expectedFingerprint) {
     const o = this.#options;
-    if (o.closed() || o.runtime(botId) !== runtime || !runtime?.status?.ready) throw refusal('consumer-unavailable');
+    if (o.closed() || !runtime || o.runtime(botId) !== runtime) throw refusal('consumer-unavailable');
     if (expectedFingerprint !== undefined) {
+      if (!runtime.status?.ready) throw refusal('consumer-unavailable');
       if (o.config(botId)?.consumerMode !== 'external-consumer') throw refusal('consumer-unavailable');
       const entry = this.#entries.get(botId);
       if (!entry) throw refusal('consumer-unavailable');
@@ -238,7 +239,7 @@ export class ExternalConsumerController {
     return o.transition(botId, async () => {
       const account = await this.#account(botId, o.runtime(botId));
       return { version: 1, platformContractVersion: 2, channel: o.channel, botId,
-        account: { fingerprint: account.fingerprint }, connected: true,
+        account: { fingerprint: account.fingerprint }, connected: o.runtime(botId)?.status?.ready === true,
         capabilities: ['exclusive-text-consumer', 'reply-text-checked'],
         replyVerification: 'captured-route-v1', history: false, attachments: [] };
     });
@@ -323,6 +324,7 @@ export class ExternalConsumerController {
     });
   }
   history() { throw refusal('capability-unavailable'); }
+  has(botId) { return this.#entries.has(botId); }
   remove(botId) { this.#entries.get(botId)?.dispose(); }
   close() { for (const entry of this.#entries.values()) entry.dispose(); }
 }
