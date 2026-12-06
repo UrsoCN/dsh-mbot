@@ -1571,6 +1571,19 @@ test('domain compaction seals scoped native sources, reuses audited summaries an
     return response('model report '.repeat(1500))
   }, { compaction: true, domainCompaction: true })
   const { ctx, ws, agent, mailbox, scope } = f
+  const requestProofs = []
+  ctx.on('agent/request', async (input, next) => {
+    if (input.agent === agent) {
+      const proofs = ctx.mbotRuntime.states.get(agent).current.compactions ?? []
+      for (const proof of proofs) {
+        const log = await ctx.sessionQuery.readSession(agent.id)
+        assert.ok(log.events.some(event => event.type === 'compaction/end' && event.seq === proof.native.endSeq))
+        assert.equal(proof.status, 'completed')
+        requestProofs.push(proof.compactionId)
+      }
+    }
+    return next()
+  })
   reference = f.policy.references[0]
   await writeFile(join(ws, reference), 'DOMAIN_REFERENCE_CANARY\n')
   git(ws, 'add', reference); git(ws, 'commit', '-m', 'human: publish a domain reference')
@@ -1579,6 +1592,7 @@ test('domain compaction seals scoped native sources, reuses audited summaries an
   await send('domain-compact-1', 'compact: first scoped summary')
   const first = (await ctx.mbotRuntime.checkpoint(agent)).compactions[0]
   assert.equal(first.schemaVersion, 2); assert.equal(first.status, 'completed')
+  assert.ok(requestProofs.includes(first.compactionId), 'The native request boundary authenticates the closed summary before downstream consumers')
   assert.deepEqual(first.input.conversation, scope)
   const checkpoint = await ctx.mbotRuntime.checkpoint(agent)
   const meta = JSON.parse(git(ws, 'show', `${checkpoint.commit}:${checkpoint.meta}`))

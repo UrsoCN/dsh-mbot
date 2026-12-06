@@ -5,7 +5,7 @@ import { parkAgentMessages } from './dsh-adapter/agents.js'
 import { botSections, reconcileContext, turnContext, domainPresentation, maskForeignDomainContexts, validateDomainStep, validateDomainSurface } from './dsh-adapter/prompt.js'
 import { operationalSource } from './messages.js'
 import { nativeModelSelectionNotice } from './configuration.js'
-import { managedCompaction } from './compaction.js'
+import { managedCompaction, verifyManagedCompactions } from './compaction.js'
 import { runtimeCells as cells, gateSchemaVersion } from './runtime-cells.js'
 import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
@@ -181,6 +181,10 @@ export function installGates(agent, cell) {
     if (!record?.lease || record.ended || record.turn !== input.turn || record.step !== input.step || !record.preparedAssembly) {
       throw new Error('Native request has no prepared MBot step')
     }
+    // Native pre-step compaction has closed before step/start. Authenticate its
+    // replacement with the complete native/source audit before surface checks;
+    // the LLM gate repeats this verification against the final request cut.
+    if (state.domainScope) await verifyManagedCompactions(state, record)
     await reconcileContext(state.runtime.ctx, agent, record.preparedAssembly, record, input.signal)
     if (state.domainScope) validateDomainSurface(await state.runtime.ctx.sessionQuery.readSurface(agent.id), state, record, turnContext(record))
     return next()

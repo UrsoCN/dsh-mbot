@@ -100,6 +100,14 @@ IssueQ 修复先核对分配 worktree 的 HEAD 为清单目标 `d13119860b41474d
 | 原生冷日志 | A 78 事件、9 次 surface replacement；B 24 事件；官方只读 SDK 解析后逐条核对观测事件及五次审计，完整日志在同一 GUI 目录的 `session-*.native.json` |
 | 开关与卸载 | 关闭后面板消失；重新启用只保留唯一 Runtime 面板，数据/模型旧草稿清空；卸载面板消失、数据与历史保留；浏览器未捕获异常 |
 | 类型、语法、模块链接、diff | 已通过 |
-| 完整回归及四类安装 | 已排入共享 validation.lock 队列，尚未执行；结果待补 |
+| 完整回归及四类安装 | 原 Run 完整回归已执行且失败：420 项 Node 中 413 通过、6 失败、1 跳过；安装未执行。`/tmp/mbot-p2-gui-full.log`，同轮日志 `/tmp/mbot-p2-gui-9835-full.log` |
 
 重连期间三类写入口禁用，恢复连接后保留草稿并显式重新读取；Runtime 的普通 Loader 重装保留其他标签的旧草稿并以 `RUNTIME_CONFLICT` 拒绝，Bot 模型以 `MODEL_CONFLICT` 拒绝旧选择。三个保存层独立结算，仍不提供跨插件原子事务。完整回归和安装必须在浏览器彻底退出后串行执行；本次未进行 R5、Bash SDK 扩展或扫描器清理，也没有修改真实 profile、创建 tag、推送或发布。独立 QA 由 IssueQ 后续阶段执行，本 Worker 不代写 QA 结论。
+
+## GUI 回归修复与正式恢复（2026-12-07）
+
+`RUN-9835db55` 因 provider 连续 TPM 限流、五次重连失败而退出 code 1，没有完成交付。恢复 Run `RUN-964cc4f2` 只读核验有效输入：root `dee369e1ece7e046d5667a87e27aec648b3ca160`、依赖 `p2-config@4fb7c4e2517c58587304861c2e8701b1917f3cd8`；没有 Action manifest，inputValid/resultValid 均为 true。以 `git merge --no-ff` 合并固定 source `5ca13bf75de6dc2a8d84b578fb25b8428bf11a16`，保留目标根文档，合并提交 `eaf6078`。
+
+逐一核对上述六个失败及 `/tmp/mbot-runtime-tests.BA7pu8/native-sessions-*/*/*/session.v4.jsonl`：来源复用、v5→v6、空摘要和 failed-commit/commit/settlement 三个恢复场景的原生 `compaction/end` 都成功；随后 `step/start` 后的 `agent/request` 提前检查 surface，此时尚未登记本轮摘要证明，错误结束为 `Domain history contains an unaudited or foreign summary`。单独压力场景的 `308 >= 308` 是原生严格 shrink 拒绝，不能当成这六项的原因，也未修改其检查或夹具。
+
+请求闸门现在先调用既有 `verifyManagedCompactions`，完整封存本轮闭合原生括号并重新核验 source/Git authority，再进行 reconciliation 与域 surface 检查；最终 LLM 边界仍重复验证。系统替换继续延后至已打开 step 的 `agent/request`，不恢复非法 pre-step 写法，不放宽 reader、来源、敏感身份、scope、预算或摘要 shrink。真实原生来源复用测试额外验证下游 `agent/request` 已取得闭合摘要证明。本阶段类型/语法/diff 通过，专项、GUI 冷日志复验、完整回归与四安装待下列最终记录补齐。
