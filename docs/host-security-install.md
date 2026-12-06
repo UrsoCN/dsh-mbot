@@ -75,6 +75,10 @@ flock /home/u/code/open_source/dsh-mbot/.issueq/validation.lock \
 
 真实 Host HTTP 检查及 Node 24.9 原生 SDK 矩阵通过。实际启动器证实 Web APIs 来自 8.14.1，HTTP 使用 forward proxy、HTTPS 使用 CONNECT；NO_PROXY/loopback、凭据剥离、TLS 名称拒绝、dispatcher/子进程环境/释放通过。SDK 仍是原官方 rc.5 字节，warm maintenance 与崩溃后原 Inbox 保留通过；原生暂停/cold wake/每域贡献者缺口未改变，不开放额外 conversation。
 
-首轮完整 Node 回归 398 项中 396 通过、1 失败、1 个真实模型用例跳过。失败是验证器全局 `umask 077` 改变了刻意不安全的 IPC 权限夹具；验证器恢复普通测试权限语义，生产 IPC 和恢复检查不变，正在重跑完整回归。四种安装及 Node 24.22 HTTP/SDK 矩阵随后执行，未完成前不作完整兼容声明。
+首轮完整 Node 回归 398 项中 396 通过、1 失败、1 个真实模型用例跳过。失败是验证器全局 `umask 077` 改变了刻意不安全的 IPC 权限夹具；验证器恢复普通测试权限语义，生产 IPC 和恢复检查不变，修正后完整重跑通过：Node 398 项中 397 通过、1 个真实模型用例跳过，0 失败；64 项 Bash 检查（16 integration、15 runtime、11 dream、8 schedule、14 ops）全部通过。
+
+最终源码、tarball、Git fixture 与 Web tarball 四种实际安装/激活/工具/命令/事务/恢复/卸载均通过，使用受维护 Host 与其 pnpm，完整日志 `/tmp/mbot-host-security-validation.hvkeM0/install.log`；回归日志 `/tmp/mbot-host-security-validation.KFIrYk/regression.log`。Node 24.22.3 的 HTTP/原生 SDK 矩阵另行通过，最后重新核验安装字节与回执一致。Node 24.22.3 未重复完整 MBot 回归/四种安装；完整矩阵在 Node 24.9.0 验收。
+
+首次 HTTP 夹具仅接受 CONNECT，而 undici 8.14.1 的默认 HTTP 代理改为 forward，返回 405；夹具接通标准 HTTP forward 后通过，并仍验证 HTTPS CONNECT，不修改 Host API 来迁就夹具。早期确定性 archive 的 umask、npm 双配置路径及历史公告语法拒绝均在成功前修正；失败目录和首次完整回归日志保留，不将失败记为通过。
 
 固定来源、官方 Node 二进制 SHA-256、实际结果路径/hash 和当前状态见 [验收证据](host-security-evidence.json)。失败产物均保留，没有移除原生日志、写者、锁、Git 或恢复证明来放行。当前仅准备隔离安装，尚未独立 QA、远端 ARM64/真实 IM 或生产部署；部署仍交主代理审查。
