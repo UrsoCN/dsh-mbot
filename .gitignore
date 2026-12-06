@@ -1,6 +1,6 @@
 .env
 .env.*
 .m0-outside.*
-node_modules/
+node_modules
 *.tgz
 .issueq/
