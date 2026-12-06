@@ -540,6 +540,29 @@ for mode in "${modes[@]}"; do
   fi
   run_logged "$root/$mode.install.log" dsh plugin --profile "$profile" add "$spec" --store-dir "$root/pnpm-store" --ignore-scripts
   jq -e '.dsh.profile.bundles | index("dsh-mbot") != null' "$DSH_HOME/profiles/$profile/package.json" >/dev/null
+  # Bind every installation mode to the exact product bytes tested by Chromium.
+  # Check before removal, including source links and the independently packed Git fixture.
+  node --input-type=module - "$repo" "$root" "$mode" "$DSH_HOME/profiles/$profile/node_modules/dsh-mbot" <<'JS'
+import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { join } from 'node:path'
+const [repo, root, mode, installedRoot] = process.argv.slice(2)
+const [packed] = JSON.parse(readFileSync(join(root, 'pack.json'), 'utf8'))
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+const productFiles = packed.files.map(file => file.path).filter(path => /^(?:core|plugin|bin|lib|templates)\//u.test(path)
+  || ['package.json', 'cordis.patch.yml'].includes(path)).sort()
+const files = productFiles.map(path => {
+  const source = readFileSync(join(repo, path)), installed = readFileSync(join(installedRoot, path))
+  assert.deepEqual(installed, source, `${mode} installed product bytes differ: ${path}`)
+  return { path, sha256: sha256(installed) }
+})
+const evidence = { mode, sourceCommit: execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+  tarball: packed.filename, tarballSha256: sha256(readFileSync(join(root, packed.filename))),
+  productSha256: sha256(JSON.stringify(files)), files }
+writeFileSync(join(root, `${mode}.package-evidence.json`), JSON.stringify(evidence, null, 2) + '\n')
+JS
   dsh --profile "$profile" --dump-config > "$root/$mode.config.yml"
   [[ $(cat "$root/$mode.config.yml") == *'# == dsh-mbot'* ]]
   ws=$root/$mode-workspace
