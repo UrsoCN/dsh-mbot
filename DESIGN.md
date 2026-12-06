@@ -130,6 +130,8 @@ sleep 固定 cutoff，独立 Dreaming 后按需 compact/checkpoint，再持久�
 
 该阶段还依赖可交接的原生暂停与不插入消息的 cold wake：固定 DSH rc.5 及已核对候选 alpha.2 仅有进程内维护后的 wake 重放，尚无独立唤醒已有 Inbox 的公开接口。先补齐上游能力/兼容验收，再承诺自动续跑；不得把普通下一条输入触发或私有驱动方法当作此接口。细节见 [原生生命周期依赖](docs/sleep-wake.md#原生生命周期依赖)。
 
+2026-12-07 的 TODO 执行将缺失原语的最小受维护 Host 补丁纳入准备范围：新增能力须在实际宿主实现、公开类型和 export 中一致定义，固定来源版本/hash，经过隔离安装、原生 Inbox/重启与每域贡献者验收后才能用于部署。补丁明确区别于上游已发布能力；不使用私有驱动调用、普通输入触发或全 Host 关闭贡献者替代接口。此范围不扩展已暂缓的 Bash 写者缺口，也不代表额外域已经开放。
+
 outbox 复用已核验 replyId/replyRoute，区分投递确认与不确定；原生 confirmed 只证明 flush，ended 不证明 Git 成功。独立 Bot 用异步信封与目标授权，A 不持锁等待 B，树内 send_message 仅用于本轮 Worker。外部副作用不承诺跨系统 exactly-once，设计细节见 [Session Runtime](docs/session-runtime.md)。
 
 ### 完整管理与配置

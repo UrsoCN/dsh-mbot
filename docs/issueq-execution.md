@@ -9,6 +9,7 @@ IssueQ 状态、原始日志、隔离 worktree 与验收报告保存在被忽略
 | `core-handoff` | journal/冻结 reader、drain 与 Host 重启交接 | 先核验旧执行路径与暂缓边界 |
 | `p2-config` | 配置内容 CAS、管理表单与凭据引用 | 现有管理服务与配置事务 |
 | `sdk-compat` | undici 修复、实际 Host/SDK/Node 兼容与原生域生命周期 | 官方公开 API 和隔离安装 |
+| `host-primitives` | 显式受维护 Host 补丁：暂停、无消息 cold wake 与每域贡献者隔离 | `sdk-compat` 的精确缺口证据；实际宿主类型/export/安装验收 |
 | `recovery-proc` | `/proc` 间歇拒绝、Writer 与实体联合恢复验收 | `core-handoff` |
 | `domain-lifecycle` | 默认逐域 Dreaming/compact、sleep/wake 与联合恢复 | `core-handoff`、`sdk-compat` |
 | `domain-admission` | 公开隔离域完整准入与实体激活 | `domain-lifecycle` 与每域贡献者隔离 |
@@ -19,6 +20,7 @@ IssueQ 状态、原始日志、隔离 worktree 与验收报告保存在被忽略
 | `p2-gui` | 真实 Chromium 编辑、重启、A/B、重连与卸载 | `p2-config` |
 | `im-adapter` | 实际 IM 来源、附件、路由与回复 | `outbox`；实际平台/账号接入信息 |
 | `real-bots` | “源/u”历史恢复与共享消息门面 | 实际数据目录及对应适配器 |
+| `polaris-migration` | 经授权的远端 Hermes 身份/历史转换与私有评测准备 | 原备份只读核验；实际部署由主代理统一执行 |
 | `memory-eval` | 50–100 条私有记忆评测 | 经授权的私有记忆来源 |
 | `release-candidate` | 交付范围、版本候选、回归/安装/pack | 对应实现验收；发布动作另核对授权 |
 
