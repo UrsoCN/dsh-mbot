@@ -1,6 +1,6 @@
 # 统一持久 journal
 
-本模块以 core-handoff 的固定 source `1fb87582802b7bdf6a3782b9f8808810f3eba47d` 为输入。该 source 的独立 QA 已通过；本任务不将其待完成的 Integration 当作已交付。真实 SDK 使用安装的 DSH `0.2.2-rc.5`，未引入待 QA 的 host-primitives 补丁。代码更新沿用 drain 后真实 Host 重启，不恢复 ABI 原位升级。
+本模块以 core-handoff 的固定 source `1fb87582802b7bdf6a3782b9f8808810f3eba47d` 为原始输入。修复 base 已包含独立 IM、Host security 与 Host primitives 的实现/固定证据；本次原生回归使用安装的官方 DSH `0.2.2-rc.5`，不以单独层的证据宣称 Hostcombined 组合验收，也不引入其他 worktree 的 P2 GUI live head。代码更新沿用 drain 后真实 Host 重启，不恢复 ABI 原位升级。
 
 ## 当前格式
 
@@ -73,6 +73,6 @@ Host 取得当前 lease 后，使用官方 `appendPluginRecord` 先记录 `plugi
 
 修复输入为 `RUN-9af7730e` / `unified-journal`，target `53d218a9f1f8f9089c5b73990fe4e3ede81f86e3`，独立 QA `QA-8a2df625` 为 FAILED。exact source 与 byte-verified package 的篡改探针都确认 committed current 可被改为 prepared 并重算 hash，完整锚点没有变化却被 reader 接受。新增 context capture failure 测试也因缺少 `verifyRecoveryAudit` import 真实失败；原 full3 不是 PASS，安装未完成，早期源码专项不代表整体验收。
 
-本次 reader 认证完整阶段并处理 initial publication、anchor 已 fsync/current 落后、连续发布中断、clear 两个删除窗口及清除后新准入。回归用隔离子进程调用生产 write/clear，在真实 fsync 后的 rename/rm 边界 SIGKILL 并确认 PID 退出；生产无测试放行入口。覆盖重算 phase/body/hash、丢字段/降版拒绝以及旧无 predecessor 锚点。原生 context 失败测试导入并调用生产 `plugin/recovery-audit.js`，保留全部原断言。
+本次 reader 认证完整阶段并处理 initial publication、anchor 已 fsync/current 落后、连续发布中断、clear 两个删除窗口及清除后新准入。回归用隔离子进程调用生产 write/clear，在真实 fsync 后的 rename/rm 边界 SIGKILL 并确认 PID 退出；生产无测试放行入口。覆盖重算 phase/body/hash、丢字段/降版拒绝以及旧无 predecessor 锚点。原生 context 失败测试导入并调用生产 `plugin/recovery-audit.js`，保留全部原断言。私人 compact 与 sleep 的旧合成死 PID/phase 修改不再作为成功恢复夹具：改用真实退出的 publisher 与已 fsync 的精确阶段；sleeping 降为 checkpointing 明确断言拒绝，再以新的维护身份验证原 cutoff/Inbox/历史及普通 human HEAD 不能充当 Dreaming 证明。
 
 修复验证正在进行，后续结果按实际退出码补录。完整源码/打包、原生维护与旧历史、真实 Host drain/restart 及四类安装全部完成后仍须 Supervisor 独立 re-QA。Hostcombined 与 P2 GUI 为其他任务，不以本任务验收替代。

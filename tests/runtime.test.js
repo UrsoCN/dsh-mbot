@@ -59,6 +59,7 @@ import { domainCandidateToolSchema, domainToolSchema, registerDomainBotctl } fro
 import { captureDomainDream } from '../plugin/dsh-adapter/maintenance-evidence.js'
 import { domainDreamRequest, validateDomainDreamPlan } from '../core/maintenance/domain-dream-plan.js'
 import { readMaintenanceJournal } from '../core/maintenance/journal.js'
+import { maintenanceLocation } from '../core/maintenance/journal.js'
 import { domainCompactResultType, compactReportPath } from '../core/maintenance/domain-compact-audit.js'
 import { restoreDreamCheckpoint } from '../plugin/dsh-adapter/maintenance-evidence.js'
 import { dreamCheckpointPath, dreamReportPath, dreamResultType } from '../core/maintenance/domain-dream-audit.js'
@@ -72,6 +73,28 @@ delete process.env.MBOT_RUN_ID
 delete process.env.MBOT_WS
 let sequence = 0
 const git = (workspace, ...args) => execFileSync('git', ['-C', workspace, ...args], { encoding: 'utf8' }).trim()
+async function interruptedMaintenancePublication(t, workspace, record) {
+  const location = await maintenanceLocation(workspace)
+  const input = join(root, `maintenance-publication-${++sequence}.json`)
+  await writeFile(input, JSON.stringify({ workspace, env: { MBOT_STATE_DIR: location.root }, record }), { mode: 0o600 })
+  const child = spawn(process.execPath, [fileURLToPath(new URL('./maintenance-journal-crash.mjs', import.meta.url)),
+    input, 'write', 'publish', fileURLToPath(new URL('../', import.meta.url))], { stdio: ['ignore', 'pipe', 'pipe'] })
+  let stderr = ''
+  child.stderr.on('data', chunk => { stderr += chunk })
+  const timer = setTimeout(() => child.kill('SIGKILL'), 10000)
+  t.after(() => { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') })
+  const exit = await new Promise((resolve, reject) => {
+    child.once('error', reject); child.once('exit', (code, signal) => resolve({ code, signal }))
+  })
+  clearTimeout(timer)
+  assert.equal(exit.signal, 'SIGKILL', stderr)
+  await assert.rejects(readFile(`/proc/${child.pid}/stat`), { code: 'ENOENT' })
+  const published = await readMaintenanceJournal(workspace)
+  assert.equal(published.record.ownerPid, child.pid)
+  assert.equal(published.record.phase, record.phase)
+  await assert.rejects(readFile(published.file), { code: 'ENOENT' })
+  return published
+}
 // The production /proc proof deliberately refuses disappearing, uninspectable
 // PIDs. Retry the PUBLIC operation only after that PID exited and the refusal
 // demonstrably left Git/data/journal unchanged. Live/unknown writers still fail.
@@ -5503,7 +5526,6 @@ test('managed manual compact runs under barrier, lock and durable maintenance jo
   await settle(ctx, agent)
   assert.equal((await ctx.mbotRuntime.status(agent)).lastReceipt.phase, 'committed')
   // Simulate an interrupted manual compaction (unclosed compaction/start + durable maintenance journal from dead PID).
-  const { writeMaintenanceJournal, readMaintenanceJournal } = await import('../core/maintenance/journal.js')
   const preCheckpoint = await ctx.mbotRuntime.checkpoint(agent)
   const preLog = await ctx.sessionQuery.readSession(agent.id)
   const baselineSeq = preLog.events.at(-1).seq
@@ -5516,14 +5538,12 @@ test('managed manual compact runs under barrier, lock and durable maintenance jo
     compactionId: interruptedId, nativeStartSeq: startEvent.seq,
   })
   await ctx.sessions.flush(agent.session)
-  await writeMaintenanceJournal(ws, {
+  await interruptedMaintenancePublication(t, ws, {
     kind: 'compact', phase: 'running', maintenanceId: 'compact-interrupted-1', botId: bot.botId, sessionId: agent.id,
     memoryCommit: git(ws, 'rev-parse', 'HEAD'), knowledgeVersion: preCheckpoint.snapshot.knowledge.version,
     baselineSeq,
   })
-  // Override ownerPid/bootId in the journal to simulate a crashed owner from a prior boot.
-  const existing = await readMaintenanceJournal(ws)
-  await writeFile(existing.file, JSON.stringify(createMaintenanceRecord({ ...existing.record, ownerPid: 999999, bootId: '00000000-0000-4000-8000-000000000009' })))
+  // The real publisher exited after the anchor fsync, before current rename.
   const recovered = await recoverNativeTurn(ctx, { botId: bot.botId })
   assert.equal(recovered.kind, 'recovered')
   assert.equal(recovered.maintenanceRecovered, true)
@@ -5578,6 +5598,13 @@ test('sleep cohort freezes private and domain cutoffs, preserves late Inbox and 
   const interrupted = await readMaintenanceJournal(ws)
   await writeFile(interrupted.file, JSON.stringify(createMaintenanceRecord({ ...interrupted.record, phase: 'checkpointing', ownerPid: 999999,
     bootId: '00000000-0000-4000-8000-000000000009' })))
+  await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }), /uncertified stage contents/u)
+  await writeFile(interrupted.file, JSON.stringify(interrupted.record))
+  await ctx.mbotRuntime.wake(bot.botId)
+  // A separate interrupted operation retains the certified cutoff and native
+  // history; it cannot be manufactured by downgrading the sleeping operation.
+  await interruptedMaintenancePublication(t, ws, { ...interrupted.record, phase: 'checkpointing',
+    maintenanceId: `${interrupted.record.maintenanceId}-next` })
   await writeFile(join(ws, 'MEMORY.md'), 'Unrelated human memory update.\n')
   git(ws, 'add', 'MEMORY.md'); git(ws, 'commit', '-m', 'human: unrelated update during offline sleep')
   const recovered = await recoverNativeTurn(ctx, { botId: bot.botId })
