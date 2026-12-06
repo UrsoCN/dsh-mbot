@@ -6036,3 +6036,84 @@ test('migrated maintenance sources plans and reports agree with a frozen real so
   assert.deepEqual(ctx.agents.list().map(agent => agent.id).sort(), agents)
   assert.equal(ctx.agents.get(agent.id), agent)
 })
+
+async function frozenTurnReaders(t) {
+  const fixture = fileURLToPath(new URL('./fixtures/maintenance-reader/', import.meta.url))
+  const manifest = JSON.parse(await readFile(join(fixture, 'manifest.json'), 'utf8'))
+  const archive = join(fixture, manifest.archive)
+  assert.equal(manifest.sourceCommit, '027551e3632b0ca7d3343418d49cb01e339a3392')
+  assert.equal(createHash('sha256').update(await readFile(archive)).digest('hex'), manifest.archiveHash)
+  const entries = execFileSync('tar', ['-tzf', archive], { encoding: 'utf8' }).trim().split('\n')
+  assert.ok(entries.every(path => !path.split('/').includes('..') && /^(?:core\/|plugin\/|package\.json$)/u.test(path)))
+  const directory = await mkdtemp('/tmp/mbot-turn-reader.')
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  execFileSync('tar', ['-xzf', archive, '-C', directory])
+  await symlink(fileURLToPath(new URL('../node_modules', import.meta.url)), join(directory, 'node_modules'), 'dir')
+  return { context: await import(pathToFileURL(join(directory, 'plugin/context-restore.js')).href),
+    receipt: await import(pathToFileURL(join(directory, 'plugin/receipt-proof.js')).href) }
+}
+
+async function compareFrozenTurnReaders(t, ctx, agent, requestId, conversation) {
+  const reference = await frozenTurnReaders(t)
+  const state = ctx.mbotRuntime.states.get(agent), workspace = ctx.mbot.bot({ botId: state.botId }).workspacePath
+  const log = await ctx.sessionQuery.readSession(agent.id)
+  const before = JSON.stringify(log), head = git(workspace, 'rev-parse', 'HEAD'), status = git(workspace, 'status', '--porcelain')
+  const input = { botId: state.botId, log, ...(conversation ? { conversation } : {}) }
+  const current = await import('../plugin/history/context-v1-v2.js')
+  assert.deepEqual(await current.readContextEvidence(workspace, input), await reference.context.readContextEvidence(workspace, input))
+  const index = new MessageIndex()
+  for (const event of log.events) index.apply(event, log.inheritedEventCount)
+  const record = [...index.requests.values()].find(record => record.message.source.mbot?.requestId === requestId)
+  assert.ok(record)
+  const turn = index.turns.get(record.turn)
+  const events = log.events.filter(event => event.seq >= turn.startSeq && event.seq <= turn.endSeq && contextAuditEvent(event))
+  const proof = { workspace, botId: state.botId, sessionId: agent.id, record, turn, confirmation: 'confirmed', events, workers: [],
+    ...(conversation ? { conversation, log } : {}) }
+  const proved = await proveTurnReceipt(proof)
+  assert.equal(proved.final, true)
+  assert.deepEqual(proved, await reference.receipt.proveTurnReceipt(proof))
+  assert.equal(JSON.stringify(await ctx.sessionQuery.readSession(agent.id)), before)
+  assert.equal(git(workspace, 'rev-parse', 'HEAD'), head); assert.equal(git(workspace, 'status', '--porcelain'), status)
+}
+
+test('isolated historical private readers match archived checkpoint reply and compaction proofs', { timeout: 30000 }, async t => {
+  const f = await app(t, request => {
+    if (request.purpose === summaryPurpose) {
+      const sources = JSON.parse(request.messages.at(-1).content[0].text)
+      return response(JSON.stringify({ items: [{ text: 'Preserved prior owner request.', sourceEventSeqs: sources[0].sourceEventSeqs }] }))
+    }
+    return response('Historical owner answer. '.repeat(800))
+  }, { main: true, compaction: true })
+  await mainMailbox(f.ctx, f.agent).send({ requestId: 'frozen-private', text: 'Check owner history. '.repeat(400) })
+  await settle(f.ctx, f.agent)
+  assert.equal((await f.ctx.mbotRuntime.compact(f.agent)).compacted, true)
+  assert.equal([...f.ctx.mbotRuntime.states.get(f.agent).compactionCatalog.values()].at(-1).status, 'completed')
+  await compareFrozenTurnReaders(t, f.ctx, f.agent, 'frozen-private')
+})
+
+test('isolated historical domain readers match the archived v4 v5 v6 checkpoint reply and compaction proofs', { timeout: 90000 }, async t => {
+  for (const [version, ownership] of [[4, domainOwnership], [5, domainCandidateOwnership], [6, domainCompactionOwnership]]) {
+    let calls = 0
+    const f = await domainNativeFixture(t, request => {
+      if (request.purpose === summaryPurpose) return response('{"items":[]}')
+      if (version >= 5 && ++calls % 2) return response('', { name: 'botctl', args: { action: 'remember', text: `Frozen v${version} candidate` } })
+      return response('Historical domain answer. '.repeat(100))
+    }, { domainCompaction: version === 6, compaction: version === 6 })
+    if (version === 4) {
+      const begin = f.ctx.mbot.beginTurn
+      f.ctx.mbot.beginTurn = request => request.sessionId !== f.agent.id ? begin(request)
+        : openTurn(f.ctx.mbot, mbot.packageRoot, f.bot, { ...request, conversation: f.scope, runtimeOwnership: ownership, compactionPolicyVersion: undefined })
+      const cell = runtimeCells.get(f.agent)
+      await cell.controlTool.dispose()
+      cell.controlTool = f.agent.ctx.inject(['tools', 'mbot', 'sandboxPolicy'], child => registerDomainBotctl(child, f.scope, false))
+    }
+    await f.mailbox().send({ requestId: `frozen-v${version}`, text: 'Check attributed domain history. '.repeat(200) })
+    await settle(f.ctx, f.agent)
+    if (version === 6) {
+      await f.mailbox().send({ requestId: 'frozen-v6-compact', text: 'compact: validate prior domain summary sources' })
+      await settle(f.ctx, f.agent)
+      assert.ok(f.requests.some(request => request.purpose === summaryPurpose))
+    }
+    await compareFrozenTurnReaders(t, f.ctx, f.agent, `frozen-v${version}`, f.scope)
+  }
+})

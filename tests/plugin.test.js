@@ -2632,3 +2632,34 @@ test('HostWriteProxy enforces delegated Worker scope, drains on finish revoke, a
   assert.match(staleGenCall.stderr, /generation mismatch/u)
   assert.equal(git(ws, 'status', '--porcelain'), '')
 })
+
+test('unsettled historical journal blocks fresh admission and version edits preserve the original recovery evidence', async t => {
+  const { ctx, ws, owner } = await app(t)
+  await configEditor(ctx, owner, ws)
+  const bot = await ctx.mbot.importBot(ws)
+  const lease = await ctx.mbot.beginTurn({ botId: bot.botId, sessionId: 'frozen-journal', turn: 1, request: 'Keep original journal contract' })
+  lease.child.stdin.end(); await lease.child.done
+  const path = join(ws, '.mbot/runs/active-turn.json'), bytes = await readFile(path, 'utf8'), journal = JSON.parse(bytes)
+  t.after(() => rm(journal.scratch, { recursive: true, force: true }))
+  const saved = await readFile(join(journal.scratch, 'ledger.json'), 'utf8')
+  const baseline = git(ws, 'rev-parse', 'HEAD'), status = git(ws, 'status', '--porcelain')
+  for (const version of [1, 2, 3, 4, 5, 6, 7]) {
+    const altered = version === 2 ? bytes : JSON.stringify({ ...journal, schemaVersion: version })
+    await writeFile(path, altered)
+    await assert.rejects(ctx.mbot.beginTurn({ botId: bot.botId, sessionId: 'new-journal', turn: 2, request: 'Cannot upgrade an unsettled journal' }), /active|recovery|busy/u)
+    assert.equal(await readFile(path, 'utf8'), altered)
+    assert.equal(await readFile(join(journal.scratch, 'ledger.json'), 'utf8'), saved)
+    if (version === 1) {
+      await assert.rejects(recoverDataAfterExitedScan(ctx, bot.botId, ws), /does not match/u)
+      assert.equal(await readFile(path, 'utf8'), altered)
+    }
+    assert.equal(git(ws, 'rev-parse', 'HEAD'), baseline)
+    assert.equal(git(ws, 'status', '--porcelain'), status)
+  }
+  await writeFile(path, bytes)
+  const recovered = await recoverDataAfterExitedScan(ctx, bot.botId, ws)
+  assert.equal(recovered.needed, true)
+  const head = git(ws, 'rev-parse', 'HEAD')
+  assert.equal((await recoverDataAfterExitedScan(ctx, bot.botId, ws)).needed, false)
+  assert.equal(git(ws, 'rev-parse', 'HEAD'), head)
+})

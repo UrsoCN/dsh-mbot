@@ -17,9 +17,11 @@ import { loadWorkspace, selectWorkspace, validateRole } from '../workspace/index
 import { lintWorkspace } from '../workspace/lint.js'
 import { guardParent, lockInodeStamp, markPaused, recordViolation, repoGit, restorePath, runGuard, snapshotIgnoredFiles } from './guard.js'
 import { readManagedOutcome } from './outcome.js'
-import { currentBootId, processStart, validBootId } from './process.js'
+import { selectTurnWriteContract } from './journal-write-contract.js'
+import { validateHistoricalJournalIdentity, validateHistoricalHeaderIdentity } from '../history/turn-journal-v1-v6.js'
+import { currentBootId, processStart } from './process.js'
 import { captureSecrets, renderAudit, scrubValue } from './render.js'
-import { atomicWriteSync, createDurableTurnDir, runIdPattern, syncDir, syncFile, validateTurnScratch } from './state.js'
+import { atomicWriteSync, createDurableTurnDir, syncDir, syncFile, validateTurnScratch } from './state.js'
 
 const REQUIRED_SNAPSHOT_FILES = [
   'ledger.json', 'header.json', 'token.json', 'ignored.list', 'settings',
@@ -31,8 +33,6 @@ const SETTING_KEYS = [
   'MBOT_WIKI_MAX_LINES', 'MBOT_BOARD_MAX_LINES', 'MBOT_TIMEOUT',
 ]
 const SHA_HEX_RE = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u
-const ROLE_RE = /^[a-z][a-z0-9_-]{0,31}$/u
-const TOKEN_RE = /^[a-f0-9]{64}$/u
 
 function isSingleLineNonEmpty(value) {
   return typeof value === 'string' && value.length > 0 && !/[\0\r\n]/u.test(value)
@@ -638,6 +638,7 @@ export async function runManagedTurn({
       writeFileSync(join(scratch, 'header.json'), headerLine.value, { encoding: 'utf8', mode: 0o600 })
       const header = JSON.parse(headerLine.value)
       const { writerScope, finalizationTimeoutMs } = validateBeginHeader(header)
+      const writeContract = selectTurnWriteContract(header)
 
       if (Object.hasOwn(header, 'conversation') || [3, 4, 5].includes(header.runtimeOwnership?.schemaVersion)) {
         await hooks.validateDomainHeader(header)
@@ -669,12 +670,8 @@ export async function runManagedTurn({
         const pidStart = await processStart(process.pid)
         lockInode = lockInodeStamp(workspace)
 
-        const schemaVersion = header.conversation != null
-          ? (header.runtimeOwnership?.schemaVersion === 5 ? 6 : header.runtimeOwnership?.schemaVersion === 4 ? 5 : 4)
-          : (header.runtimeOwnership?.schemaVersion === 2 ? 3 : 2)
-
         ledger = {
-          schemaVersion,
+          schemaVersion: writeContract.schemaVersion,
           phase: 'active',
           runId,
           token: permitToken,
@@ -993,30 +990,7 @@ export async function recoverManagedTurn({
         throw new Error('Agent Runtime recovery needs the live Host and native Session/tool coordination; use /mbot recover or botctl recover')
       }
 
-      const validVersion = ledger?.schemaVersion === 1 || ledger?.schemaVersion === 2
-        || ([3, 4, 5, 6].includes(ledger?.schemaVersion) && ledger?.writerScope === 'agent-runtime')
-      const validJournal = Boolean(
-        validVersion
-        && ledger.workspace === workspace
-        && (ledger.writerScope === 'data-subprocesses' || ledger.writerScope === 'agent-runtime')
-        && typeof ledger.runId === 'string' && runIdPattern.test(ledger.runId)
-        && typeof ledger.token === 'string' && TOKEN_RE.test(ledger.token)
-        && isSingleLineNonEmpty(ledger.scratch)
-        && (ledger.scratchFormatVersion === undefined || ledger.scratchFormatVersion === 1)
-        && (ledger.bootId === undefined || validBootId(ledger.bootId))
-        && Number.isSafeInteger(ledger.pid) && ledger.pid > 0
-        && typeof ledger.pidStart === 'string' && /^[0-9]+$/u.test(ledger.pidStart)
-        && Number.isSafeInteger(ledger.ownerPid) && ledger.ownerPid >= 0
-        && typeof ledger.ownerStart === 'string' && (ledger.ownerPid === 0 || /^[0-9]+$/u.test(ledger.ownerStart))
-        && typeof ledger.role === 'string' && ledger.role !== 'human' && ROLE_RE.test(ledger.role)
-        && typeof ledger.baseHead === 'string' && SHA_HEX_RE.test(ledger.baseHead)
-        && typeof ledger.baseRef === 'string'
-        && typeof ledger.startedAt === 'string'
-        && typeof ledger.startedMs === 'number' && ledger.startedMs > 0
-        && typeof ledger.baseFailures === 'number' && ledger.baseFailures >= 0
-        && ['active', 'abandoned', 'committing', 'committed'].includes(ledger.phase),
-      )
-      if (!validJournal) throw new Error('invalid or incomplete turn journal; review manually')
+      validateHistoricalJournalIdentity(ledger, workspace)
 
       try {
         await validateTurnScratch(ledger, env)
@@ -1042,14 +1016,7 @@ export async function recoverManagedTurn({
 
       const header = readJsonSync(join(scratch, 'header.json'))
       const savedToken = readJsonSync(join(scratch, 'token.json'))
-      if (header?.schemaVersion !== 1 || header?.kind !== 'begin'
-        || header.botId !== savedLedger.botId || header.sessionId !== savedLedger.sessionId
-        || header.turn !== savedLedger.turn
-        || typeof header.request !== 'string' || header.request.includes('\0')
-        || !Array.isArray(header.requestIds) || !header.requestIds.every(isSingleLineNonEmpty)
-        || savedToken !== savedLedger.token) {
-        throw new Error('turn inputs do not match their private identity')
-      }
+      validateHistoricalHeaderIdentity(header, savedLedger, savedToken)
 
       await hooks.checkWriters(ledgerPath, env.MBOT_RECOVERY_OWNER || '0', env.MBOT_RECOVERY_START || '', runtimeRecoveryProof)
 

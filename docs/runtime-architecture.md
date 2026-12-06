@@ -6,7 +6,7 @@
 
 | 模块 | 职责 | 依赖方向 |
 |---|---|---|
-| [plugin/gate-driver.js](../plugin/gate-driver.js) | Agent-owned 闸门安装、ABI 1→2 升级、系统提示/pre-step/tools/llm 拦截与维护屏障检查 | 依赖 `context.js`、`messages.js`、`compaction.js`、`runtime-cells.js` |
+| [plugin/gate-driver.js](../plugin/gate-driver.js) | Agent-owned 闸门安装、ABI 1→2 升级（待重启验收后删除）；系统提示/pre-step/tools/llm 拦截与维护屏障检查 | 依赖 `dsh-adapter/prompt.js`、`messages.js`、`compaction.js`、`runtime-cells.js` |
 | [plugin/conversation-session.js](../plugin/conversation-session.js) | 单 conversation 回合状态机（`ConversationSession`）、版本化 `conversation` 身份描述符、原生事件观察、输入确认/停放与审计结算 | 依赖 `workers.js`、`redact.js`、`messages.js`、`context-checkpoint.js`、`compaction.js` |
 | [plugin/bot-coordinator.js](../plugin/bot-coordinator.js) | Bot 级维护屏障（`acquireBarrier` / `isBlocked` / `drainAll`）、`botId -> (conversationKey -> sessionId)` 映射登记，以及两阶段注销协调（`prepareRemoval`） | 依赖 `@deepseek-ai/dsh-session-persistence` |
 | [plugin/mailbox-facade.js](../plugin/mailbox-facade.js) | 可信 Host 的 `ownerMailbox` 门面（继续保持 `owner-private` 单所有者主 Session 准入约束；多对话域开放留在 P1 阶段 3） | 依赖 `messages.js`、`receipts.js` |

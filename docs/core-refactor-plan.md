@@ -4,7 +4,7 @@
 >
 > 前提结论：继续留在 **DeepSeek Harness（DSH）生态**，保持 **Linux-Native 自由度** 与 **Markdown/Git 真相源**，通过架构瘦身将工程复杂度压回可控区间。
 
-2026-12-03 范围调整：暂无用户，停止旧版迁移、冻结 reader 与跨 ABI 升级的兼容收尾，按当前开发契约推进 P1/P2；既有证据与恢复保护保留。下文旧格式迁移和交接矩阵作为原方案记录，不再是当前开发前置任务；Bash SDK 缺口继续按已知缺陷暂缓。
+2026-12-07 IssueQ 授权重启历史 reader 隔离与 drain/重启验收；统一 journal 由独立任务交付。Bash SDK 缺口、扫描器清理及 R5 继续暂缓，现有写者/原生日志/锁/Git/恢复边界保留。
 
 ---
 
@@ -124,7 +124,7 @@ Host 关闭先停止代理准入，保留 listener，等待核心操作、lease�
 ### 3.4 简化宿主边界防御：放弃跨 ABI 热重载 & 降级脆性断言
 
 - **热重载策略降级为“优雅 Drain + 重启交接”**：
-  - 移除 `plugin/runtime-cells.js` 与 `plugin/gate-driver.js` 中的 ABI 1→2 原位升级与跨 ESM realm 驱动切换逻辑；无 cell 旧闸门当前本就拒绝接管，不继续开发该能力。
+  - ABI 1→2 原位升级暂时保留，须在真实 drain/原进程退出/新 PID 与原 Session/Inbox/历史证明验收后删除；共享 Agent-keyed registry 与同 ABI 关闭重装保留，无 cell 旧闸门继续拒绝接管。
   - 插件卸载/停用时只保证两件事：① 立即拒绝新业务准入并保留消息在原生 Inbox；② 等待在途回合与审计 flush 干净后释放资源。Agent 仍存活时保留关闭的准入闸门。代码更新以重启 DSH 为支持路径；阶段切换前验证既有 Bot、原 Session、未结算事务和 Inbox 的恢复。
 - **去除宿主内部文案的逐字节断言**：
   - 将 [plugin/dsh-adapter/prompt.js](../plugin/dsh-adapter/prompt.js) 中硬编码匹配 DSH rc.5 英文 `<system-reminder>` 前缀文案的检查，在上游提供完整来源语义后改为**结构化边界检查**（验证 `message.source.kind`、发送者身份、工具白名单、知识版本 hash 与已审计事件集合）。
@@ -202,7 +202,7 @@ Host 关闭先停止代理准入，保留 listener，等待核心操作、lease�
 ### Phase 4 · 收紧宿主支持范围（待迁移调用者）
 
 - `plugin/dsh-adapter/compat` 的包解析与 `turn-outcome` 已使用；`tools` 已用于统一原生定义/审批，`sessions/agents` 已用于主实体 resolve/create、恢复/维护既有实体解析、只读 stat/冷 header、原 Inbox 回存与计数。删除未使用的 read/flush/fold 转发、isIdle 和辅助模型流原型；维护辅助模型流已共用 `dsh-adapter/llm.js` 的官方 BlockAssembler 收集器；原生 Worker 恢复与冷注销写句柄已由 `sessions` adapter 持有至原操作结算/释放；独立只读 SDK reader、精确 Session SDK 回退解析与 CLI/native-context 调用者已收口至 `storage` adapter；Host 入口声明、事件审计和原生来源核验继续由其业务所有者持有。
-- 跨 ABI HMR 与旧只读迁移文档已归档，代码仍保留。后续按优雅 drain → Host 重启 → 原 Session/Inbox 恢复验收后删旧分支；宿主文案断言与全局贡献者隔离仍受上游能力约束。
+- 跨 ABI HMR 与旧只读迁移文档已归档，旧只读迁移 reader 保留。历史 reader 已隔离到 core/history 与 plugin/history；新回合由明确生命周期/策略选择现有 v2–v6 wire 格式。真实 SDK Host drain → 进程退出 → 同 Session/Inbox/旧审计恢复仍待本次有效验收，ABI 1→2 原位升级分支保留；共享同 ABI registry/关闭重装仍保留，完整统一 journal 尚未启用，见 [现行恢复边界](runtime-recovery.md#历史-reader-与新写入边界)。宿主文案断言与全局贡献者隔离仍受上游能力约束。
 
 ### Phase 5 · 新架构上的 P1/P2
 

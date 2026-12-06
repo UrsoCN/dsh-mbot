@@ -34,7 +34,7 @@ turn/end 后等待调用及事件写入，再 guard、审计并提交；结束�
 
 ### Bash 写者归属的 SDK 依赖
 
-**已知缺陷（2026-12-03）**：当前固定 DSH `0.2.2-rc.5` 未向插件公开 Bash 受管范围的完整生命周期与冷恢复接口，已在上游 [Discussion #14809](https://github.com/deepseek-ai/deepseek-harness/discussions/14809) 讨论。本项及依赖它的 `bin/turn-writers.mjs` 清理已移出执行 TODO，暂缓跟进；现有扫描、writer scope 与 journal 恢复边界继续保留。统一 journal 与 ABI 分支尚未收敛；按当前开发范围，不再单独安排旧版迁移与兼容收尾。
+**已知缺陷（2026-12-03）**：当前固定 DSH `0.2.2-rc.5` 未向插件公开 Bash 受管范围的完整生命周期与冷恢复接口，已在上游 [Discussion #14809](https://github.com/deepseek-ai/deepseek-harness/discussions/14809) 讨论。本项及依赖它的 `bin/turn-writers.mjs` 清理已移出执行 TODO，暂缓跟进；现有扫描、writer scope 与 journal 恢复边界继续保留。统一 journal 仍未完成；历史 reader 隔离与 ABI 升级分支清理见 [重启交接](runtime-recovery.md#代码更新与重启)，不代表 Bash 范围缺口已修复。
 
 当前固定 SDK 的公开 `SubprocessHandle.waitForExit()` 可观察管理范围，返回 `true` 才确认其为空，返回 `false` 是等待中止，不是静止证明。Host CLI 子进程保留在 `active` 中直至此项确认；未知/拒绝观察不能作为成功回复或干净卸载。Host 停止代理准入后保留端点至全部已登记子进程的 drain 确认，失败保留归属/端点。`ShellExecution.done/result()` 只表示直接命令结束，没有公开范围观察器或可供冷恢复核验的范围身份。
 

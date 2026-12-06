@@ -42,6 +42,8 @@ import { readManagedOutcome, createManagedOutcome } from '../core/transaction/ou
 import { runRuntimeRecovery } from '../core/transaction/runtime-recovery.js'
 import { computeExecutionFault, computeManagedOutcome, createManagedMeta } from '../plugin/dsh-adapter/turn-outcome.js'
 import { probeHostCapabilities, VERIFIED_DSH_VERSIONS } from '../plugin/dsh-adapter/compat.js'
+import { selectTurnWriteContract } from '../core/transaction/journal-write-contract.js'
+import { domainOwnership, domainCandidateOwnership, domainCompactionOwnership } from '../core/history/turn-journal-v1-v6.js'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const golden = JSON.parse(await readFile(new URL('./fixtures/core-compat/outcomes.json', import.meta.url), 'utf8'))
@@ -700,6 +702,42 @@ test('core remains independent of the Host and SDK', async () => {
     const source = await readFile(join(root, 'core', file), 'utf8')
     assert.doesNotMatch(source, /from\s+['"][^'"]*(?:plugin\/|@deepseek-ai\/)/u, file)
   }
+})
+
+test('fresh write policy rejects unknown ownership without changing persisted contracts', () => {
+  assert.deepEqual(selectTurnWriteContract({}), { lifecycle: 'data-subprocesses', policy: 'private', schemaVersion: 2 })
+  const privateHeader = { writerScope: 'agent-runtime', runtimeOwnership: { schemaVersion: 1, mode: 'foreground-only', workerDepth: 0, tools: ['botctl'] } }
+  assert.equal(selectTurnWriteContract(privateHeader).schemaVersion, 2)
+  assert.equal(selectTurnWriteContract({ ...privateHeader, runtimeOwnership: { schemaVersion: 2, mode: 'foreground-workers', workerDepth: 1, maxWorkers: 2, tools: ['botctl'], workerTools: ['botctl'] } }).schemaVersion, 3)
+  const conversation = { botId: 'bot-00000000-0000-4000-8000-000000000001', sessionId: 'session-00000000-0000-4000-8000-000000000002',
+    conversationId: 'conversation-00000000-0000-4000-8000-000000000003', conversationKey: `domain:${'a'.repeat(64)}`, visibility: 'group', accessHash: 'b'.repeat(64) }
+  for (const [ownership, version] of [[domainOwnership, 4], [domainCandidateOwnership, 5], [domainCompactionOwnership, 6]]) {
+    const header = { writerScope: 'agent-runtime', botId: conversation.botId, sessionId: conversation.sessionId, conversation, runtimeOwnership: ownership,
+      compactionPolicyVersion: ownership.compactionPolicyVersion }
+    const original = JSON.stringify(header)
+    assert.equal(selectTurnWriteContract(header).schemaVersion, version)
+    assert.equal(JSON.stringify(header), original)
+    assert.throws(() => selectTurnWriteContract({ ...header, runtimeOwnership: { ...ownership, schemaVersion: 7 } }), /Unsupported/u)
+    assert.throws(() => selectTurnWriteContract({ ...header, sessionId: 'another-session' }), /identity/u)
+  }
+  assert.throws(() => selectTurnWriteContract({ writerScope: 'unknown' }), /Unsupported/u)
+  assert.throws(() => selectTurnWriteContract({ runtimeOwnership: privateHeader.runtimeOwnership }), /cannot acquire/u)
+  assert.throws(() => readManagedOutcome({ success: true }, 7), /Unsupported historical/u)
+})
+
+test('plain Node domain helper imports historical readers without loading the Session SDK', async t => {
+  const directory = await mkdtemp('/tmp/mbot-history-import.')
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const loader = join(directory, 'deny-sdk.mjs')
+  await writeFile(loader, "export async function resolve(specifier, context, next) { if (specifier.startsWith('@deepseek-ai/dsh-')) throw new Error('Unexpected static SDK import: ' + specifier); return next(specifier, context) }\n")
+  const script = `
+    import assert from 'node:assert/strict';
+    const reader = await import(${JSON.stringify(new URL('../plugin/history/context-v1-v2.js', import.meta.url).href)});
+    await import(${JSON.stringify(new URL('../plugin/dsh-adapter/maintenance-evidence.js', import.meta.url).href)});
+    assert.throws(() => reader.contextEvidence({ snapshots: [] }, { events: [] }), /requires the native surface fold/);
+    assert.equal(reader.contextEvidence({ snapshots: [] }, { events: [] }, undefined, () => ({ nodes: [] })).size, 0);
+  `
+  execFileSync(process.execPath, ['--no-warnings', '--loader', loader, '--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'pipe'] })
 })
 
 async function reviewFixture(t, prefix) {

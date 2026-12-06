@@ -1,60 +1,14 @@
+import { domainHistoryAuthority } from '../core/conversation/compaction.js'
 import { conversationContextFields, validateProfileSnapshot } from '../core/conversation/profile.js'
 import { appendPluginRecord, foldSurface } from '@deepseek-ai/dsh-session'
-import { contextSnapshotType, contextHash, contextReferences, verifyContextCut, validateKnowledge } from './context-state.js'
+import { contextSnapshotType, contextHash, contextReferences, validateKnowledge } from './context-state.js'
 import { verifyWorkerAudit } from './worker-recovery-proof.js'
-import { verifyCompactionSources, sealCompactionAudit, compactInputType, compactOutputType, domainHistoryAuthority } from '../core/conversation/compaction.js'
-import { readContextEvidence } from './context-restore.js'
+import { readContextEvidence, contextEvidence } from './history/context-v1-v2.js'
 import { conversationForSession } from './conversations.js'
 import { conversationViewScope } from './conversation-view.js'
 class ContextObservationChanged extends Error {
   name = 'ContextObservationChanged'
   code = 'MBOT_CONTEXT_OBSERVATION_CHANGED'
-}
-
-function contextEvidence(restored, log, botId) {
-  for (const reference of restored.snapshots) {
-    const event = log.events.find(event => event.seq === reference.seq && event.type === contextSnapshotType)
-    if (!event || contextHash(event.data) !== reference.hash) throw new Error('Restored context snapshot identity changed')
-    const prefix = log.events.filter(item => item.seq <= event.data.sourceCut.throughSeq)
-    verifyContextCut(event.data, log.events, foldSurface(prefix).nodes)
-  }
-  const compactions = new Map()
-  const authority = restored.domainTurns ? domainHistoryAuthority(log.events, restored.domainTurns) : undefined
-  for (const proof of restored.compactions ?? []) {
-    verifyCompactionSources(proof, log.events, compactions, authority)
-    compactions.set(proof.compactionId, proof)
-  }
-  // Also restore verified standalone maintenance compactions (turn === null) from native log.
-  // Rejected unmanaged compactNow attempts produce a compaction/start+end(error) with no
-  // summary and no MBot compact-input; skip those failed non-replacement attempts while
-  // still validating every standalone compaction that produced MBot input or a summary.
-  if (botId && !restored.domainTurns) {
-    const standaloneStarts = log.events.filter(event => event.type === 'compaction/start' && event.data.turn === null)
-    const ownedIds = new Set(standaloneStarts
-      .filter(start => {
-        const id = start.data.compactionId
-        const hasInput = log.events.some(event => event.type === compactInputType && event.data.compactionId === id)
-        const hasSummary = log.events.some(event => event.type === 'compaction/summary' && event.data.compactionId === id)
-        const end = log.events.find(event => event.type === 'compaction/end' && event.data.compactionId === id)
-        return hasInput || hasSummary || !end?.data.error
-      })
-      .map(start => start.data.compactionId))
-    if (ownedIds.size) {
-      const standaloneEvents = log.events.filter(event =>
-        (event.type === 'compaction/start' && ownedIds.has(event.data.compactionId))
-        || (event.type === 'compaction/end' && ownedIds.has(event.data.compactionId))
-        || (event.type === 'compaction/summary' && ownedIds.has(event.data.compactionId))
-        || (event.type === 'user/message' && event.data.source?.kind === 'compact-checkpoint' && ownedIds.has(event.data.source.compactionId))
-        || ([compactInputType, compactOutputType].includes(event.type) && ownedIds.has(event.data.compactionId)))
-      const standaloneMeta = { run_id: 'maintenance', base_head: '', runtime: { bot_id: botId, session_id: log.session.id, turn: null } }
-      const standaloneProofs = sealCompactionAudit(standaloneMeta, standaloneEvents, { standalone: true }) ?? []
-      for (const proof of standaloneProofs) {
-        verifyCompactionSources(proof, log.events, compactions)
-        compactions.set(proof.compactionId, proof)
-      }
-    }
-  }
-  return compactions
 }
 
 /** Recovery may inspect a retired Bot without making it an active Runtime state. */
@@ -68,7 +22,7 @@ export async function recoverCompactionCatalog(runtime, bot, agent, log, { withA
   } catch {
     throw new Error('Detached compaction catalog does not match native/Git evidence')
   }
-  const catalog = contextEvidence(restored, log, bot.botId)
+  const catalog = contextEvidence(restored, log, bot.botId, foldSurface)
   if (restored.checkpoint?.actors) {
     const checkpoint = restored.checkpoint
     const start = log.events.find(event => event.type === 'turn/start' && event.data.turn === checkpoint.turn)
@@ -135,7 +89,7 @@ async function restoreContextNow(state, { update = true } = {}, attempt = 0) {
       throw new Error('Context checkpoint does not match native/Git evidence; preserve it for recovery', { cause: error })
     }
     const checkpoint = restored.checkpoint
-    const compactions = contextEvidence(restored, log, botId)
+    const compactions = contextEvidence(restored, log, botId, foldSurface)
     if (checkpoint) {
       if (checkpoint.actors) {
         const start = log.events.find(event => event.type === 'turn/start' && event.data.turn === checkpoint.turn)
