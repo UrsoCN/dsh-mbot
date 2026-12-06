@@ -1,4 +1,5 @@
 import { readFileSync, lstatSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { lstat, readFile } from 'node:fs/promises'
 import { safeRepoPath, safeRepoPathSync } from '../repo/index.js'
 
@@ -60,6 +61,25 @@ export async function readWorkspaceConfigFile(workspace) {
 export function readWorkspaceConfigFileSync(workspace) {
   const file = safeRepoPathSync(workspace, '.mbot/config')
   return readConfigFileSync(file, 'workspace')
+}
+
+/** Content fence independent of unrelated Git commits. Missing and empty files differ. */
+export function workspaceConfigVersion(text) {
+  return createHash('sha256').update(text === null ? 'absent\0' : 'file\0').update(text ?? '').digest('hex')
+}
+
+export function workspaceConfigSnapshot(workspace, environment = {}) {
+  if (!lstatSync(workspace).isDirectory()) throw new Error('Bot data path must be a regular directory')
+  const file = safeRepoPathSync(workspace, '.mbot/config')
+  let text = null
+  try {
+    const info = lstatSync(file)
+    if (!info.isFile() || info.isSymbolicLink()) throw new Error('regular file required for .mbot/config')
+    text = readFileSync(file)
+  } catch (error) { if (error.code !== 'ENOENT') throw error }
+  const values = text === null ? {} : parseConfig(text.toString('utf8'), { file })
+  resolveWorkspaceConfig(values)
+  return { version: workspaceConfigVersion(text), values, effective: resolveWorkspaceConfig(values, environment) }
 }
 
 /** Environment > first file value > default; empty selected values use defaults. */

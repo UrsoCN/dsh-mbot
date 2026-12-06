@@ -2302,12 +2302,13 @@ test('management owner service serializes revisioned writes and rejects stale or
   assert.equal(ctx.mbot.registry().selectedBotId, bot.botId)
   // P2 config edit via management service: validates revision, rejects invalid values, commits human config change
   const rev = ctx.mbot.registry().revision
-  const badRev = await service.execute({ action: 'config', revision: rev + 99, botId: bot.botId, updates: { MBOT_TIMEOUT: 240 } })
+  const configVersion = (await service.snapshot()).configurations.find(item => item.botId === bot.botId).version
+  const badRev = await service.execute({ action: 'config', revision: rev + 99, botId: bot.botId, configVersion, updates: { MBOT_TIMEOUT: 240 } })
   assert.equal(badRev.ok, false)
   assert.match(badRev.text, /registry changed/u)
-  const badVal = await service.execute({ action: 'config', revision: rev, botId: bot.botId, updates: { MBOT_TIMEOUT: 0 } })
+  const badVal = await service.execute({ action: 'config', revision: rev, botId: bot.botId, configVersion, updates: { MBOT_TIMEOUT: 0 } })
   assert.equal(badVal.ok, false)
-  const goodCfg = await service.execute({ action: 'config', revision: rev, botId: bot.botId, updates: { MBOT_TIMEOUT: 240 } })
+  const goodCfg = await service.execute({ action: 'config', revision: rev, botId: bot.botId, configVersion, updates: { MBOT_TIMEOUT: 240 } })
   assert.equal(goodCfg.ok, true, goodCfg.text)
   assert.equal(goodCfg.effective.MBOT_TIMEOUT.value, 240)
   assert.match(git(directory, 'log', '-1', '--format=%s'), /^human: update config/u)
@@ -2321,16 +2322,45 @@ test('management owner service serializes revisioned writes and rejects stale or
   process.kill(record.pid, 'SIGKILL')
   await lease.child.done
   assert.equal(git(directory, 'status', '--porcelain'), '')
-  const refused = await service.execute({ action: 'config', revision: rev, botId: bot.botId, updates: { MBOT_TIMEOUT: 180 } })
+  const refused = await service.execute({ action: 'config', revision: rev, botId: bot.botId, configVersion: goodCfg.configuration.version, updates: { MBOT_TIMEOUT: 180 } })
   assert.equal(refused.ok, false)
   assert.match(refused.text, /needs recovery/u)
   assert.equal(await readFile(journalPath, 'utf8'), journal)
   assert.equal(git(directory, 'rev-parse', 'HEAD'), head)
   assert.equal(await readFile(join(directory, '.mbot/config'), 'utf8'), config)
   assert.equal((await recoverDataAfterExitedScan(ctx, { botId: bot.botId })).kind, 'recovered')
-  const afterRecovery = await service.execute({ action: 'config', revision: rev, botId: bot.botId, updates: { MBOT_TIMEOUT: 180 } })
+  const afterRecovery = await service.execute({ action: 'config', revision: rev, botId: bot.botId, configVersion: goodCfg.configuration.version, updates: { MBOT_TIMEOUT: 180 } })
   assert.equal(afterRecovery.ok, true, afterRecovery.text)
   assert.equal(afterRecovery.effective.MBOT_TIMEOUT.value, 180)
+})
+
+test('management config fencing prevents concurrent panel overwrites and redacts saved and effective values', async t => {
+  const { default: Typert } = await import('@deepseek-ai/dsh-typert-registry')
+  const { ctx, ws, owner } = await app(t)
+  await configEditor(ctx, owner, ws)
+  await ctx.plugin(Typert)
+  await ctx.inject(['mbotManagement'], () => {})
+  const service = ctx.get('mbotManagement')
+  const bot = await ctx.mbot.importBot(ws)
+  const snap = await service.snapshot(), config = snap.configurations.find(item => item.botId === bot.botId)
+  const request = { action: 'config', revision: snap.registry.revision, botId: bot.botId, configVersion: config.version }
+  await assert.rejects(service.execute({ action: 'config', revision: request.revision, botId: bot.botId, updates: { MBOT_TIMEOUT: 180 } }), /Invalid management/)
+  const results = await Promise.all([180, 240].map(value => service.execute({ ...request, updates: { MBOT_TIMEOUT: value } })))
+  assert.equal(results.filter(item => item.ok).length, 1)
+  assert.match(results.find(item => !item.ok).text, /configuration changed/)
+  const saved = results.find(item => item.ok)
+  assert.equal(saved.configuration.fields.MBOT_TIMEOUT.stored, '180')
+  assert.equal(saved.effective.MBOT_TIMEOUT.value, 180)
+  assert.equal(ctx.mbot.registry().revision, request.revision, 'Config fencing does not rely on the registry revision changing')
+  const secret = 'mbot-fixture-key-config-983741'
+  const previous = process.env.DEEPSEEK_API_KEY
+  process.env.DEEPSEEK_API_KEY = secret
+  t.after(() => { if (previous === undefined) delete process.env.DEEPSEEK_API_KEY; else process.env.DEEPSEEK_API_KEY = previous })
+  const sensitive = await service.execute({ ...request, configVersion: saved.configuration.version, updates: { MBOT_GRANTS: `/tmp/${secret}` } })
+  assert.equal(sensitive.ok, true, sensitive.text)
+  assert.equal(sensitive.configuration.fields.MBOT_GRANTS.masked, true)
+  assert.ok(!JSON.stringify(sensitive).includes(secret))
+  assert.ok(!JSON.stringify(await service.snapshot()).includes(secret))
 })
 
 test('management diagnostics observe missing, archived and mismatched native entities without resolving Agents', async t => {

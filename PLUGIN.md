@@ -83,6 +83,7 @@ npm run test:gui
 |---|---|
 | `test:gui` | tarball 安装、命令反馈、目录保存、多窗口/刷新/重启、无业务模型调用 |
 | `test:gui-management` | 实际 Plugins 面板创建/导入/选择/修复/注销、实体诊断、双窗口、刷新/重启、开关和卸载 |
+| `test:gui-config` | agent-browser 驱动 tarball 配置表单、内容版本冲突与草稿保留、有效来源、A/B、断线重连、重启、开关和卸载；设置 `MBOT_AGENT_BROWSER` 和 `AGENT_BROWSER_EXECUTABLE_PATH` 可指定已有 CLI/Chromium |
 | `test:gui-runtime` | 主 Session、审计/停止、队列、晚到写者及 Worker 崩溃恢复 |
 | `test:gui-conversations` | tarball 安装、域 mailbox 收信/重试、预留拒绝、双窗口、刷新/Host 重启、私人主 Session 续聊 |
 | `test:gui-compaction` | 原生摘要、Git checkpoint、刷新和维护闸门 |

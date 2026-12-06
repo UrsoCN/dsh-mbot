@@ -1,6 +1,6 @@
 # Bot 管理面板
 
-`0.2.0-rc.1` 发布了最小只读面板。开发分支在 DSH Plugins → MBot 页面增加创建、导入、选择、打开、修复和注销，以及数据/原生实体的主动诊断。完整配置编辑仍在 [TODO](../TODO.md) 的 P2。
+`0.2.0-rc.1` 发布了最小只读面板。开发分支在 DSH Plugins → MBot 页面增加创建、导入、选择、打开、修复、注销、数据/原生实体的主动诊断，以及每个 Bot 的数据配置编辑。Runtime、多模型凭据引用与 DSH 实体编辑仍在 [TODO](../TODO.md) 的 P2。
 
 ## 使用
 
@@ -30,12 +30,18 @@
 
 ## 数据配置服务（开发分支）
 
-owner-only `execute({ action: 'config', revision, botId, updates })` 已支持 `.mbot/config` 编辑，浏览器表单尚未接入。请求在管理队列内复核登记 revision，再持 Bot 双锁检查未结算 turn、维护 marker 和工作树外维护 journal；需要恢复时拒绝保存并保留现场。配置文件自身先验证，再应用环境覆盖；值按静态字面量保存，不执行或生成 shell 转义。
+每个 Bot 的“编辑配置”提供记忆/人格/Wiki/看板预算、执行和推送超时、Dreaming 输入预算及 headless 程序/目录授权。字段显示保存值和带来源的有效值；留空或“恢复默认”移除保存值，环境变量仍优先。编辑和保存只影响选定 Bot，已开始的操作继续使用其捕获的配置。
 
-成功保存生成 `human: update config` Git 提交，返回 commit 与有效配置。registry revision 不能检测配置内容的并发覆盖；完整编辑还需配置版本/CAS、跨层保存与 GUI 验收，见 [TODO](../TODO.md)。
+owner-only `snapshot()` 按 Bot 返回配置内容版本、字段与脱敏状态，不激活 Agent；损坏或缺失数据的错误单独呈现，不阻止其他 Bot 管理。`execute({ action: 'config', revision, botId, configVersion, updates })` 必须携带编辑开始时的登记 revision 和配置内容版本。版本由实际配置文件字节计算，与普通 Git HEAD 前进无关；保存在管理队列与 Bot 双锁内核验干净工作树、未结算 turn、维护 marker 和工作树外维护 journal，并在落盘前复核版本。过期或需要恢复时拒绝保存，保留原配置与编辑内容。
+
+配置文件自身先验证，再应用环境覆盖；值按静态字面量保存，不执行 shell。成功保存生成 `human: update config` Git 提交，返回新版本与脱敏后的有效配置；相同文件内容保存不新增提交。表单仅投递改动字段，后台刷新不会覆盖草稿；版本冲突后显式“重新载入配置”才替换草稿，断线期间禁写。已脱敏字段不回写掩码，只允许显式清除，凭据仍通过宿主设置管理。
+
+此入口只编辑 Bot 数据配置。Runtime、模型凭据引用与 DSH 实体的跨层保存仍见 [TODO](../TODO.md)。
 
 ## 验证
 
+`npm run test:gui-config` 使用 agent-browser、真实 tarball 与隔离 Web Host，覆盖创建/主 Session/配置编辑、双窗口冲突与草稿保留、环境覆盖、非法输入/恢复默认、断线重连、A/B 隔离、重启、开关和卸载。`MBOT_AGENT_BROWSER` 与 `AGENT_BROWSER_EXECUTABLE_PATH` 可指定已有 CLI/Chromium；浏览器状态保存在临时目录，无模型调用。核心和 Host 专项核对版本与 Git HEAD 独立、原始字节、无变化保存及提交失败回滚。
+
 `npm test` 中的 Host 测试覆盖 owner 校验、过期/并发 revision、保存失败、初始化部分成功、只读缺失/归档/身份冲突诊断。原有绑定/退役/Runtime 测试继续核验共享生命周期。
 
-`npm run test:gui-management` 使用隔离 DSH Web profile、真实 tarball 与 Chromium，检查创建/导入/去重、选择与会话绑定、修复、双窗口、刷新、断网重连、Host 重启、缺失数据诊断/失败后创建、注销、开关及卸载。无真实 API key，并检查管理未产生模型回合。环境准备见 [PLUGIN](../PLUGIN.md#浏览器验收)。此流程不代表 P2 的配置编辑、跨层保存或模型凭据引用已经交付。
+`npm run test:gui-management` 使用隔离 DSH Web profile、真实 tarball 与 Chromium，检查创建/导入/去重、选择与会话绑定、修复、双窗口、刷新、断网重连、Host 重启、缺失数据诊断/失败后创建、注销、开关及卸载。无真实 API key，并检查管理未产生模型回合。环境准备见 [PLUGIN](../PLUGIN.md#浏览器验收)。此流程不代表 Runtime/模型/实体的跨层编辑已经交付。

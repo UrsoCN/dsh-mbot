@@ -72,7 +72,7 @@ Web profile 的 `init` 创建独立 Git 数据、登记 Bot 和原生 DSH 工作
 
 ## 配置与管理面板
 
-开发分支的 DSH Plugins → MBot 面板已支持创建、导入、选择、打开、修复和注销，并自动诊断数据目录与缺失/归档的原生实体。操作携带登记修订号，失败保留已创建的数据和身份，双窗口不会互相导航。`/mbot overview` 或 `botctl overview --profile web` 提供运行状态、预算和带来源标注的只读 `effectiveConfig`；凭据只返回引用或掩码。完整配置编辑与跨层并发保存仍待交付，见 [管理面板](docs/management.md) 和 [只读配置视图](docs/sleep-wake.md)。
+开发分支的 DSH Plugins → MBot 面板已支持创建、导入、选择、打开、修复和注销，并自动诊断数据目录与缺失/归档的原生实体。每个 Bot 可通过“编辑配置”修改预算、超时和 headless 配置，显示保存值、有效值与来源；内容版本校验拒绝过期面板覆盖，后台刷新保留草稿。操作携带登记修订号，失败保留已创建的数据和身份，双窗口不会互相导航。`/mbot overview` 或 `botctl overview --profile web` 提供运行状态与只读 `effectiveConfig`，凭据只返回引用或掩码。Runtime、多模型凭据引用与 DSH 实体编辑仍待交付，见 [管理面板](docs/management.md) 和 [只读配置视图](docs/sleep-wake.md)。
 
 Host 操作按显式 Bot → 调用 Session 的持久绑定 → profile 当前选择 → 旧 `workspace` 路由，在途操作固定原身份。配置保存走官方 ConfigEditor；升级保留角色、记忆、历史及旧 Session 归属。
 

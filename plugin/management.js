@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { nativeBindingAvailable } from './binding.js'
 import { redact } from './redact.js'
 import { updateWorkspaceConfig } from '../core/maintenance/index.js'
+import { workspaceConfigSnapshot, workspaceDefaults } from '../core/workspace/config.js'
 
 /** Wire input is intentionally smaller than the trusted Host service surface. */
 export function managementRequest(value) {
@@ -16,13 +17,16 @@ export function managementRequest(value) {
   if (!directoryAction && !configAction && !['select', 'repair', 'remove', 'open'].includes(action)) throw new Error('Unknown management action')
   if (configAction) {
     const keys = Object.keys(value)
-    if (keys.length !== 4 || keys.some(key => !['action', 'revision', 'botId', 'updates'].includes(key))
+    if (keys.length !== 5 || keys.some(key => !['action', 'revision', 'botId', 'updates', 'configVersion'].includes(key))
       || !Number.isSafeInteger(revision) || revision < 0
       || typeof value.botId !== 'string' || !/^bot-[0-9a-f-]+$/u.test(value.botId)
-      || !value.updates || typeof value.updates !== 'object' || Array.isArray(value.updates)) {
+      || typeof value.configVersion !== 'string' || !/^[a-f0-9]{64}$/u.test(value.configVersion)
+      || !value.updates || typeof value.updates !== 'object' || Array.isArray(value.updates)
+      || Object.keys(value.updates).some(key => !Object.hasOwn(workspaceDefaults, key)
+        || value.updates[key] !== null && !['string', 'number'].includes(typeof value.updates[key]))) {
       throw new Error('Invalid management request')
     }
-    return { action, revision, botId: value.botId, updates: { ...value.updates } }
+    return { action, revision, botId: value.botId, configVersion: value.configVersion, updates: { ...value.updates } }
   }
   const field = directoryAction ? 'directory' : 'botId'
   if (Object.keys(value).length !== 3 || Object.keys(value).some(key => !['action', 'revision', field].includes(key)) || !Object.hasOwn(value, field)
@@ -44,6 +48,19 @@ export const managementDescriptors = ['snapshot', 'execute'].map(method => ({
 function ownerOnly(ctx) {
   // Undefined is a trusted in-process service call; every Remote call has a principal.
   if (ctx.invocation && ctx.invocation.peer.principal.kind !== 'owner') throw new Error('MBot management requires the Host owner')
+}
+
+/** Only the content fence is derived from raw bytes; browser values are redacted. */
+async function presentConfig(bot, snapshot) {
+  const fields = {}
+  for (const [key, fallback] of Object.entries(workspaceDefaults)) {
+    const stored = snapshot.values[key] ?? ''
+    const value = snapshot.effective[key].value
+    const safeStored = await redact(stored, bot.workspacePath)
+    fields[key] = { stored: safeStored, value: typeof value === 'string' ? await redact(value, bot.workspacePath) : value,
+      source: snapshot.effective[key].source, default: fallback, masked: stored !== safeStored }
+  }
+  return { botId: bot.botId, version: snapshot.version, fields }
 }
 
 /** Observational diagnostics: never resolve/create an Agent or change a binding. */
@@ -95,18 +112,22 @@ export class MBotManagement extends TypertRemoteService {
     ownerOnly(this.ctx)
     signal?.throwIfAborted()
     const host = this.ctx.mbot, registry = host.registry()
-    const diagnostics = []
-    for (const bot of registry.bots) diagnostics.push(await inspectBot(host, bot, signal))
+    const diagnostics = [], configurations = []
+    for (const bot of registry.bots) {
+      diagnostics.push(await inspectBot(host, bot, signal))
+      try { configurations.push(await presentConfig(bot, workspaceConfigSnapshot(bot.workspacePath, process.env))) }
+      catch (error) { configurations.push({ botId: bot.botId, error: await redact(error.message ?? String(error), bot.workspacePath) }) }
+    }
     signal?.throwIfAborted()
     if (host.closed || !isDeepStrictEqual(host.registry(), registry)) throw new Error('Bot registry changed; refresh the panel')
-    return { registry, diagnostics }
+    return { registry, diagnostics, configurations }
   }
 
   async execute(input, signal) {
     ownerOnly(this.ctx)
     const request = managementRequest(input)
     signal?.throwIfAborted()
-    const host = this.ctx.mbot, { action, revision, botId, directory, updates } = request
+    const host = this.ctx.mbot, { action, revision, botId, directory, updates, configVersion } = request
     let workspace = botId ? host.bot({ botId }).workspacePath : host.workspace({ workspace: directory })
     try {
       if (action === 'init') {
@@ -117,15 +138,17 @@ export class MBotManagement extends TypertRemoteService {
         const { target, updated } = await host.manage(async () => {
           if (host.registry().revision !== revision) throw new Error('Bot registry changed; reload before saving')
           const target = host.bot({ botId })
-          const updated = await updateWorkspaceConfig(target.workspacePath, updates, { signal })
+          const updated = await updateWorkspaceConfig(target.workspacePath, updates, { signal, expectedVersion: configVersion })
           return { target, updated }
         })
+        const configuration = await presentConfig(target, updated)
         return {
           ok: true,
           text: updated.changed ? `config: ${target.name} (${updated.commit.slice(0, 12)})` : `config: ${target.name} unchanged`,
           botId: target.botId,
           commit: updated.commit,
-          effective: updated.effective,
+          effective: Object.fromEntries(Object.entries(configuration.fields).map(([key, field]) => [key, { value: field.value, source: field.source }])),
+          configuration,
         }
       }
       let bot

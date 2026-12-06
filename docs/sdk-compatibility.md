@@ -30,7 +30,7 @@
 
 官方 `agentPresets` 和 `Controller.create({ agentPreset })` 已支持每 Session 选择组合：Web 默认树在根级关闭 agent-instructions，在 standard 等 preset 中挂载；minimal preset 省略自己的贡献者。这是可用的组合能力，不是禁止祖先全局贡献者的接口。核验分别运行默认 standard/minimal，并仅通过官方 profile patch 在根级启用贡献者后再运行 minimal；后者仍会进入全局 canary。不能把选择一个不挂载贡献者的 preset，推断为它能够排除实际 Host 的全局监听。
 
-alpha.4 新增 `dsh-session-auto-resume`，不是上述 wake 接口。其 `src/index.ts:306` 在确认最新回合 interrupted 后执行 `resolved.agent.followup(createUserMessage(...))`，来源为 `session-auto-resume`，会新增续跑消息。尚未开始回合的睡眠 Inbox 也不是其恢复标记对象。因此不将这个功能认作 cold wake。
+alpha.4 新增 `dsh-session-auto-resume`，不是上述 wake 接口。其 `src/index.ts:306` 在确认最新回合 interrupted 后执行 `resolved.agent.followup(createUserMessage(...))`，来源为 `session-auto-resume`，会新增续跑消息。尚未开始回合的睡眠 Inbox 也不是其恢复标记对象。因此不将这个功能认作 cold wake。官方 bundles 将其列为默认关闭的可选项；固定报告及独立 QA 复跑均记录 `autoResumeService: false`，本次未启用该功能，相关判断来自公开实现的源码核验。
 
 适配层 `probeHostCapabilities` 保守报告 `coldWakeApi/nativePauseApi/scopedInstructionExclusion/publicDomainLifecycle: false` 和具体缺口；不因另一插件提供了同名方法就承认官方契约。公开域继续 `reserved`，不修改写者、原生日志、锁、Git 或恢复边界。
 
@@ -59,7 +59,7 @@ flock /home/u/code/open_source/dsh-mbot/.issueq/validation.lock \
 |---|---|---|
 | rc.5 / `24.9.0` | standard/minimal/global-preset、warm 收信/单次重放、SIGKILL 后同 Session/完整 Inbox/零模型均通过 | source、tarball 安装/运行/卸载通过；本次没有重复 git/web-tarball |
 | alpha.2 / `24.22.3` | 同上，依赖与源码 hash 匹配；cold 0 turn/0 模型 | source 在安装前因 `engines.dsh: 0.2.2-rc.5` 被官方拒绝，nothing installed；tarball 阶段未执行 |
-| alpha.4 / `24.22.3` | 同上，默认 sessionAutoResume 存在，仍不唤醒未开始回合的原 Inbox | source 同样被官方版本准入拒绝，nothing installed；tarball 阶段未执行 |
+| alpha.4 / `24.22.3` | 同上，sessionAutoResume 是默认关闭的可选项，原 Inbox 不自动唤醒 | source 同样被官方版本准入拒绝，nothing installed；tarball 阶段未执行 |
 
 实际产物保存在 `/tmp/mbot-sdk-compat-evidence/<版本>/verified/report.json`，总日志 `verified-lifecycle.log`；rc.5 安装产物 `/tmp/mbot-plugin-install.mpZ78G`，候选拒绝产物 `/tmp/mbot-plugin-install.FBpFge`（alpha.2）与 `/tmp/mbot-plugin-install.ySvJZF`（alpha.4）。固定清单另记录 report hash 与通过的断言摘要，不把临时日志或原生 Session 数据入包。类型检查、核心 42/42、源码语法和文档链接通过。
 

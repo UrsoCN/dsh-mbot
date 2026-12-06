@@ -61,6 +61,8 @@ registry 通过官方 ConfigEditor 按 profile 原子保存 `schemaVersion/revis
 
 ## 工程边界
 
+2026-12-03 最新开发范围：插件暂无用户，停止为旧版格式、冻结历史 reader、跨 ABI 升级和未来版本预设兼容路径；新契约按当前开发需要定义。既有事务、锁、guard 和恢复证据继续执行，兼容收尾不再作为 P1/P2 的前置条件。统一 journal 仍可按后续实际调用链需要收敛，暂不单独安排旧格式迁移验收。
+
 | 路径 | 职责 |
 |---|---|
 | `plugin/index.js`、`binding.js`、`removal.js` | Host 服务、登记/配置、原生实体和退役 |
@@ -106,7 +108,7 @@ sleep 固定 cutoff，独立 Dreaming 后按需 compact/checkpoint，再持久�
 | P1 阶段 3a | 持久 conversation、来源/记忆可见域、IM 路由与附件 | 主人私聊/群/不同用户隔离，多窗口与重启绑定正确 |
 | P1 阶段 3b | outbox/ack、异步 peer、路由/权限/correlation/hops/TTL | 回复只回原路线，重试与不确定状态可查询，A/B 互相请求不死锁 |
 | P1 阶段 4 | Worker grants、Bash/文件/PTC、compaction、扩展 Writer 恢复 | 真实工具/取消/并发写入/中断和旧契约拒绝通过 |
-| P2 完整管理 | 最小面板升级为管理/编辑入口、来源统一与并发保存 | 安装后的创建→对话→编辑→重启→切换，以及重连/开关/卸载闭合 |
+| P2 完整管理 | 数据配置表单与内容版本校验已接通；继续补 Runtime、多模型凭据引用与 DSH 实体编辑 | 安装后的创建→对话→编辑→重启→切换，以及重连/开关/卸载闭合 |
 
 ### 对话域与外部消息
 
@@ -127,6 +129,8 @@ sleep 固定 cutoff，独立 Dreaming 后按需 compact/checkpoint，再持久�
 多对话睡眠必须固定全 Bot 成员与各原生 Session 的来源前缀，不用第一个非 Worker Session 代替私人主 Session。开发分支已提供 schema 3 的成员/cutoff 证明和全员唤醒前校验；未物化的预留身份保持 absent，冷实体只 resolve，失败保留睡眠态。当前多域仅支持显式跳过 Dreaming 且不 compact 的离线流程，完整默认维护仍待交付。后续以持久父阶段记录串联私人/逐域 Dreaming 和逐域 compact，子事务保留自己的 Git/原生证明与写者锁；父阶段收据丢失时从确切子事务恢复，不能凭 HEAD 前进猜测已完成，也不能在阶段间开放业务准入。详见 [多对话睡眠](docs/sleep-wake.md#多对话-cutoff-与唤醒基础)。
 
 该阶段还依赖可交接的原生暂停与不插入消息的 cold wake：固定 DSH rc.5 及已核对候选 alpha.2 仅有进程内维护后的 wake 重放，尚无独立唤醒已有 Inbox 的公开接口。先补齐上游能力/兼容验收，再承诺自动续跑；不得把普通下一条输入触发或私有驱动方法当作此接口。细节见 [原生生命周期依赖](docs/sleep-wake.md#原生生命周期依赖)。
+
+2026-12-07 的 TODO 执行将缺失原语的最小受维护 Host 补丁纳入准备范围：新增能力须在实际宿主实现、公开类型和 export 中一致定义，固定来源版本/hash，经过隔离安装、原生 Inbox/重启与每域贡献者验收后才能用于部署。补丁明确区别于上游已发布能力；不使用私有驱动调用、普通输入触发或全 Host 关闭贡献者替代接口。此范围不扩展已暂缓的 Bash 写者缺口，也不代表额外域已经开放。
 
 outbox 复用已核验 replyId/replyRoute，区分投递确认与不确定；原生 confirmed 只证明 flush，ended 不证明 Git 成功。独立 Bot 用异步信封与目标授权，A 不持锁等待 B，树内 send_message 仅用于本轮 Worker。外部副作用不承诺跨系统 exactly-once，设计细节见 [Session Runtime](docs/session-runtime.md)。
 
