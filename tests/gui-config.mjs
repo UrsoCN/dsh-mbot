@@ -45,8 +45,12 @@ const executable = process.env.MBOT_AGENT_BROWSER || 'agent-browser'
 const session = (await run(executable, ['session', 'id', '--scope', 'worktree', '--prefix', 'mbot-config'])).trim()
 async function browser(...args) {
   if (args[0] === 'find' && args[1] === 'role' && args.includes('--name')) {
-    const name = JSON.stringify(args[args.indexOf('--name') + 1])
-    await browser('wait', '--fn', `Array.from(document.querySelectorAll('button,[role=switch]')).some(element=>element.getAttribute('aria-label')===${name}||element.textContent.trim()===${name})`)
+    const index = args.indexOf('--name') + 1
+    const names = { '插件': ['插件', 'Plugins'], '查看 MBot': ['查看 MBot', 'View MBot'],
+      '启用 MBot': ['启用 MBot', 'Enable MBot'], '卸载 MBot': ['卸载 MBot', 'Uninstall MBot'], '卸载': ['卸载', 'Uninstall'] }[args[index]] ?? [args[index]]
+    const match = `element=>${JSON.stringify(names)}.includes(element.getAttribute('aria-label'))||${JSON.stringify(names)}.includes(element.textContent.trim())`
+    await browser('wait', '--fn', `Array.from(document.querySelectorAll('button,[role=switch]')).some(${match})`)
+    args[index] = await inspect(`(()=>{const element=Array.from(document.querySelectorAll('button,[role=switch]')).find(${match});return ${JSON.stringify(names)}.includes(element.getAttribute('aria-label'))?element.getAttribute('aria-label'):element.textContent.trim()})()`)
   }
   const answer = JSON.parse(await run(executable, ['--session', session, '--json', ...args]))
   assert.equal(answer.success, true, JSON.stringify(answer))
@@ -61,7 +65,7 @@ async function snapshot() {
 async function panel() {
   await until(async () => {
     const current = await snapshot()
-    const dismiss = Object.entries(current.refs ?? {}).find(([, ref]) => ref.role === 'button' && ['继续', '关闭', '稍后配置'].includes(ref.name))
+    const dismiss = Object.entries(current.refs ?? {}).find(([, ref]) => ref.role === 'button' && ['继续', '关闭', '稍后配置', 'Continue', 'Close', 'Set up later'].includes(ref.name))
     if (dismiss) {
       await browser('wait', '--fn', `!Array.from(document.querySelectorAll('button')).some(button=>button.textContent.trim()===${JSON.stringify(dismiss[1].name)}&&button.disabled)`)
       const fresh = await snapshot()
@@ -70,7 +74,7 @@ async function panel() {
       return false
     }
     return inspect(`Array.from(document.querySelectorAll('button')).some(button=>{
-      if(button.disabled || button.getAttribute('aria-label')!=='插件') return false;
+      if(button.disabled || !['插件','Plugins'].includes(button.getAttribute('aria-label'))) return false;
       const r=button.getBoundingClientRect(), hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
       return hit===button||button.contains(hit)
     })`)
@@ -105,7 +109,7 @@ try {
   await browser('fill', '[data-mbot-directory]', a)
   await browser('click', '[data-mbot-init]'); await settle()
   const botA = await inspect('document.querySelector("[data-mbot-bot]").dataset.mbotBot')
-  const mainA = await inspect('document.querySelector("[data-mbot-bot]").innerText.match(/主会话: (\\S+)/)[1]')
+  const mainA = await inspect('document.querySelector("[data-mbot-bot]").innerText.match(/(?:主会话|Main Session): (\\S+)/)[1]')
   await browser('click', `[data-mbot-open="${botA}"]`)
   await browser('wait', '[contenteditable=true]'); await panel()
   await run(join(repo, 'bin/mbot'), ['init', b])
@@ -182,10 +186,10 @@ try {
   assert.equal(await inspect(`document.querySelector('${field('MBOT_MEMORY_MAX_LINES')}').value`), '160')
   await browser('find', 'role', 'switch', 'click', '--name', '启用 MBot', '--exact')
   await until(async () => await inspect('!document.querySelector("[data-mbot-panel]")'))
-  await until(async () => await inspect(`document.querySelector('[role=switch][aria-label="启用 MBot"]')?.getAttribute('aria-checked')==='false'`))
+  await until(async () => await inspect(`document.querySelector('[role=switch][aria-label="启用 MBot"],[role=switch][aria-label="Enable MBot"]')?.getAttribute('aria-checked')==='false'`))
   await snapshot()
   await browser('find', 'role', 'switch', 'click', '--name', '启用 MBot', '--exact')
-  await until(async () => await inspect(`document.querySelector('[role=switch][aria-label="启用 MBot"]')?.getAttribute('aria-checked')==='true'`))
+  await until(async () => await inspect(`document.querySelector('[role=switch][aria-label="启用 MBot"],[role=switch][aria-label="Enable MBot"]')?.getAttribute('aria-checked')==='true'`))
   await browser('wait', '[data-mbot-panel][data-mbot-revision]'); await snapshot()
   assert.equal(await inspect('document.querySelectorAll("[data-mbot-config-editor]").length'), 0)
   const observed = (await readFile(events, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(row => JSON.parse(row))
