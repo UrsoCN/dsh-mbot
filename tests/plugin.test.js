@@ -1,4 +1,5 @@
 import { historicalJournalBridge } from './historical-journal-bridge.mjs'
+import { recoverAfterExitedScan } from './recovery-proc.mjs'
 import { createHash } from 'node:crypto'
 import { HostWriteProxy } from '../core/transaction/write-proxy.js'
 import { proveTurnReceipt, pendingReceipt } from '../plugin/receipt-proof.js'
@@ -1842,8 +1843,8 @@ test('recovery refuses a surviving permit process and succeeds after it settles'
   t.after(() => rm(record.scratch, { recursive: true, force: true }))
   const writer = spawn(process.execPath, ['-e', 'process.stdout.write("ready"); setInterval(() => {}, 1000)'],
     { env: { ...process.env, MBOT_PERMIT_TOKEN: record.token }, stdio: ['ignore', 'pipe', 'ignore'] })
-  t.after(() => writer.kill('SIGKILL'))
   const exited = new Promise(resolve => writer.once('exit', resolve))
+  t.after(async () => { writer.kill('SIGKILL'); await exited })
   await new Promise(resolve => writer.stdout.once('data', resolve))
   lease.child.stdin.end()
   await lease.child.done
@@ -1856,43 +1857,13 @@ test('recovery refuses a surviving permit process and succeeds after it settles'
   assert.equal((await recoverDataAfterExitedScan(ctx, bot.botId, ws)).success, false)
 })
 
-// Preserve the exact refusal scene and retry the public API only after the
-// reported process has exited. This does not treat a live unreadable writer as
-// quiescent, nor replace the original fixture with a new successful scene.
 async function recoverDataAfterExitedScan(ctx, input, workspace) {
   const options = typeof input === 'string' ? { botId: input } : input
-  const botId = options.botId
   if (!workspace) {
     const registry = ctx.mbot.registry()
-    workspace = (registry.retiredBots.find(entry => entry.bot.botId === botId)?.bot ?? ctx.mbot.bot(options)).workspacePath
+    workspace = (registry.retiredBots.find(entry => entry.bot.botId === options.botId)?.bot ?? ctx.mbot.bot(options)).workspacePath
   }
-  const journal = join(workspace, '.mbot/runs/active-turn.json')
-  const digest = bytes => createHash('sha256').update(bytes).digest('hex')
-  const journalHash = async () => {
-    try { return digest(await readFile(journal)) }
-    catch (error) { if (error.code === 'ENOENT') return null; throw error }
-  }
-  const before = { head: git(workspace, 'rev-parse', 'HEAD'), status: git(workspace, 'status', '--porcelain'),
-    journal: await journalHash() }
-  for (let attempt = 0; ; attempt++) {
-    try { return await ctx.mbot.recoverTurn(options) }
-    catch (error) {
-      const pid = /Cannot inspect possible writer pid (\d+)/u.exec(error.message)?.[1]
-      if (!pid || attempt >= 3) throw error
-      let gone = false
-      for (let observation = 0; observation < 250; observation++) {
-        try {
-          const stat = await readFile(`/proc/${pid}/stat`, 'utf8')
-          if (stat.slice(stat.lastIndexOf(')') + 2).split(/\s+/u)[0] === 'Z') { gone = true; break }
-        } catch (inspection) { if (inspection.code === 'ENOENT') { gone = true; break }; throw error }
-        await delay(20)
-      }
-      if (!gone) throw error
-      assert.equal(git(workspace, 'rev-parse', 'HEAD'), before.head)
-      assert.equal(git(workspace, 'status', '--porcelain'), before.status)
-      assert.equal(await journalHash(), before.journal)
-    }
-  }
+  return recoverAfterExitedScan({ workspace, recover: () => ctx.mbot.recoverTurn(options) })
 }
 
 test('recovery preserves evidence when private snapshot, journal or lock identity is invalid', async t => {
@@ -2089,8 +2060,8 @@ test('durable turn state survives outside /tmp, validates cross-boot PID reuse, 
   // Even across a reboot, a live process carrying the permit token must still be refused.
   const permitHolder = spawn(process.execPath, ['-e', 'process.stdout.write("ready"); setInterval(() => {}, 1000)'],
     { env: { ...process.env, MBOT_PERMIT_TOKEN: record.token }, stdio: ['ignore', 'pipe', 'ignore'] })
-  t.after(() => permitHolder.kill('SIGKILL'))
   const holderExited = new Promise(resolve => permitHolder.once('exit', resolve))
+  t.after(async () => { permitHolder.kill('SIGKILL'); await holderExited })
   await new Promise(resolve => permitHolder.stdout.once('data', resolve))
   await assert.rejects(recoverDataAfterExitedScan(ctx, { botId: bot.botId }), /permit-bearing process/u)
   permitHolder.kill('SIGTERM')

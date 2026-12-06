@@ -104,43 +104,11 @@ import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 export const inject = ['mbot', 'mbotRuntime', 'mbotIpc', 'agents', 'llm', 'tools', 'commands', 'pluginManager', 'appExit', 'subprocess', 'sessionQuery']
 export function apply(ctx) { void setImmediate().then(() => probe(ctx)) }
-// /proc can lose an unrelated process between listing and inspection. Retry
-// only a verified exit, preserving evidence and re-entering the public API.
+// Share the exact PID/boot/byte evidence policy with the Runtime regressions.
+const { recoverAfterExitedScan } = await import('RECOVERY_HELPER_URL')
 async function recoverDataTurn(ctx, botId) {
-  const workspace = ctx.mbot.bot({ botId }).workspacePath
-  const evidence = async () => ({
-    head: execFileSync('git', ['-C', workspace, 'rev-parse', 'HEAD'], { encoding: 'utf8' }),
-    status: execFileSync('git', ['-C', workspace, 'status', '--porcelain'], { encoding: 'utf8' }),
-    diff: execFileSync('git', ['-C', workspace, 'diff', 'HEAD', '--binary'], { encoding: 'utf8' }),
-    journal: await readFile(`${workspace}/.mbot/runs/active-turn.json`, 'utf8').catch(error => {
-      if (error.code === 'ENOENT') return null
-      throw error
-    }),
-  })
-  const before = await evidence()
-  for (let attempt = 0; ; attempt++) {
-    try { return await ctx.mbot.recoverTurn({ botId }) }
-    catch (error) {
-      const pid = /Cannot inspect possible writer pid (\d+)/u.exec(error.message)?.[1]
-      if (!pid || attempt >= 3) throw error
-      let exited = false
-      const deadline = Date.now() + 500
-      while (Date.now() < deadline) {
-        try {
-          const stat = await readFile(`/proc/${pid}/stat`, 'utf8')
-          if (stat.slice(stat.lastIndexOf(')') + 2).split(/\s+/u)[0] === 'Z') { exited = true; break }
-        } catch (inspection) {
-          if (inspection.code === 'ENOENT') { exited = true; break }
-          throw error
-        }
-        await delay(20)
-      }
-      if (!exited) throw error
-      const after = await evidence()
-      // Do not let an assertion serialize the journal's private permit token.
-      assert.ok(Object.keys(before).every(key => before[key] === after[key]), 'Recovery refusal changed installation evidence')
-    }
-  }
+  return recoverAfterExitedScan({ workspace: ctx.mbot.bot({ botId }).workspacePath,
+    recover: () => ctx.mbot.recoverTurn({ botId }) })
 }
 async function probe(ctx) {
   try {
@@ -527,6 +495,12 @@ async function probe(ctx) {
     ctx.appExit(1)
   }
 }
+JS
+node --input-type=module - "$root/probe.mjs" "$repo/tests/recovery-proc.mjs" <<'JS'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+const file = process.argv[2]
+writeFileSync(file, readFileSync(file, 'utf8').replace("'RECOVERY_HELPER_URL'", JSON.stringify(pathToFileURL(process.argv[3]).href)))
 JS
 for mode in "${modes[@]}"; do
   case $mode in

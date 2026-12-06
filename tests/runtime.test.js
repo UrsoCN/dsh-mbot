@@ -1,5 +1,7 @@
 import { createMaintenanceRecord } from '../core/journal/maintenance.js'
 import { historicalJournalBridge } from './historical-journal-bridge.mjs'
+import { recoverAfterExitedScan, recoveryScene, processIdentity } from './recovery-proc.mjs'
+import { unreadableWriter } from './proc-writer-fixture.mjs'
 import { openNativeRead } from '../plugin/dsh-adapter/storage.js'
 import { proveTurnReceipt } from '../plugin/receipt-proof.js'
 import { runtimeRecoveryData } from '../plugin/runtime-recovery-data.js'
@@ -95,39 +97,12 @@ async function interruptedMaintenancePublication(t, workspace, record) {
   await assert.rejects(readFile(published.file), { code: 'ENOENT' })
   return published
 }
-// The production /proc proof deliberately refuses disappearing, uninspectable
-// PIDs. Retry the PUBLIC operation only after that PID exited and the refusal
-// demonstrably left Git/data/journal unchanged. Live/unknown writers still fail.
-async function recoverNativeTurn(ctx, options) {
+// Always re-enter the public coordinator after an exact exit and unchanged data.
+async function recoverNativeTurn(ctx, options, retry = {}) {
   const registry = ctx.mbot.registry()
   const retired = registry.retiredBots.find(entry => entry.bot.botId === options.botId)
   const workspace = (retired?.bot ?? ctx.mbot.bot(options)).workspacePath
-  const ledger = async () => readFile(join(workspace, '.mbot/runs/active-turn.json'), 'utf8').catch(error => {
-    if (error.code === 'ENOENT') return null
-    throw error
-  })
-  const before = { head: git(workspace, 'rev-parse', 'HEAD'), status: git(workspace, 'status', '--porcelain'), journal: await ledger() }
-  for (let attempt = 0; ; attempt++) {
-    try { return await ctx.mbot.recoverTurn(options) }
-    catch (error) {
-      const match = /Cannot inspect possible writer pid (\d+)/u.exec(error.message)
-      if (!match || attempt >= 3) throw error
-      let gone = false
-      const deadline = Date.now() + 5000
-      while (Date.now() < deadline) {
-        try {
-          const value = await readFile(`/proc/${match[1]}/stat`, 'utf8')
-          if (value.slice(value.lastIndexOf(')') + 2).split(/\s+/u)[0] === 'Z') { gone = true; break }
-        }
-        catch (inspection) { if (inspection.code === 'ENOENT') { gone = true; break }; throw error }
-        await delay(20)
-      }
-      if (!gone) throw error
-      assert.equal(git(workspace, 'rev-parse', 'HEAD'), before.head)
-      assert.equal(git(workspace, 'status', '--porcelain'), before.status)
-      assert.equal(contextHash(await ledger()), contextHash(before.journal))
-    }
-  }
+  return recoverAfterExitedScan({ workspace, recover: () => ctx.mbot.recoverTurn(options), ...retry })
 }
 const message = text => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
 
@@ -772,7 +747,8 @@ test('domain maintenance survives a real Host SIGKILL and cold native Session re
     const child = spawn(process.execPath, [fileURLToPath(new URL('./domain-dream-host.mjs', import.meta.url)), mode, config, storage], { stdio: ['ignore', 'pipe', 'pipe'] })
     let stdout = '', stderr = '', ready
     const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`Cold Dreaming Host timed out: ${stderr}`)) }, 15000)
-    t.after(() => { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') })
+    const reaped = new Promise(resolve => child.once('close', resolve))
+    t.after(async () => { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); await reaped })
     child.stderr.on('data', data => { stderr += data })
     child.stdout.on('data', data => {
       stdout += data
@@ -1217,7 +1193,8 @@ test('cold Host restart restores reserved ownership and flushed native Inbox aft
       { stdio: ['ignore', 'pipe', 'pipe'] })
     let stdout = '', stderr = '', ready
     const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('Conversation Host startup timed out')) }, 10000)
-    t.after(() => { clearTimeout(timer); if (child.exitCode === null) child.kill('SIGKILL') })
+    const reaped = new Promise(resolve => child.once('close', resolve))
+    t.after(async () => { clearTimeout(timer); if (child.exitCode === null) child.kill('SIGKILL'); await reaped })
     child.stderr.on('data', chunk => { stderr += chunk })
     child.stdout.on('data', chunk => {
       stdout += chunk
@@ -1521,7 +1498,8 @@ test('domain manual compact survives a real Host crash during model or plan and 
       const child = spawn(process.execPath, [fileURLToPath(new URL('./domain-dream-host.mjs', import.meta.url)), mode, config, storage], { stdio: ['ignore', 'pipe', 'pipe'] })
       let stdout = '', stderr = '', ready
       const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`Cold Dreaming Host timed out: ${stderr}`)) }, 15000)
-      t.after(() => { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') })
+      const reaped = new Promise(resolve => child.once('close', resolve))
+      t.after(async () => { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); await reaped })
       child.stderr.on('data', data => { stderr += data })
       child.stdout.on('data', data => {
         stdout += data
@@ -3229,9 +3207,10 @@ test('Worker recovery rejects changed private child events before restoring Git 
 test('Worker recovery refuses a live process holding a derived Actor token', { timeout: 30000 }, async t => {
   const { ctx, ws, bot, journal } = await failedRuntime(t, { fixture: { workers: true, persistence: true },
     script: workerRecoveryScript(), prepare: fixture => workerTasks(fixture.ctx) })
-  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { env: { ...process.env, DSH_MBOT_PERMIT_TOKEN: journal.actors[0].token }, stdio: 'ignore' })
-  const exit = new Promise(resolve => child.once('exit', resolve))
-  t.after(() => child.kill('SIGKILL'))
+  const child = spawn(process.execPath, ['-e', 'process.stdout.write("ready"); setInterval(() => {}, 1000)'], { env: { ...process.env, DSH_MBOT_PERMIT_TOKEN: journal.actors[0].token }, stdio: ['ignore', 'pipe', 'ignore'] })
+  const exit = new Promise(resolve => child.once('close', resolve))
+  t.after(async () => { child.kill('SIGKILL'); await exit })
+  await new Promise((resolve, reject) => { child.stdout.once('data', resolve); child.once('error', reject) })
   const base = git(ws, 'rev-parse', 'HEAD')
   await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }), /permit-bearing process/u)
   assert.equal(git(ws, 'rev-parse', 'HEAD'), base)
@@ -3672,6 +3651,102 @@ test('Runtime recovery refuses a still live permit-bearing subprocess', { timeou
   child.kill()
   await ended
   assert.equal((await recoverNativeTurn(ctx, { botId: bot.botId })).success, true)
+})
+
+test('proc recovery evidence rejects a real unreadable live writer and retries only its exact exit', { timeout: 30000 }, async t => {
+  const { ctx, ws, bot, journal } = await failedRuntime(t, { fixture: { persistence: true } })
+  const writer = await unreadableWriter(t)
+  const before = await recoveryScene(ws), evidence = []
+  await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }, { timeoutMs: 100, onRefusal: value => {
+    assert.deepEqual(value.observed, { pid: writer.pid, start: writer.start, bootId: writer.bootId })
+    evidence.push(value.directory)
+  } }), /Cannot inspect possible writer/u)
+  assert.deepEqual(await recoveryScene(ws), before)
+  assert.equal((await processIdentity(writer.pid)).start, writer.start)
+  const result = await recoverNativeTurn(ctx, { botId: bot.botId }, { onRefusal: async value => {
+    assert.equal(value.observed.pid, writer.pid)
+    evidence.push(value.directory)
+    await writer.exit()
+  } })
+  assert.equal(result.success, true)
+  assert.equal(result.runId, journal.runId)
+  assert.equal(git(ws, 'rev-list', '--count', `${before.head}..HEAD`), '1')
+  for (const directory of evidence) {
+    const records = (await readFile(join(directory, 'evidence.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse)
+    assert.deepEqual(records[0].before, records[0].refused)
+    assert.equal(records[0].observed.start, writer.start)
+    assert.equal(records[0].observed.bootId, writer.bootId)
+  }
+  const records = (await readFile(join(evidence.at(-1), 'evidence.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse)
+  assert.equal(records.find(record => record.phase === 'process').current.state, 'absent')
+  assert.deepEqual(records.find(record => record.phase === 'exit-verified').after, before)
+  assert.equal(records.at(-1).phase, 'retry-public-api')
+  t.diagnostic(JSON.stringify({ evidence, pid: writer.pid, start: writer.start, bootId: writer.bootId, commits: 1 }))
+})
+
+test('proc recovery evidence permits the exact kernel zombie without requiring its parent to reap', { timeout: 30000 }, async t => {
+  const { ctx, ws, bot } = await failedRuntime(t)
+  const writer = await unreadableWriter(t, 'zombie')
+  let directory
+  const result = await recoverNativeTurn(ctx, { botId: bot.botId }, { onRefusal: async value => {
+    assert.equal(value.observed.pid, writer.pid)
+    directory = value.directory
+    await writer.exit()
+    assert.deepEqual(await processIdentity(writer.pid), { pid: writer.pid, start: writer.start, bootId: writer.bootId, state: 'Z' })
+  } })
+  assert.equal(result.success, true)
+  assert.equal((await processIdentity(writer.pid)).state, 'Z')
+  await writer.reap()
+  assert.equal((await processIdentity(writer.pid)).state, 'absent')
+  assert.equal((await recoverNativeTurn(ctx, { botId: bot.botId })).needed, false)
+  t.diagnostic(JSON.stringify({ evidence: directory, pid: writer.pid, start: writer.start, bootId: writer.bootId, head: git(ws, 'rev-parse', 'HEAD') }))
+})
+
+test('proc recovery evidence refuses changed dirty untracked ignored journal and Git binding bytes after a real writer exit', { timeout: 60000 }, async t => {
+  for (const path of ['MEMORY.md', 'human-untracked', '.mbot/proc-canary', '.mbot/runs/active-turn.json', '.git/HEAD']) await t.test(path, async t => {
+    const { ctx, ws, bot } = await failedRuntime(t)
+    const file = join(ws, path), existed = await readFile(file).catch(error => { if (error.code === 'ENOENT') return null; throw error })
+    if (!['.mbot/runs/active-turn.json', '.git/HEAD'].includes(path)) await writeFile(file, 'already dirty A\n')
+    const original = await readFile(file), before = await recoveryScene(ws), status = git(ws, 'status', '--porcelain')
+    const writer = await unreadableWriter(t)
+    const recover = ctx.mbot.recoverTurn.bind(ctx.mbot)
+    let calls = 0, directory
+    ctx.mbot.recoverTurn = options => { calls++; return recover(options) }
+    await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }, { onRefusal: async value => {
+      assert.equal(value.observed.pid, writer.pid)
+      directory = value.directory
+      if (path === '.git/HEAD') {
+        git(ws, 'update-ref', 'refs/heads/proc-ref', before.head)
+        await writeFile(file, 'ref: refs/heads/proc-ref\n')
+        assert.equal(git(ws, 'rev-parse', 'HEAD'), before.head, 'The HEAD commit alone does not prove unchanged Git binding')
+      } else await writeFile(file, path === '.mbot/runs/active-turn.json' ? Buffer.concat([original, Buffer.from('\n')]) : 'already dirty B\n')
+      assert.equal(git(ws, 'status', '--porcelain'), status, 'Porcelain is insufficient evidence for these byte changes')
+      await writer.exit()
+    } }), /Data changed while awaiting the exact PID/u)
+    assert.equal(calls, 1, 'The public API must not be retried against changed data')
+    assert.equal(git(ws, 'rev-parse', 'HEAD'), before.head)
+    if (existed === null) await rm(file)
+    else await writeFile(file, existed)
+    if (path === '.git/HEAD') git(ws, 'update-ref', '-d', 'refs/heads/proc-ref')
+    ctx.mbot.recoverTurn = recover
+    assert.equal((await recoverNativeTurn(ctx, { botId: bot.botId })).success, true)
+    t.diagnostic(JSON.stringify({ evidence: directory, mutation: path, publicRecoveryCallsBeforeReview: calls }))
+  })
+})
+
+test('proc recovery evidence refuses missing birth reused PID and changed boot observations', { timeout: 30000 }, async t => {
+  const { ws } = await app(t, () => response('unused'))
+  const writer = await unreadableWriter(t)
+  // These malformed diagnostic inputs test the retry helper only; the live
+  // writer refusal itself is exercised above through the actual scanner/API.
+  for (const suffix of ['', ` (start ${BigInt(writer.start) + 1n}, boot ${writer.bootId})`,
+    ` (start ${writer.start}, boot 00000000-0000-4000-8000-000000000001)`]) {
+    const error = new Error(`Cannot inspect possible writer pid ${writer.pid}${suffix}`)
+    let calls = 0
+    await assert.rejects(recoverAfterExitedScan({ workspace: ws, timeoutMs: 100, recover: async () => { calls++; throw error } }), error)
+    assert.equal(calls, 1)
+  }
+  await writer.exit()
 })
 
 test('Runtime recovery refuses an executing Agent without cancelling it', { timeout: 30000 }, async t => {
@@ -5623,7 +5698,8 @@ test('sleep cohort cold wake resolves all original Sessions after real Host SIGK
     const child = spawn(process.execPath, [fileURLToPath(new URL('./domain-dream-host.mjs', import.meta.url)), mode, config, storage], { stdio: ['ignore', 'pipe', 'pipe'] })
     let stdout = '', stderr = '', ready
     const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`Cold sleep Host timed out: ${stderr}`)) }, 15000)
-    t.after(() => { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') })
+    const reaped = new Promise(resolve => child.once('close', resolve))
+    t.after(async () => { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); await reaped })
     child.stderr.on('data', data => { stderr += data })
     child.stdout.on('data', data => {
       stdout += data
@@ -6181,7 +6257,8 @@ test('graceful Host drain then real process restart retains Inbox and verifies o
     })
     const timer = setTimeout(() => child.kill('SIGKILL'), 25000)
     child.once('exit', () => clearTimeout(timer))
-    t.after(() => { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') })
+    const reaped = new Promise(resolve => child.once('close', resolve))
+    t.after(async () => { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); await reaped })
     return { child, exited, stage: name => {
       if (failure) return Promise.reject(failure)
       if (stages.has(name)) return Promise.resolve(stages.get(name))
@@ -6273,6 +6350,49 @@ test('isolated historical domain readers match the archived v4 v5 v6 checkpoint 
     }
     await compareFrozenTurnReaders(t, f.ctx, f.agent, `frozen-v${version}`, f.scope)
   }
+})
+
+test('concurrent Inbox and configuration edits retain one native message and reject the stale panel', { timeout: 30000 }, async t => {
+  const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  t.after(() => release.resolve())
+  const { ctx, ws, bot, agent, requests } = await app(t, () => response('Inbox continued after configuration'), { main: true, persistence: true })
+  const { default: Typert } = await import('@deepseek-ai/dsh-typert-registry')
+  await ctx.plugin(Typert)
+  await ctx.inject(['mbotManagement'], () => {})
+  const service = ctx.get('mbotManagement'), revision = ctx.mbot.registry().revision
+  const read = await service.execute({ action: 'config-read', botId: bot.botId, revision })
+  const nativeMaintenance = agent.runMaintenance.bind(agent)
+  agent.runMaintenance = job => nativeMaintenance(async signal => { entered.resolve(); await release.promise; return job(signal) })
+  const request = { action: 'config', botId: bot.botId, revision, expectedVersion: read.configuration.version, updates: { MBOT_TIMEOUT: 241 } }
+  const first = service.execute(request)
+  await Promise.race([entered.promise, first.then(value => { throw new Error(`Configuration did not enter native maintenance: ${value.text}`) })])
+  const pending = mainMailbox(ctx, agent).send({ requestId: 'concurrent-config-inbox', text: 'Original concurrent input\n原字节  🌱' })
+  await until(() => agent.inbox.nextTurn.some(message => message.source.mbot?.requestId === 'concurrent-config-inbox'))
+  const stale = service.execute({ ...request, updates: { MBOT_TIMEOUT: 242 } })
+  assert.equal(requests.length, 0)
+  release.resolve()
+  const [saved, rejected, delivered] = await Promise.all([first, stale, pending])
+  assert.equal(saved.ok, true, saved.text)
+  assert.equal(rejected.ok, false); assert.match(rejected.text, /CONFIG_CONFLICT|busy|active work/u)
+  agent.runMaintenance = nativeMaintenance
+  await settle(ctx, agent)
+  assert.equal(requests.length, 0)
+  assert.equal(agent.inbox.nextTurn[0].id, delivered.messageId)
+  // Original rc.5 retains arrivals behind native maintenance but has no
+  // no-message wake primitive. Continue via a real new input, without minting
+  // a replacement for the already accepted request or changing that boundary.
+  agent.followup(message('Explicit input after configuration maintenance'))
+  await settle(ctx, agent)
+  assert.equal(requests.length, 2)
+  const log = await ctx.sessionQuery.readSession(agent.id)
+  const messages = log.events.filter(event => event.type === 'user/message' && event.data.id === delivered.messageId)
+  assert.equal(messages.length, 1)
+  assert.equal(messages[0].data.content[0].text, 'Original concurrent input\n原字节  🌱')
+  const staleAfterTurn = await service.execute({ ...request, updates: { MBOT_TIMEOUT: 242 } })
+  assert.equal(staleAfterTurn.ok, false); assert.match(staleAfterTurn.text, /CONFIG_CONFLICT/u)
+  assert.equal((await service.execute({ action: 'config-read', botId: bot.botId, revision })).configuration.fields.MBOT_TIMEOUT.value, 241)
+  assert.equal((await mainMailbox(ctx, agent).receipt('concurrent-config-inbox')).result.final, true)
+  assert.equal(git(ws, 'status', '--porcelain'), '')
 })
 
 test('management configuration uses native maintenance and selects the existing main model with CAS and durable flush', async t => {

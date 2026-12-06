@@ -1,3 +1,4 @@
+import { recoverAfterExitedScan } from './recovery-proc.mjs'
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, writeFile, access, rm } from 'node:fs/promises'
@@ -179,18 +180,10 @@ try {
   const ctl = join(env.DSH_HOME, 'profiles/web/node_modules/.bin/botctl')
   const hostCall = async args => JSON.parse(await run(ctl, [...args, '--profile', 'web']))
   const recoverHost = async botId => {
-    const deadline = Date.now() + 5000
-    for (;;) {
-      try { return await hostCall(['recover', '--bot', botId]) }
-      catch (error) {
-        // A sandboxed browser process can be briefly unreadable while exiting.
-        // Retry only the explicitly refused operation; every attempt rechecks
-        // ownership and Git/native evidence through the ordinary Host API.
-        if (Date.now() >= deadline || !error.message.includes('IPC_REJECTED')
-          || !error.message.includes('Cannot inspect possible writer pid ')) throw error
-        await delay(50)
-      }
-    }
+    const bot = (await hostCall(['bots'])).value.bots.find(bot => bot.botId === botId)
+    assert.ok(bot, 'Recovery must retain the original Bot identity')
+    return recoverAfterExitedScan({ workspace: bot.workspacePath,
+      recover: () => hostCall(['recover', '--bot', botId]) })
   }
   const cliBot = (await hostCall(['bots'])).value.bots.find(bot => bot.workspacePath === cliWs)
   assert.ok(cliBot.mainSessionId)
