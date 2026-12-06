@@ -19,6 +19,11 @@ void result
 ctx.mbot.initialize('/tmp/mbot-types', { revision: 0 })
 ctx.mbotManagement.snapshot()
 ctx.mbotManagement.execute({ action: 'select', revision: 1, botId: 'bot-example' })
+ctx.mbotManagement.execute({ action: 'config-read', revision: 1, botId: 'bot-example' })
+ctx.mbotManagement.execute({ action: 'config', revision: 1, botId: 'bot-example', expectedVersion: 'config-v1:hash', updates: { MBOT_TIMEOUT: 240 } })
+ctx.mbotManagement.execute({ action: 'model', revision: 1, botId: 'bot-example', expectedVersion: 'model-v1:hash', selection: { provider: 'scripted', model: 'test' } })
+// @ts-expect-error A registry revision alone cannot fence a configuration edit.
+ctx.mbotManagement.execute({ action: 'config', revision: 1, botId: 'bot-example', updates: { MBOT_TIMEOUT: 240 } })
 // @ts-expect-error Remote mutations require a captured registry revision.
 ctx.mbotManagement.execute({ action: 'remove', botId: 'bot-example' })
 tools.toolCommand({ action: 'board_add', text: 'typed command' })

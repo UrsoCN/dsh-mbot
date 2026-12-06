@@ -52,6 +52,7 @@ const required = [
   "docs/managed-compaction.md", "docs/sleep-wake.md", "docs/core-refactor-plan.md",
   "templates/workspace/gitignore", "templates/workspace/.mbot/config",
   "plugin/index.js", "plugin/index.d.ts", "plugin/client.js", "plugin/client.d.ts",
+  "plugin/configuration.js", "plugin/management.js", "plugin/management.d.ts",
   "plugin/runtime.js", "plugin/runtime.d.ts", "plugin/ipc.js", "plugin/ipc.d.ts", "plugin/ipc-protocol.js",
   "plugin/turn.d.ts", "plugin/turn-state.js", "plugin/receipt-proof.js",
   "plugin/dsh-adapter/index.js", "plugin/dsh-adapter/turn-outcome.js", "plugin/dsh-adapter/compat.js",

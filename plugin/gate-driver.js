@@ -4,6 +4,7 @@ import { parkAgentMessages } from './dsh-adapter/agents.js'
 // Gates outlive Runtime module reloads via the shared Agent-keyed cell registry.
 import { botSections, reconcileContext, turnContext, domainPresentation, maskForeignDomainContexts, validateDomainStep, validateDomainSurface } from './dsh-adapter/prompt.js'
 import { operationalSource } from './messages.js'
+import { nativeModelSelectionNotice } from './configuration.js'
 import { managedCompaction } from './compaction.js'
 import { runtimeCells as cells, gateSchemaVersion } from './runtime-cells.js'
 import { lstatSync } from 'node:fs'
@@ -148,9 +149,15 @@ export function installGates(agent, cell) {
           return changed ? { ...decision, startsRequestSeries: true } : decision
         }
         const claimed = new Map(record.messages.map(message => [message.id, message]))
+        let modelNoticeSeen = false
         for (const message of decision.messages) {
           const original = claimed.get(message.id)
           if (operationalSource(message)) continue
+          if (!modelNoticeSeen && !state.worker && agent.id === state.runtime.ctx.mbot.bot({ botId: state.botId }).mainSessionId
+            && nativeModelSelectionNotice(message, agent.session.requestHeader()?.config, input.modelSelection)) {
+            modelNoticeSeen = true
+            continue
+          }
           if (!original || JSON.stringify(original.source) !== JSON.stringify(message.source)) {
             state.parkInput(record, input.signal)
             throw new Error('Pre-step producer bypassed MBot message admission')

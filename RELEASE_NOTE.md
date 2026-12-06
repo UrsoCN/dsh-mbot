@@ -4,6 +4,15 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### P2 配置内容 CAS 与编辑接口（2026-12-07）
+
+- 数据配置新增原文件字节/存在状态的 `config-v1` 版本和双锁内 CAS，管理 descriptor v2 强制携带版本与独立 registry revision。同 revision 的旧表单拒绝，不受无关业务 HEAD 前进影响；相同值不改写文件/注释。保存前单独验证仓库值，非法值不能借环境覆盖通过；Git 提交前失败恢复原配置并只复位其 index，已提交的回执失败不撤销配置。
+- Plugins → MBot 增加数据配置草稿、默认/有效值/来源、显式载入/保存与失败草稿保留；Runtime 两字段通过官方 `configForms.mutate` 固定 namespace revision 保存。多个原生 provider 的模型和凭据只投影引用/状态/来源及固定掩码；key、连接及新增模型继续由 DSH Models 页管理，没有手改 profile YAML。三类保存各自结算，不提供跨插件原子事务。
+- owner-only 数据/模型写入共用 BotCoordinator、原生 Agent 维护与双锁；原主 Session 模型通过官方 `Agent.model.select` / `SessionStore.flush` 持久化，旧模型 CAS、非法 catalog 与忙碌拒绝，flush 失败保留已记录选择。真实 Controller hook 的模型切换说明只按原生旧 header、本步选择、官方 source/正文精确校验，未增加外部输入、Worker 或域来源许可。核心可选 CAS 保持 CLI/headless 调用兼容，原写者/日志/锁/Git/恢复边界与 R5 暂缓范围不变。
+- 模块契约和公开声明见 [管理面板](docs/management.md)。完整 Chromium 编辑、重启、A/B、多标签页、重连、开关和卸载留给后续 `p2-gui`；本任务不宣称 GUI 全流程完成。
+- **Node 24.9.0 验证**：完整 `npm test` 通过（399 项 Node：398 通过、1 真实模型跳过、0 失败；Bash 64/64，`/tmp/mbot-p2-config-full.log`）。最终专项 5/5、类型、语法、模块链接、包资源与 `git diff --check` 通过（`/tmp/mbot-p2-config-final-verified.log`）。源码/tarball/Git/Web tarball 四类实际安装全部通过（`/tmp/mbot-plugin-install.6tidXu`、`/tmp/mbot-p2-config-install.log`），Web probe 直接验证真实 Credentials/Settings/LLM/Session 调用链、内容 CAS 与原主 Session 模型事件；未使用真实 API key、运行 Chromium 或 R5。
+- 首轮原生测试误用 Session 对象上的 flush，按公开 SDK 改用 `SessionStore.flush`；原生维护公开状态仍为 idle，测试断言失败后的释放路径改为 finally，未改生产拒绝。真实 Controller 模型切换 hook 暴露续聊说明的兼容缺口，经精确校验修复并复验。初次失败/中断证据保留在 `/tmp/mbot-p2-config-target.log`、`/tmp/mbot-p2-config-target-final.log` 和 `/tmp/mbot-p2-config-official-notice.log`，不计为通过。
+
 ### Bash SDK 缺口登记为已知缺陷（2026-12-03）
 
 - 将固定 DSH `0.2.2-rc.5` 的 Bash 受管范围生命周期、持久归属和后端能力接口缺口标为已知缺陷，链接上游 [Discussion #14809](https://github.com/deepseek-ai/deepseek-harness/discussions/14809)。接口跟进与依赖它的扫描器清理移出执行 TODO，暂缓；现有扫描、writer scope 与 journal 恢复边界保留。

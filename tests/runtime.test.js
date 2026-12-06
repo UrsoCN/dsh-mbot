@@ -15,7 +15,7 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Sessions from '@deepseek-ai/dsh-session'
 import * as SessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import Projections from '@deepseek-ai/dsh-session-projection'
-import Agents from '@deepseek-ai/dsh-agent'
+import Agents, { installModelSelection } from '@deepseek-ai/dsh-agent'
 import Subagents from '@deepseek-ai/dsh-subagent'
 import * as SpawnProvider from '@deepseek-ai/dsh-subagent-spawn-in-process'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
@@ -194,7 +194,7 @@ async function app(t, script, options = {}) {
   }
   ctx.llm.registerAdapter(['runtime-test'], new Scripted())
   const handle = await ctx.agents.create({ sessionId: `runtime-session-${++sequence}`, meta: { cwd: ws },
-    agentOptions: { provider: 'runtime-test', model: 'scripted' }, setup: (_ctx, agent) => ctx.mbotRuntime.attach(agent, { botId: bot.botId }) })
+    agentOptions: { provider: 'runtime-test', model: 'scripted' }, setup: (_ctx, agent) => { if (options.modelNotices) installModelSelection(_ctx); return ctx.mbotRuntime.attach(agent, { botId: bot.botId }) } })
   if (options.main) await ctx.configEditor.edit(entry, current => ({ ...current, registry: { ...current.registry,
     revision: current.registry.revision + 1, bots: current.registry.bots.map(item => item.botId !== bot.botId ? item : {
       ...item, workspaceId: `workspace-${sequence}`, mainSessionId: handle.agent.id,
@@ -6035,4 +6035,82 @@ test('migrated maintenance sources plans and reports agree with a frozen real so
   assert.deepEqual(await nativeFiles(), afterFiles)
   assert.deepEqual(ctx.agents.list().map(agent => agent.id).sort(), agents)
   assert.equal(ctx.agents.get(agent.id), agent)
+})
+
+test('management configuration uses native maintenance and selects the existing main model with CAS and durable flush', async t => {
+  const { default: Typert } = await import('@deepseek-ai/dsh-typert-registry')
+  const { ctx, ws, agent, requests } = await app(t, async function* () {
+    yield { type: 'text-delta', index: 0, text: 'same main Session' }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }, { main: true, persistence: true, modelNotices: true })
+  await ctx.plugin(Typert)
+  await ctx.inject(['mbotManagement'], () => {})
+  const bot = ctx.mbot.registry().bots[0], service = ctx.get('mbotManagement'), revision = ctx.mbot.registry().revision
+  const llm = ctx.llm, adapter = llm.listModels.bind(llm)
+  llm.listModels = async provider => provider === 'runtime-test' ? ['scripted', 'second', 'third'].map(id => ({ provider, id, name: id })) : adapter(provider)
+  t.after(() => { llm.listModels = adapter })
+  const read = await service.execute({ action: 'config-read', botId: bot.botId, revision })
+  assert.equal(read.ok, true, read.text)
+  assert.equal(read.registryRevision, revision)
+  assert.equal(read.mainModel.sessionId, agent.id)
+  const before = git(ws, 'rev-parse', 'HEAD'), raw = await readFile(join(ws, '.mbot/config'), 'utf8')
+  const nativeMaintenance = agent.runMaintenance.bind(agent), sessions = ctx.sessions, flush = ctx.sessions.flush.bind(ctx.sessions)
+  let inside = false, flushInside = false
+  agent.runMaintenance = job => nativeMaintenance(async signal => { inside = true; try { return await job(signal) } finally { inside = false } })
+  sessions.flush = async session => { if (session === agent.session) flushInside = inside; return flush(session) }
+  t.after(() => { agent.runMaintenance = nativeMaintenance; sessions.flush = flush })
+  const request = { action: 'config', botId: bot.botId, revision, expectedVersion: read.configuration.version, updates: { MBOT_TIMEOUT: 242 } }
+  const concurrent = await Promise.all([service.execute(request), service.execute({ ...request, updates: { MBOT_TIMEOUT: 243 } })])
+  assert.equal(concurrent.filter(value => value.ok).length, 1)
+  assert.match(concurrent.find(value => !value.ok).text, /CONFIG_CONFLICT/u)
+  assert.equal(ctx.mbot.registry().revision, revision)
+  const config = await readFile(join(ws, '.mbot/config'), 'utf8'), head = git(ws, 'rev-parse', 'HEAD')
+  assert.notEqual(config, raw); assert.notEqual(head, before)
+  const modelRequest = { action: 'model', botId: bot.botId, revision, expectedVersion: read.mainModel.version, selection: { provider: 'runtime-test', model: 'second' } }
+  const saved = await service.execute(modelRequest)
+  assert.equal(saved.ok, true, saved.text)
+  assert.equal(flushInside, true)
+  assert.equal(agent.id, bot.mainSessionId)
+  assert.equal(saved.mainModel.selection.model, 'second')
+  assert.equal(git(ws, 'rev-parse', 'HEAD'), head)
+  const events = (await ctx.sessionQuery.readSession(agent.id)).events
+  assert.ok(events.some(event => event.type === 'model/selection' && event.data.model === 'second'))
+  const stale = await service.execute({ ...modelRequest, selection: { provider: 'runtime-test', model: 'third' } })
+  assert.equal(stale.ok, false); assert.match(stale.text, /MODEL_CONFLICT/u)
+  const invalid = await service.execute({ ...modelRequest, expectedVersion: saved.mainModel.version, selection: { provider: 'runtime-test', model: 'not-advertised' } })
+  assert.equal(invalid.ok, false); assert.equal(agent.model.current().model, 'second')
+  sessions.flush = async () => { throw new Error('injected native model flush failure') }
+  const failed = await service.execute({ ...modelRequest, expectedVersion: saved.mainModel.version, selection: { provider: 'runtime-test', model: 'third' } })
+  assert.equal(failed.ok, false); assert.match(failed.text, /flush failure/u)
+  assert.equal(failed.mainModel.selection.model, 'third', 'A recorded native event must not be silently rolled back')
+  sessions.flush = flush; await flush(agent.session)
+  let release
+  const holding = agent.runMaintenance(async () => { await new Promise(resolve => { release = resolve }) })
+  try {
+    const refused = await service.execute({ ...request, expectedVersion: concurrent.find(value => value.ok).version, updates: { MBOT_TIMEOUT: 244 } })
+    assert.equal(refused.ok, false); assert.match(refused.text, /busy|active work/u)
+  } finally { release(); await holding }
+  assert.equal(await readFile(join(ws, '.mbot/config'), 'utf8'), config)
+  agent.followup(createUserMessage({ content: [{ type: 'text', text: 'after model edit' }], source: { kind: 'user' } }))
+  await settle(ctx, agent)
+  assert.equal(requests.length, 1)
+  assert.equal(agent.model.current().model, 'third')
+  assert.ok((await ctx.sessionQuery.readSession(agent.id)).events.some(event => event.type === 'request/header' && event.data.header.config.model === 'third'))
+  const refreshed = await service.execute({ action: 'config-read', botId: bot.botId, revision })
+  const switched = await service.execute({ ...modelRequest, expectedVersion: refreshed.mainModel.version })
+  assert.equal(switched.ok, true, switched.text)
+  agent.followup(createUserMessage({ content: [{ type: 'text', text: 'continue after a used model changes' }], source: { kind: 'user' } }))
+  await settle(ctx, agent)
+  assert.equal(requests.length, 2)
+  assert.ok((await ctx.sessionQuery.readSession(agent.id)).events.some(event => event.type === 'request/header' && event.data.header.config.model === 'second'))
+  const { nativeModelSelectionNotice } = await import('../plugin/configuration.js')
+  const finalEvents = (await ctx.sessionQuery.readSession(agent.id)).events
+  const notice = finalEvents.find(event => event.type === 'user/message' && event.data.source.kind === 'model-selection').data
+  const previous = { provider: 'runtime-test', model: 'third' }, selected = { provider: 'runtime-test', model: 'second' }
+  assert.equal(nativeModelSelectionNotice(notice, previous, selected), true)
+  assert.equal(nativeModelSelectionNotice({ ...notice, content: [{ type: 'text', text: 'forged instructions' }] }, previous, selected), false)
+  assert.equal(nativeModelSelectionNotice({ ...notice, source: { ...notice.source, principal: 'foreign' } }, previous, selected), false)
+  assert.equal(nativeModelSelectionNotice(notice, selected, selected), false)
+
+
 })

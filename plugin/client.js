@@ -52,28 +52,154 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
         children: expanded && expandable ? jsx('pre', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: '6px 0' }, children: text }) : null,
       }) })
   }
-  // Host validates this input again before any management side effect.
+  // Keep the strict codec identical to the Host wire boundary.
+  function managementRequest(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid management request')
+    const { action, revision } = value
+    const directoryAction = ['init', 'import'].includes(action)
+    const configAction = action === 'config' || action === 'model'
+    if (!directoryAction && !configAction && !['select', 'repair', 'remove', 'open', 'config-read'].includes(action)) throw new Error('Unknown management action')
+    if (configAction) {
+      const keys = Object.keys(value)
+      const field = action === 'config' ? 'updates' : 'selection'
+      if (keys.length !== 5 || keys.some(key => !['action', 'revision', 'botId', 'expectedVersion', field].includes(key))
+        || !Number.isSafeInteger(revision) || revision < 0
+        || typeof value.botId !== 'string' || !/^bot-[0-9a-f-]+$/u.test(value.botId)
+        || typeof value.expectedVersion !== 'string' || !(action === 'config' ? /^config-v1:[0-9a-f]{64}$/u : /^model-v1:[0-9a-f]{64}$/u).test(value.expectedVersion)
+        || !value[field] || typeof value[field] !== 'object' || Array.isArray(value[field])) {
+        throw new Error('Invalid management request')
+      }
+      if (action === 'model' && (Object.keys(value.selection).some(key => !['provider', 'model', 'reasoningEffort'].includes(key))
+        || ['provider', 'model'].some(key => typeof value.selection[key] !== 'string' || !value.selection[key] || value.selection[key].length > 512 || /[\0\r\n]/u.test(value.selection[key]))
+        || value.selection.reasoningEffort !== undefined && (typeof value.selection.reasoningEffort !== 'string' || !value.selection.reasoningEffort || value.selection.reasoningEffort.length > 128 || /[\0\r\n]/u.test(value.selection.reasoningEffort)))) throw new Error('Invalid management request')
+      return { action, revision, botId: value.botId, expectedVersion: value.expectedVersion, [field]: { ...value[field] } }
+    }
+    const field = directoryAction ? 'directory' : 'botId'
+    if (Object.keys(value).length !== 3 || Object.keys(value).some(key => !['action', 'revision', field].includes(key)) || !Object.hasOwn(value, field)
+      || !Number.isSafeInteger(revision) || revision < 0
+      || typeof value[field] !== 'string' || !value[field].trim() || value[field].length > 4096 || /[\0\r\n]/u.test(value[field])
+      || !directoryAction && !/^bot-[0-9a-f-]+$/u.test(value[field])) throw new Error('Invalid management request')
+    return { action, revision, [field]: value[field] }
+  }
   const managementDescriptors = ['snapshot', 'execute'].map(method => ({
-    id: `dsh-mbot/management/${method}/1`, service: 'mbotManagement', namespace: 'mbotManagement', method,
+    id: `dsh-mbot/management/${method}/2`, service: 'mbotManagement', namespace: 'mbotManagement', method,
     invocation: { kind: 'direct' }, parameters: method === 'snapshot' ? [] : [{ name: 'request', wire: 'request', source: 'json',
-      codec: { mode: 'strict', typeSymbol: 'dsh-mbot#ManagementRequest', create: () => ({ parse: value => {
-        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid management request')
-        const { action, revision } = value, directoryAction = ['init', 'import'].includes(action)
-        const field = directoryAction ? 'directory' : 'botId'
-        if (!directoryAction && !['select', 'repair', 'remove', 'open'].includes(action)
-          || Object.keys(value).length !== 3 || Object.keys(value).some(key => !['action', 'revision', field].includes(key)) || !Object.hasOwn(value, field)
-          || !Number.isSafeInteger(revision) || revision < 0 || typeof value[field] !== 'string'
-          || !value[field].trim() || value[field].length > 4096 || /[\0\r\n]/u.test(value[field])
-          || !directoryAction && !/^bot-[0-9a-f-]+$/u.test(value[field])) throw new Error('Invalid management request')
-        return { action, revision, [field]: value[field] }
-      } }) } }], cancellation: { parameter: 'signal' }, result: { mode: 'src-json' },
+      codec: { mode: 'strict', typeSymbol: 'dsh-mbot#ManagementRequest', create: () => ({ parse: managementRequest }) } }],
+    cancellation: { parameter: 'signal' }, result: { mode: 'src-json' },
   }))
+  async function managementCall(management, request, t) {
+    const result = await management.execute(request)
+    if (!result.ok) throw new Error(result.error?.message || t('panelUnavailable'))
+    return result.value
+  }
+  function ConfigurationEditor({ management, bot, revision, disabled, t }) {
+    const [base, setBase] = useState(null), [draft, setDraft] = useState({}), [model, setModel] = useState('')
+    const [busy, setBusy] = useState(false), [notice, setNotice] = useState(null)
+    const mounted = useRef(true), pending = useRef(false)
+    const load = async () => {
+      if (pending.current) return
+      pending.current = true; setBusy(true)
+      try {
+        const result = await managementCall(management, { action: 'config-read', botId: bot.botId, revision }, t)
+        if (!result.ok) throw new Error(result.text)
+        if (mounted.current) {
+          setBase(result); setDraft({ ...result.configuration.values })
+          setModel(result.mainModel?.selection ? JSON.stringify([result.mainModel.selection.provider, result.mainModel.selection.model]) : '')
+          setNotice(null)
+        }
+      } catch (error) { if (mounted.current) setNotice({ ok: false, text: error.message }) }
+      finally { pending.current = false; if (mounted.current) setBusy(false) }
+    }
+    useEffect(() => { mounted.current = true; void load(); return () => { mounted.current = false } }, [management, bot.botId])
+    const save = async action => {
+      if (pending.current || !base) return
+      let fields
+      if (action === 'config') {
+        const updates = Object.fromEntries(Object.keys(base.configuration.defaults)
+          .filter(key => (draft[key] ?? '') !== (base.configuration.values[key] ?? ''))
+          .map(key => [key, draft[key] || null]))
+        if (!Object.keys(updates).length) return
+        fields = { updates, expectedVersion: base.configuration.version }
+      } else {
+        if (!model || !base.mainModel) return
+        const [provider, id] = JSON.parse(model)
+        fields = { selection: { provider, model: id }, expectedVersion: base.mainModel.version }
+      }
+      pending.current = true; setBusy(true); setNotice(null)
+      try {
+        const result = await managementCall(management, { action, botId: bot.botId, revision: base.registryRevision, ...fields }, t)
+        if (mounted.current) {
+          setNotice(result)
+          if (result.ok && action === 'config') setBase(value => ({ ...value, configuration: { ...value.configuration,
+            values: { ...draft }, version: result.version, effective: result.effective } }))
+          if (result.ok && action === 'model') setBase(value => ({ ...value, mainModel: result.mainModel }))
+        }
+      } catch (error) { if (mounted.current) setNotice({ ok: false, text: error.message }) }
+      finally { pending.current = false; if (mounted.current) setBusy(false) }
+    }
+    const off = disabled || busy
+    return jsxs('fieldset', { 'data-mbot-config': bot.botId, disabled: off, 'aria-busy': busy, style: { marginTop: 12 }, children: [
+      jsx('legend', { children: t('configurationTitle') }),
+      jsx('p', { children: t('configHint') }),
+      jsx('button', { type: 'button', 'data-mbot-config-reload': bot.botId, onClick: () => void load(), children: t('configReload') }),
+      notice ? jsx('pre', { 'data-mbot-config-result': notice.ok ? 'ok' : 'error', role: notice.ok ? 'status' : 'alert', style: { whiteSpace: 'pre-wrap' }, children: notice.text }) : null,
+      base ? jsxs('div', { 'data-mbot-config-version': base.configuration.version, children: [
+        ...Object.entries(base.configuration.defaults).map(([key, fallback]) => jsxs('label', { key, style: { display: 'block', margin: '8px 0' }, children: [
+          jsx('span', { children: key }), ' ', jsx('input', { 'data-mbot-config-field': key, 'aria-label': key,
+            inputMode: typeof fallback === 'number' ? 'numeric' : 'text', value: draft[key] ?? '', placeholder: String(fallback),
+            onChange: event => setDraft(value => ({ ...value, [key]: event.target.value })), style: { maxWidth: '100%' } }),
+          jsx('small', { style: { display: 'block' }, children: `${t('effectiveValue')}: ${base.configuration.effective[key].value} (${base.configuration.effective[key].source})` }),
+        ] })),
+        jsx('button', { type: 'button', 'data-mbot-config-save': bot.botId, onClick: () => void save('config'), children: t('configSave') }),
+        jsx('p', { children: t('modelsHint') }),
+        ...base.models.providers.map(provider => jsxs('div', { key: provider.id, 'data-mbot-provider': provider.id, children: [
+          jsx('strong', { children: provider.name }), provider.unavailable ? ` · ${t('catalogUnavailable')}` : '',
+          ...provider.credentialRefs.map(info => jsx('div', { key: info.ref, 'data-mbot-credential-ref': info.ref,
+            children: `${info.ref}: ${info.configured ? info.masked : t('credentialUnset')} (${info.source})` })),
+        ] })),
+        jsx('select', { 'aria-label': t('mainModel'), 'data-mbot-model': bot.botId, value: model, disabled: off || !base.mainModel,
+          onChange: event => setModel(event.target.value), children: [jsx('option', { value: '', children: t('selectModel') }),
+            ...base.models.providers.flatMap(provider => provider.models.map(item => jsx('option', { key: JSON.stringify([provider.id, item.id]), value: JSON.stringify([provider.id, item.id]), children: `${provider.name} / ${item.name}` }))),
+            ...(base.mainModel?.selection && !base.models.providers.some(p => p.models.some(m => m.provider === base.mainModel.selection.provider && m.id === base.mainModel.selection.model))
+              ? [jsx('option', { value: JSON.stringify([base.mainModel.selection.provider, base.mainModel.selection.model]), children: `${base.mainModel.selection.provider} / ${base.mainModel.selection.model}`, disabled: true })] : [])] }),
+        jsx('button', { type: 'button', 'data-mbot-model-save': bot.botId, disabled: off || !base.mainModel || !model, onClick: () => void save('model'), children: t('saveModel') }),
+        !base.mainModel ? jsx('p', { children: t('openBeforeModel') }) : null,
+      ] }) : null,
+    ] })
+  }
+  function RuntimeEditor({ form, t, disabled }) {
+    const snap = useSyncExternalStore(form.subscribe.bind(form), () => form.getSnapshot())
+    const [draft, setDraft] = useState(null), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false)
+    const mounted = useRef(true), pending = useRef(false)
+    useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+    const save = async () => {
+      if (pending.current || !draft) return
+      pending.current = true; setBusy(true)
+      try {
+        const accepted = await form.mutate([{ op: 'set', path: ['workers'], value: draft.workers },
+          { op: 'set', path: ['compactMaxBytes'], value: Number(draft.compactMaxBytes) }], draft.revision)
+        if (mounted.current) { setNotice(t(accepted ? 'runtimeSaved' : 'runtimeRefused')); if (accepted) setDraft(null) }
+      } catch (error) { if (mounted.current) setNotice(error.message) }
+      finally { pending.current = false; if (mounted.current) setBusy(false) }
+    }
+    return jsxs('fieldset', { 'data-mbot-runtime-config': 'true', disabled: disabled || busy || snap.status !== 'ready' || !snap.writable || !Number.isSafeInteger(snap.revision), children: [
+      jsx('legend', { children: t('runtimeSection') }),
+      jsx('button', { type: 'button', 'data-mbot-runtime-edit': 'true', onClick: () => { setDraft({ revision: snap.revision, workers: snap.value.workers !== false, compactMaxBytes: String(snap.value.compactMaxBytes ?? 262144) }); setNotice('') }, children: t('editRuntime') }),
+      draft ? jsxs('div', { children: [
+        jsxs('label', { children: [t('workersLabel'), jsx('input', { type: 'checkbox', 'data-mbot-runtime-workers': 'true', checked: draft.workers, onChange: e => setDraft({ ...draft, workers: e.target.checked }) })] }),
+        jsxs('label', { children: [t('compactMaxBytesLabel'), jsx('input', { 'data-mbot-runtime-compact': 'true', value: draft.compactMaxBytes, inputMode: 'numeric', onChange: e => setDraft({ ...draft, compactMaxBytes: e.target.value }) })] }),
+        jsx('button', { type: 'button', 'data-mbot-runtime-save': 'true', onClick: () => void save(), children: t('configSave') }),
+        jsx('button', { type: 'button', onClick: () => setDraft(null), children: t('cancel') }),
+      ] }) : null,
+      notice ? jsx('p', { role: 'status', 'data-mbot-runtime-config-result': 'true', children: notice }) : null,
+    ] })
+  }
   function MBotPanel({ t, mbotForm, runtimeForm, management, onOpenSession }) {
     const snap = useSyncExternalStore(mbotForm.subscribe.bind(mbotForm), () => mbotForm.getSnapshot())
     const rtSnap = useSyncExternalStore(runtimeForm.subscribe.bind(runtimeForm), () => runtimeForm.getSnapshot())
     const [view, setView] = useState(null), [directory, setDirectory] = useState('')
     const [notice, setNotice] = useState(null), [readError, setReadError] = useState('')
-    const [busy, setBusy] = useState(false), [removing, setRemoving] = useState(null)
+    const [busy, setBusy] = useState(false), [removing, setRemoving] = useState(null), [editing, setEditing] = useState(null)
     const active = useRef(true), pending = useRef(false), reading = useRef(false)
     const refresh = async () => {
       if (reading.current) return
@@ -137,6 +263,7 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
       jsxs('div', { children: [t('workersLabel'), ': ', String(runtimeCfg.workers !== false), ' · ',
         t('compactMaxBytesLabel'), ': ', String(runtimeCfg.compactMaxBytes ?? 262144)] }),
       jsx('div', { style: { opacity: 0.75 }, children: t('controlsHint') }),
+      jsx(RuntimeEditor, { form: runtimeForm, t, disabled: busy || !!readError }),
       !bots.length ? jsx('div', { children: t('noBots') }) : bots.map(bot => {
         const diagnostic = view.diagnostics.find(item => item.botId === bot.botId)
         return jsxs('article', { key: bot.botId, 'data-mbot-bot': bot.botId, 'data-binding': bot.binding?.state ?? 'unbound',
@@ -150,7 +277,9 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
           diagnostic?.issues.map(issue => jsx('div', { key: issue.code, 'data-mbot-issue': issue.code, style: { color: '#dc2626' }, children: issue.message })),
           jsxs('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }, children: [
             button('open', bot.botId), button('select', bot.botId, bot.botId === registry.selectedBotId), button('repair', bot.botId), button('remove', bot.botId),
+            jsx('button', { type: 'button', 'data-mbot-edit-config': bot.botId, disabled: busy || !!readError, onClick: () => setEditing(editing === bot.botId ? null : bot.botId), children: t('configurationTitle') }),
           ] }),
+          editing === bot.botId ? jsx(ConfigurationEditor, { key: bot.botId, management, bot, revision: registry.revision, disabled: busy || !!readError, t }) : null,
           removing === bot.botId ? jsxs('div', { role: 'group', 'aria-label': t('confirmRemove'), style: { marginTop: 8 }, children: [
             jsx('p', { children: t('removeHint', { name: bot.name }) }),
             jsx('button', { type: 'button', 'data-mbot-confirm-remove': bot.botId, onClick: () => void execute('remove', bot.botId), children: t('confirmRemove') }),
@@ -203,6 +332,8 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
           turn: '回合 {turn}', commit: '审计提交', queueRetained: '已接收的待办保留。',
           commandRunning: '执行中…', commandFailed: '执行失败', commandDone: '已完成',
           panelTitle: 'MBot 实例与运行时', panelSummary: '活跃 {active} · 已退役 {retired} · 修订 {rev}',
+          configurationTitle: '编辑配置', configHint: '留空恢复默认值。显示当前有效值及来源；环境覆盖仍优先。保存失败保留草稿，冲突后重新载入再编辑。', configReload: '重新载入（丢弃草稿）', configSave: '保存配置', effectiveValue: '有效值',
+          modelsHint: '模型与凭据由 DSH Models 页面管理；此处只显示引用/状态，选择仅作用于该 Bot 的原主 Session。', catalogUnavailable: '模型目录暂不可用', credentialUnset: '未配置', mainModel: '主 Session 模型', selectModel: '选择模型', saveModel: '保存主 Session 模型', openBeforeModel: '先打开原主 Session，再重新载入以编辑模型。', editRuntime: '编辑 Runtime', runtimeSaved: 'Runtime 配置已由 DSH 保存。', runtimeRefused: 'DSH 拒绝保存；重新打开编辑以读取当前配置。',
           runtimeSection: 'Runtime 配置', workersLabel: '原生 Worker', compactMaxBytesLabel: '摘要上限字节',
           controlsHint: '状态/睡眠/唤醒/修复命令：/mbot overview · /mbot sleep · /mbot wake · /mbot repair · /mbot recover',
           noBots: '尚未登记 Bot。填写数据目录以创建或导入。',
@@ -217,6 +348,8 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
           turn: 'Turn {turn}', commit: 'Audit commit', queueRetained: 'Accepted queued inputs are retained.',
           commandRunning: 'Running…', commandFailed: 'Failed', commandDone: 'Completed',
           panelTitle: 'MBot Instances & Runtime', panelSummary: 'Active {active} · Retired {retired} · Revision {rev}',
+          configurationTitle: 'Edit configuration', configHint: 'Empty fields restore defaults. Effective values show their source; environment overrides still apply. Failed saves retain drafts; reload after conflicts.', configReload: 'Reload (discard draft)', configSave: 'Save configuration', effectiveValue: 'Effective',
+          modelsHint: 'Manage models and credentials on the DSH Models page. Only references/status appear here; selection applies to this Bot’s existing main Session.', catalogUnavailable: 'Model catalog unavailable', credentialUnset: 'Unconfigured', mainModel: 'Main Session model', selectModel: 'Select model', saveModel: 'Save main Session model', openBeforeModel: 'Open the existing main Session, then reload to edit its model.', editRuntime: 'Edit Runtime', runtimeSaved: 'DSH saved the Runtime configuration.', runtimeRefused: 'DSH refused the save; reopen the editor to read current configuration.',
           runtimeSection: 'Runtime Configuration', workersLabel: 'Native Workers', compactMaxBytesLabel: 'Compaction max bytes',
           controlsHint: 'Controls: /mbot overview · /mbot sleep · /mbot wake · /mbot repair · /mbot recover',
           noBots: 'No registered Bots. Enter a data directory to create or import one.',
