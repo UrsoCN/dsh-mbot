@@ -113,3 +113,9 @@ IssueQ 修复先核对分配 worktree 的 HEAD 为清单目标 `d13119860b41474d
 请求闸门现在先调用既有 `verifyManagedCompactions`，完整封存本轮闭合原生括号并重新核验 source/Git authority，再进行 reconciliation 与域 surface 检查；最终 LLM 边界仍重复验证。系统替换继续延后至已打开 step 的 `agent/request`，不恢复非法 pre-step 写法，不放宽 reader、来源、敏感身份、scope、预算或摘要 shrink。真实原生来源复用测试额外验证下游 `agent/request` 已取得闭合摘要证明。本阶段类型/语法/diff 通过，专项、GUI 冷日志复验、完整回归与四安装待下列最终记录补齐。
 
 GUI 夹具在 Host 启动前逐文件比较安装后的 core/plugin/bin/lib/templates、package/patch 与本 worktree 字节，保存 `package-evidence.json` 的逐文件 SHA-256、完整产品清单 hash、tarball hash 与实际模型 fixture hash；最终 `acceptance.json` 绑定同一产品/tarball hash。该检查不依赖源码链接或仅凭文件名猜测安装版本，失败保留产物并停止验收。
+
+恢复后的源码阶段 `97a2909` 与 GUI 证据夹具阶段 `0233a7d96272175cb3e71da01b412e84c6061e19` 已提交。Node 24.9.0 原生专项 **18/18** 通过（`/tmp/mbot-p2-gui-964-target.log`），包含原六项失败、系统替换的持久冷格式与缺 request hook marker 拒绝。新的完整 Chromium 流程通过（`/tmp/mbot-p2-gui-964-gui.log`、`/tmp/mbot-gui-config.aWhTEx/acceptance.json`），实际检查 `conversation-config-a-after-runtime.png` 与 `runtime-stale-draft.png`。171 个安装产品文件逐字节一致；产品清单 SHA-256 `2642e6f57c41e08a4926e73087b08810a3dc5112e7f38e4815046428a39f8841`，tarball SHA-256 `1cf53dadd4c1517fdc0afb7668ef727c2386dea659ddc972624b1359c31e7750`，完整清单与 source/GUI/fixture hash 在同目录 `package-evidence.json`。
+
+五次实际 GUI 对话分别校验 provider/model、Runtime 值、原生 request/header、界面回复、committed 卡片与同一 Git 审计。关闭/重启面板只保留一个 Runtime 编辑器并清除旧 Bot/model 草稿，卸载保留数据和历史；浏览器异常列表为空。浏览器/Host 全部关闭后，官方只读 SDK 核验 A 的 78 事件/9 个 replacement、B 的 24 事件，并逐条比较观测事件与五次 Git 回执；两个 `<sessionId>.native.json` 位于同一 GUI 目录。`/tmp/mbot-p2-gui-964-browser-exit.json` 确认没有该夹具的浏览器进程，之后才启动 `/proc` 回归。使用本地 scripted provider，不是外部真实 API 调用。
+
+首轮恢复后的完整回归中途收到 SIGTERM、退出 143，没有最终测试结论；保留 `/tmp/mbot-p2-gui-964-full-interrupted.log`。当时 Run 输入仍有效，核对测试进程已退出后重排完整回归；没有把中断当作测试通过。最终完整回归和四类安装结果待后续记录。
