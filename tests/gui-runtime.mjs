@@ -27,7 +27,7 @@ function start(program, args) {
   child.stderr.on('data', data => { child.output += data })
   child.finished = new Promise((resolve, reject) => {
     child.once('error', reject)
-    child.once('exit', code => { processes.delete(child); resolve(code) })
+    child.once('close', code => { processes.delete(child); resolve(code) })
   })
   return child
 }
@@ -64,12 +64,31 @@ try {
     return { child, url }
   }
   let server = await host()
-  browser = await chromium.launch({ headless: true })
-  const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } })
-  page = await context.newPage()
+  let context, storageState
   const errors = []
-  page.on('pageerror', error => errors.push(error.message))
-  await page.goto(server.url)
+  async function openBrowser(url) {
+    browser = await chromium.launch({ headless: true })
+    context = await browser.newContext({ viewport: { width: 1280, height: 1000 }, storageState })
+    page = await context.newPage()
+    page.on('pageerror', error => errors.push(error.message))
+    await page.goto(url)
+  }
+  async function closeBrowserForRecovery() {
+    storageState = await context.storageState()
+    await browser.close()
+    browser = undefined
+    page = undefined
+  }
+  const ctl = join(env.DSH_HOME, 'profiles/web/node_modules/.bin/botctl')
+  const hostCall = async args => JSON.parse(await run(ctl, [...args, '--profile', 'web']))
+  const recoverHost = async botId => {
+    assert.equal(browser, undefined, 'Chromium must exit before the /proc recovery scan')
+    const bot = (await hostCall(['bots'])).value.bots.find(bot => bot.botId === botId)
+    assert.ok(bot, 'Recovery must retain the original Bot identity')
+    return recoverAfterExitedScan({ workspace: bot.workspacePath,
+      recover: () => hostCall(['recover', '--bot', botId]) })
+  }
+  await openBrowser(server.url)
   await page.locator('[contenteditable=true]').waitFor()
   await page.getByRole('button', { name: /^(?:继续|Continue)$/u }).waitFor({ timeout: 3000 }).then(() => page.getByRole('button', { name: /^(?:继续|Continue)$/u }).click(), () => {})
   async function send(text) { const input = page.locator('[contenteditable=true]'); await input.click(); await input.fill(text); await input.press('Enter') }
@@ -168,7 +187,10 @@ try {
   const calls = (await readFile(join(root, 'requests.jsonl'), 'utf8')).trim().split('\n').length
   assert.equal(calls, 6)
   assert.deepEqual(errors, [])
-  assert.match(await command('/mbot recover'), /Turn recovered and audited/u)
+  const failedBot = (await hostCall(['bots'])).value.bots.find(bot => bot.workspacePath === ws)
+  await closeBrowserForRecovery()
+  assert.equal((await recoverHost(failedBot.botId)).value.success, true)
+  await openBrowser(`${server.url}#mbot-session=${sessionId}`)
   await until(async () => await audit(6).getAttribute('data-phase') === 'committed')
   assert.match(await command('/mbot runtime'), /MBot Runtime: idle/u)
   assert.equal(await access(join(ws, '.mbot/runs/active-turn.json')).then(() => true, () => false), false)
@@ -177,14 +199,6 @@ try {
   // External CLI uses the installed package and the same native main Session.
   const cliWs = join(root, 'CLI GUI Bot')
   await command(`/mbot init ${cliWs}`)
-  const ctl = join(env.DSH_HOME, 'profiles/web/node_modules/.bin/botctl')
-  const hostCall = async args => JSON.parse(await run(ctl, [...args, '--profile', 'web']))
-  const recoverHost = async botId => {
-    const bot = (await hostCall(['bots'])).value.bots.find(bot => bot.botId === botId)
-    assert.ok(bot, 'Recovery must retain the original Bot identity')
-    return recoverAfterExitedScan({ workspace: bot.workspacePath,
-      recover: () => hostCall(['recover', '--bot', botId]) })
-  }
   const cliBot = (await hostCall(['bots'])).value.bots.find(bot => bot.workspacePath === cliWs)
   assert.ok(cliBot.mainSessionId)
   const cliArgs = ['talk', '--bot', cliBot.botId, '--request-id', 'gui-cli-1', '--text', 'External CLI message']
@@ -279,6 +293,7 @@ try {
   await server.child.finished
   await rm(join(root, 'fixture-ready'))
   server = await host()
+  await closeBrowserForRecovery()
   const recoveredCrash = await recoverHost(crashBot.botId)
   assert.equal(recoveredCrash.value.success, false)
   assert.equal(recoveredCrash.value.outcome, 'failed')
@@ -289,13 +304,13 @@ try {
   assert.equal(interruptedReply.value.result.reply.text, '')
   assert.equal(await readFile(join(crashWs, '.mbot/failures'), 'utf8'), '1\n')
   await access(join(crashWs, '.mbot/PAUSED'))
-  await page.goto(`${server.url}#mbot-session=${crashBot.mainSessionId}`)
+  await openBrowser(`${server.url}#mbot-session=${crashBot.mainSessionId}`)
   await page.locator('[contenteditable=true]').waitFor()
   assert.match(await command('/mbot resume'), /Resumed/u)
   await send('resume after crash recovery')
   await until(async () => await audit(2).getAttribute('data-phase') === 'committed')
   await page.screenshot({ path: join(root, 'runtime-recovered-after-crash.png'), fullPage: true })
-  // Exercise foreground v2 first, then the distinct Worker v3 recovery contract.
+  // Exercise current private-foreground, then distinct private-workers proof.
   server.child.kill('SIGTERM')
   await server.child.finished
   await rm(join(root, 'fixture-ready'))
@@ -348,12 +363,17 @@ try {
   await until(() => exists('crash-worker-model-waiting'))
   const workerRequests = (await readFile(join(root, 'worker-requests.jsonl'), 'utf8')).trim().split('\n').length
   const workerCrashJournal = JSON.parse(await readFile(join(workerCrashWs, '.mbot/runs/active-turn.json'), 'utf8'))
-  assert.equal(workerCrashJournal.schemaVersion, 3)
+  assert.equal(workerCrashJournal.format, 'mbot-journal')
+  assert.equal(workerCrashJournal.schemaVersion, 1)
+  assert.equal(workerCrashJournal.journalContract.lifecycle, 'agent-turn')
+  assert.equal(workerCrashJournal.journalContract.policy, 'private-workers')
+  assert.ok(workerCrashJournal.journalProof)
   assert.equal(workerCrashJournal.actors[0].state, 'active')
   server.child.kill('SIGKILL')
   await server.child.finished
   await rm(join(root, 'fixture-ready'))
   server = await host()
+  await closeBrowserForRecovery()
   const workerRecovered = await recoverHost(workerCrashBot.botId)
   assert.equal(workerRecovered.value.outcome, 'failed')
   assert.equal(workerCrashGit('rev-list', '--count', `${workerCrashBase}..HEAD`), '1')
@@ -366,7 +386,7 @@ try {
   assert.equal(crashedReply.value.result.final, true)
   assert.equal(crashedReply.value.result.status, 'failed')
   assert.equal(crashedReply.value.result.reply.text, '')
-  await page.goto(`${server.url}#mbot-session=${workerCrashBot.mainSessionId}`)
+  await openBrowser(`${server.url}#mbot-session=${workerCrashBot.mainSessionId}`)
   await audit(1).waitFor()
   assert.equal(await audit(1).getAttribute('data-phase'), 'rejected')
   const recoveredCheckpoint = JSON.parse(await command('/mbot_fixture_checkpoint'))
@@ -382,7 +402,7 @@ try {
   throw error
 } finally {
   await browser?.close()
-  for (const child of processes) child.kill('SIGINT')
+  await Promise.all([...processes].map(async child => { child.kill('SIGINT'); await child.finished }))
   await Promise.allSettled([...processes].map(child => child.finished))
   console.log(`GUI Runtime artifacts: ${root}`)
 }

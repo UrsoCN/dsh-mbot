@@ -32,18 +32,18 @@ export async function processIdentity(pid) {
 // links or print contents. Lock/Git inode changes are also evidence changes.
 export async function recoveryScene(workspace) {
   const entries = []
-  async function walk(directory) {
+  async function walk(directory, base = workspace, target = entries) {
     for (const name of (await readdir(directory)).sort()) {
-      const file = join(directory, name), path = relative(workspace, file)
-      if (path === '.git') continue
+      const file = join(directory, name), path = relative(base, file)
+      if (base === workspace && path === '.git') continue
       const stat = await lstat(file)
       const entry = { path, mode: stat.mode & 0o7777, type: stat.isDirectory() ? 'dir' : stat.isSymbolicLink() ? 'link' : stat.isFile() ? 'file' : 'special' }
       if (stat.isSymbolicLink()) entry.hash = hash(await readlink(file))
       else if (stat.isFile()) entry.hash = hash(await readFile(file))
       else if (!stat.isDirectory()) entry.identity = `${stat.dev}:${stat.ino}`
       if (['.mbot/lock', '.mbot/botctl.lock'].includes(path)) entry.identity = `${stat.dev}:${stat.ino}`
-      entries.push(entry)
-      if (stat.isDirectory()) await walk(file)
+      target.push(entry)
+      if (stat.isDirectory()) await walk(file, base, target)
     }
   }
   await walk(workspace)
@@ -51,6 +51,22 @@ export async function recoveryScene(workspace) {
   const commonDir = resolve(workspace, git(workspace, 'rev-parse', '--git-common-dir').toString().trim())
   const gitStat = await lstat(gitDir)
   const journalBytes = await optionalRead(join(workspace, '.mbot/runs/active-turn.json'))
+  // Current journal-contract/proof and frozen historical snapshots live outside
+  // the data tree. Include their bytes without logging private contents or
+  // following a journal-supplied symlink. Invalid scenes still reach the public
+  // verifier; no retry is allowed if their recorded shape later changes.
+  let privateState = null, scratch
+  try { scratch = JSON.parse(journalBytes?.toString() ?? 'null')?.scratch } catch {}
+  if (typeof scratch === 'string' && scratch.startsWith('/')) {
+    const info = await lstat(scratch).catch(error => { if (error.code === 'ENOENT') return null; throw error })
+    if (info) {
+      const files = []
+      if (info.isDirectory() && !info.isSymbolicLink()) await walk(scratch, scratch, files)
+      privateState = { path: scratch, inode: `${info.dev}:${info.ino}`, mode: info.mode,
+        uid: info.uid, linkHash: info.isSymbolicLink() ? hash(await readlink(scratch)) : null,
+        filesHash: hash(JSON.stringify(files)) }
+    }
+  }
   return { head: git(workspace, 'rev-parse', 'HEAD').toString().trim(),
     statusHash: hash(git(workspace, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=matching')),
     diffHash: hash(git(workspace, 'diff', 'HEAD', '--binary')),
@@ -59,7 +75,7 @@ export async function recoveryScene(workspace) {
     refsHash: hash(git(workspace, 'for-each-ref', '--format=%(refname) %(objectname)')),
     configHash: hash(await optionalRead(join(commonDir, 'config')) ?? ''),
     gitIdentity: { path: gitDir, inode: `${gitStat.dev}:${gitStat.ino}` },
-    worktreeHash: hash(JSON.stringify(entries)), journalHash: journalBytes === null ? null : hash(journalBytes) }
+    worktreeHash: hash(JSON.stringify(entries)), journalHash: journalBytes === null ? null : hash(journalBytes), privateState }
 }
 
 export async function recoverAfterExitedScan({ workspace, recover, evidenceRoot, onRefusal, timeoutMs = 5000, maxRetries = 3 }) {

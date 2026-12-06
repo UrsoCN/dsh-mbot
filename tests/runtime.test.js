@@ -3703,10 +3703,10 @@ test('proc recovery evidence permits the exact kernel zombie without requiring i
 })
 
 test('proc recovery evidence refuses changed dirty untracked ignored journal and Git binding bytes after a real writer exit', { timeout: 60000 }, async t => {
-  for (const path of ['MEMORY.md', 'human-untracked', '.mbot/proc-canary', '.mbot/runs/active-turn.json', '.git/HEAD']) await t.test(path, async t => {
-    const { ctx, ws, bot } = await failedRuntime(t)
-    const file = join(ws, path), existed = await readFile(file).catch(error => { if (error.code === 'ENOENT') return null; throw error })
-    if (!['.mbot/runs/active-turn.json', '.git/HEAD'].includes(path)) await writeFile(file, 'already dirty A\n')
+  for (const path of ['MEMORY.md', 'human-untracked', '.mbot/proc-canary', '.mbot/runs/active-turn.json', '.git/HEAD', 'private-journal-contract']) await t.test(path, async t => {
+    const { ctx, ws, bot, journal } = await failedRuntime(t)
+    const file = path === 'private-journal-contract' ? join(journal.scratch, 'journal-contract.json') : join(ws, path), existed = await readFile(file).catch(error => { if (error.code === 'ENOENT') return null; throw error })
+    if (!['.mbot/runs/active-turn.json', '.git/HEAD', 'private-journal-contract'].includes(path)) await writeFile(file, 'already dirty A\n')
     const original = await readFile(file), before = await recoveryScene(ws), status = git(ws, 'status', '--porcelain')
     const writer = await unreadableWriter(t)
     const recover = ctx.mbot.recoverTurn.bind(ctx.mbot)
@@ -3719,7 +3719,7 @@ test('proc recovery evidence refuses changed dirty untracked ignored journal and
         git(ws, 'update-ref', 'refs/heads/proc-ref', before.head)
         await writeFile(file, 'ref: refs/heads/proc-ref\n')
         assert.equal(git(ws, 'rev-parse', 'HEAD'), before.head, 'The HEAD commit alone does not prove unchanged Git binding')
-      } else await writeFile(file, path === '.mbot/runs/active-turn.json' ? Buffer.concat([original, Buffer.from('\n')]) : 'already dirty B\n')
+      } else await writeFile(file, ['.mbot/runs/active-turn.json', 'private-journal-contract'].includes(path) ? Buffer.concat([original, Buffer.from('\n')]) : 'already dirty B\n')
       assert.equal(git(ws, 'status', '--porcelain'), status, 'Porcelain is insufficient evidence for these byte changes')
       await writer.exit()
     } }), /Data changed while awaiting the exact PID/u)
