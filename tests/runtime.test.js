@@ -2332,6 +2332,18 @@ test('checkpoint capture failure after lease acquisition closes the native block
   assert.equal(state.current.lease.transportEnded, true)
   await assert.rejects(readFile(join(ws, '.mbot/runs/active-turn.json')), { code: 'ENOENT' })
   assert.equal(state.current.result.outcome, 'failed')
+  const result = state.current.result, log = await ctx.sessionQuery.readSession(agent.id)
+  const events = log.events.filter(event => contextAuditEvent(event))
+  assert.equal(events.filter(event => event.type === 'plugin:mbot/journal-contract').length, 1)
+  assert.equal(events.filter(event => event.type === contextSnapshotType).length, 0)
+  const meta = JSON.parse(git(ws, 'show', `${result.head}:${result.meta}`))
+  const header = { botId: state.botId, sessionId: agent.id, turn: state.current.turn }
+  assert.equal(verifyRecoveryAudit(ws, header, events, result).outcome, 'failed')
+  delete meta.runtime.journal_contract; delete meta.runtime.journal_proof
+  meta.runtime.journal_schema_version = 2
+  assert.throws(() => verifyRecoveryAudit(ws, header, events, result, undefined, {
+    meta, parentHash: git(ws, 'show', '-s', '--format=%P', result.head), commitBody: git(ws, 'show', '-s', '--format=%B', result.head) + '\n\n',
+  }), /journal|contract/u)
 })
 
 test('a checkpoint query overlapping a new commit returns its observation without regressing Runtime context', { timeout: 30000 }, async t => {
