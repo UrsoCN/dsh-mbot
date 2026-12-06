@@ -1,0 +1,89 @@
+--- a/src/runtime-types.ts
++++ b/src/runtime-types.ts
+@@ -0,0 +1,7 @@
++
++/** Local dsh-mbot maintained extension; absent from the upstream rc.5 SDK. */
++export const MBOT_HOST_PRIMITIVES_ABI = 'dsh-mbot/host-primitives/rc5-v1' as const
++export interface MbotHostControlState {
++  readonly paused: boolean
++  readonly agentInstructionsDisabled: boolean
++}
+@@ -191,0 +199,18 @@
++    /** Local maintained contract identity, not an upstream capability claim. */
++    readonly mbotHostPrimitivesAbi: typeof MBOT_HOST_PRIMITIVES_ABI
++    /** Durable pause; status still reports actual driver activity. */
++    readonly paused: boolean
++    readonly agentInstructionsDisabled: boolean
++    /** Pause only from idle/maintenance; busy throws. Still accepts native Inbox delivery.
++     * Append failures leave the driver fail-closed. Caller must flush before acknowledging durability. */
++    pause(): void
++    /** Re-enable driving without inserting input or starting a driver. Caller must flush. */
++    resume(): void
++    /** Wake pending original Inbox without inserting input. Returns false while paused or empty.
++     * During maintenance/cancel convergence the wake is latched; no new turn opens until idle. */
++    wake(): boolean
++    /** Permanently exclude all agent-instructions instances for this Session before any such
++     * history or pending context exists. Busy or previously contributed history throws, preserving evidence.
++     * Caller must flush. Does not remove history and does not affect other Agents. */
++    disableAgentInstructions(): void
++
+--- a/lib/types/runtime-types.d.ts
++++ b/lib/types/runtime-types.d.ts
+@@ -0,0 +1,7 @@
++
++/** Local dsh-mbot maintained extension; absent from the upstream rc.5 SDK. */
++export declare const MBOT_HOST_PRIMITIVES_ABI: "dsh-mbot/host-primitives/rc5-v1";
++export interface MbotHostControlState {
++  readonly paused: boolean
++  readonly agentInstructionsDisabled: boolean
++}
+@@ -164,0 +172,18 @@
++    /** Local maintained contract identity, not an upstream capability claim. */
++    readonly mbotHostPrimitivesAbi: typeof MBOT_HOST_PRIMITIVES_ABI
++    /** Durable pause; status still reports actual driver activity. */
++    readonly paused: boolean
++    readonly agentInstructionsDisabled: boolean
++    /** Pause only from idle/maintenance; busy throws. Still accepts native Inbox delivery.
++     * Append failures leave the driver fail-closed. Caller must flush before acknowledging durability. */
++    pause(): void
++    /** Re-enable driving without inserting input or starting a driver. Caller must flush. */
++    resume(): void
++    /** Wake pending original Inbox without inserting input. Returns false while paused or empty.
++     * During maintenance/cancel convergence the wake is latched; no new turn opens until idle. */
++    wake(): boolean
++    /** Permanently exclude all agent-instructions instances for this Session before any such
++     * history or pending context exists. Busy or previously contributed history throws, preserving evidence.
++     * Caller must flush. Does not remove history and does not affect other Agents. */
++    disableAgentInstructions(): void
++
+@@ -446 +470,0 @@
+-//# sourceMappingURL=runtime-types.d.ts.map
+\ No newline at end of file
+--- a/src/types.ts
++++ b/src/types.ts
+@@ -123,0 +124,7 @@
++
++// Log-only local maintained Host control. It never enters model role content.
++declare module '@deepseek-ai/dsh-session-projection/types' {
++  interface SessionProjectionMap {
++    mbotHostControl: { readonly paused: boolean; readonly agentInstructionsDisabled: boolean }
++  }
++}
+--- a/lib/types/types.d.ts
++++ b/lib/types/types.d.ts
+@@ -111 +111,5 @@
+-//# sourceMappingURL=types.d.ts.map
+\ No newline at end of file
++declare module '@deepseek-ai/dsh-session-projection/types' {
++    interface SessionProjectionMap {
++        mbotHostControl: { readonly paused: boolean; readonly agentInstructionsDisabled: boolean };
++    }
++}
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -0,0 +1,2 @@
++// Local maintained dsh-mbot Host extension.
++const MBOT_HOST_PRIMITIVES_ABI = "dsh-mbot/host-primitives/rc5-v1";
+@@ -806 +808 @@
+-export { AgentModel, AgentRegistry, AgentRegistry as default, agentCarrier, agentEvents, assembleContextFor, emitAgentEvent, foldConsumedWork, installModelSelection, modelSelectionProjectionDefinition };
++export { MBOT_HOST_PRIMITIVES_ABI, AgentModel, AgentRegistry, AgentRegistry as default, agentCarrier, agentEvents, assembleContextFor, emitAgentEvent, foldConsumedWork, installModelSelection, modelSelectionProjectionDefinition };

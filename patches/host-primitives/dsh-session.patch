@@ -1,0 +1,26 @@
+--- a/src/types.ts
++++ b/src/types.ts
+@@ -574,0 +575,5 @@
++
++/** Local maintained native Host control, not a display/plugin record. */
++export interface SessionEventMap {
++  'mbot/host-control': { abi: 1; paused: boolean; agentInstructionsDisabled: boolean }
++}
+--- a/lib/types/types.d.ts
++++ b/lib/types/types.d.ts
+@@ -568 +568,4 @@
+-//# sourceMappingURL=types.d.ts.map
+\ No newline at end of file
++/** Local maintained native Host control, not a display/plugin record. */
++export interface SessionEventMap {
++  'mbot/host-control': { abi: 1; paused: boolean; agentInstructionsDisabled: boolean }
++}
+--- a/src/known-event-types.ts
++++ b/src/known-event-types.ts
+@@ -24,0 +25 @@
++  'mbot/host-control',
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -81 +81 @@
+-	"agent/inbox/spliced",
++	"agent/inbox/spliced",	"mbot/host-control",

@@ -1,6 +1,6 @@
 import { repositoryRequest, runRepositoryControl } from '../core/maintenance/control.js'
 import { acquireRecoveryWorkerWriter } from './dsh-adapter/sessions.js'
-import { readAgentInboxCounts, restoreAgentClaims } from './dsh-adapter/agents.js'
+import { readAgentInboxCounts, restoreAgentClaims, maintainedHostPrimitives, pauseNativeAgents } from './dsh-adapter/agents.js'
 import z from '@deepseek-ai/schemastery'
 import { registerBotctl } from './tools.js'
 import { WorkerManager, WorkerSession } from './workers.js'
@@ -204,9 +204,14 @@ export class MBotRuntime extends Service {
     this.states.set(agent, state)
     this.coordinator.registerConversation(botId, state.conversation.conversationKey, agent.id)
     try {
+      if (!maintainedHostPrimitives(agent) && agent.session.snapshotEvents().some(event => event.type === 'mbot/host-control')) {
+        throw new Error('Session requires its maintained Host primitive contract; preserve history and restore the matching Host')
+      }
+      if (conversation && maintainedHostPrimitives(agent)) agent.disableAgentInstructions()
       await state.initialize()
       // Restore persisted sleeping state across Host restart / Runtime reload.
       const maint = await readMaintenanceJournal(bot.workspacePath)
+      if (maint?.record.kind === 'sleep') await pauseNativeAgents(this, [agent])
       if (maint?.record.kind === 'sleep' && maint.record.phase === 'sleeping') {
         this.coordinator.setSleeping(botId, maint.record)
       }

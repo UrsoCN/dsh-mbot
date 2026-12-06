@@ -1,0 +1,38 @@
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -84,0 +85 @@
++function instructionsExcluded(agent: Agent): boolean { return agent.agentInstructionsDisabled === true }
+@@ -115,0 +117 @@
++    if (instructionsExcluded(agent)) return undefined
+@@ -277,0 +280 @@
++    if (instructionsExcluded(agent)) return
+@@ -281 +284 @@
+-    syncInbox(agent, claimed, desired)
++    if (!instructionsExcluded(agent)) syncInbox(agent, claimed, desired)
+@@ -287,0 +291 @@
++    if (instructionsExcluded(agent)) return
+@@ -311,0 +316 @@
++    if (instructionsExcluded(touch.agent)) return
+@@ -333,0 +339 @@
++    if (instructionsExcluded(agent)) return next()
+@@ -335,0 +342 @@
++    if (instructionsExcluded(agent)) return decision
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -1296,0 +1297 @@
++function instructionsExcluded(agent) { return agent.agentInstructionsDisabled === true; }
+@@ -1309,0 +1311 @@
++		if (instructionsExcluded(agent)) return undefined
+@@ -1441,0 +1444 @@
++		if (instructionsExcluded(agent)) return;
+@@ -1444 +1447 @@
+-		syncInbox(agent, claimed, desired);
++		if (!instructionsExcluded(agent)) syncInbox(agent, claimed, desired);
+@@ -1446,0 +1450 @@
++		if (instructionsExcluded(agent)) return;
+@@ -1463,0 +1468 @@
++		if (instructionsExcluded(touch.agent)) return;
+@@ -1480,0 +1486 @@
++		if (instructionsExcluded(agent)) return next();
+@@ -1482,0 +1489 @@
++		if (instructionsExcluded(agent)) return decision;

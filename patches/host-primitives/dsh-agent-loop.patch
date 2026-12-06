@@ -1,0 +1,238 @@
+--- a/src/host-primitives.ts
++++ b/src/host-primitives.ts
+@@ -0,0 +1,17 @@
++// Local maintained Host controls. Invalid control history refuses attachment.
++import { z } from 'zod'
++import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
++import type { MbotHostControlState } from '@deepseek-ai/dsh-agent'
++const stateSchema = z.object({ paused: z.boolean(), agentInstructionsDisabled: z.boolean() }).strict().readonly()
++const eventSchema = z.object({ abi: z.literal(1), paused: z.boolean(), agentInstructionsDisabled: z.boolean() }).strict()
++export const mbotHostControlProjection = {
++  key: 'mbotHostControl', stateSchema, stateVersion: 1,
++  init: (): MbotHostControlState => ({ paused: false, agentInstructionsDisabled: false }),
++  apply(state: MbotHostControlState, event) {
++    if (event.type !== 'mbot/host-control') return state
++    const value = eventSchema.parse(event.data)
++    if (state.agentInstructionsDisabled && !value.agentInstructionsDisabled) throw new Error('Host instruction exclusion cannot be downgraded')
++    return { paused: value.paused, agentInstructionsDisabled: value.agentInstructionsDisabled }
++  },
++  wire: { viewSchema: stateSchema, view: (state: MbotHostControlState) => state },
++} satisfies ProjectionDefinition<'mbotHostControl', MbotHostControlState>
+--- a/lib/types/host-primitives.d.ts
++++ b/lib/types/host-primitives.d.ts
+@@ -0,0 +1,3 @@
++import type { MbotHostControlState } from '@deepseek-ai/dsh-agent';
++import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection';
++export declare const mbotHostControlProjection: ProjectionDefinition<'mbotHostControl', MbotHostControlState>;
+--- a/src/agent.ts
++++ b/src/agent.ts
+@@ -17,0 +18 @@
++  MbotHostControlState,
+@@ -21 +22 @@
+-import { AgentModel, agentEvents, assembleContextFor } from '@deepseek-ai/dsh-agent'
++import { MBOT_HOST_PRIMITIVES_ABI, AgentModel, agentEvents, assembleContextFor } from '@deepseek-ai/dsh-agent'
+@@ -49,0 +51 @@
++  readonly hostControl: () => MbotHostControlState
+@@ -112,0 +115,51 @@
++
++  readonly mbotHostPrimitivesAbi = MBOT_HOST_PRIMITIVES_ABI
++  private readHostControl: () => MbotHostControlState
++  private controlFailed = false
++  private disposed = false
++  get paused(): boolean { return this.controlFailed || this.readHostControl().paused }
++  get agentInstructionsDisabled(): boolean { return this.readHostControl().agentInstructionsDisabled }
++  private assertLive(): void {
++    if (this.disposed || this.lifetimeSignal.aborted) throw new Error(`agent "${this.id}" is disposed`)
++  }
++  private assertControlBoundary(): void {
++    this.assertLive()
++    if (this.phase.kind === 'running') throw new Error(`agent "${this.id}" already has active work`)
++    if (this.controlFailed) throw new Error('Host control append failed; preserve the Session and restart for verified recovery')
++  }
++  private writeHostControl(paused: boolean, agentInstructionsDisabled: boolean): void {
++    const state = this.readHostControl()
++    if (state.paused === paused && state.agentInstructionsDisabled === agentInstructionsDisabled) return
++    // Latch before append: reentrant event/splice listeners and failed writes cannot start work.
++    this.controlFailed = true
++    this.session.append('mbot/host-control', { abi: 1, paused, agentInstructionsDisabled })
++    this.controlFailed = false
++  }
++  pause(): void {
++    this.assertControlBoundary()
++    this.writeHostControl(true, this.agentInstructionsDisabled)
++    if (this.phase.kind === 'maintenance') this.phase.wakeRequested = false
++  }
++  resume(): void {
++    this.assertControlBoundary()
++    this.writeHostControl(false, this.agentInstructionsDisabled)
++  }
++  wake(): boolean {
++    this.assertLive()
++    if (this.paused || !this.inbox.hasPending) return false
++    this.wakeDriver(this.phase.kind !== 'idle' && this.phase.abort.signal.aborted)
++    return true
++  }
++  disableAgentInstructions(): void {
++    this.assertControlBoundary()
++    if (this.agentInstructionsDisabled) return
++    const hasInstructions = (message: UserMessage): boolean => message.source.kind === 'agent-instructions'
++    if ([...this.inbox.nextTurn, ...this.inbox.nextStep].some(hasInstructions)
++      || this.session.snapshotEvents().some(event =>
++        (event.type === 'user/message' && hasInstructions(event.data))
++        || (event.type === 'agent/inbox/spliced' && event.data.inserted.some(hasInstructions)))) {
++      throw new Error('Cannot exclude previously contributed agent-instructions; preserve history and use an uncontaminated Session')
++    }
++    this.writeHostControl(this.paused, true)
++  }
++
+@@ -145,0 +199 @@
++    this.readHostControl = projections.hostControl
+@@ -171,0 +226 @@
++    this.assertLive()
+@@ -192,0 +248 @@
++    if (cause.kind === 'disposed') this.disposed = true
+@@ -204,0 +261 @@
++    this.assertLive()
+@@ -236 +293 @@
+-    if (this.lifetimeSignal.aborted) return
++    if (this.disposed || this.lifetimeSignal.aborted || this.paused) return
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -24,0 +25 @@
++  MbotHostControlState,
+@@ -34,0 +36 @@
++import { mbotHostControlProjection } from './host-primitives.ts'
+@@ -313,0 +316 @@
++  private hostControlProjectionHandle!: ProjectionHandle<MbotHostControlState>
+@@ -333,0 +337 @@
++    this.hostControlProjectionHandle = await ctx.sessionProjections.register(mbotHostControlProjection)
+@@ -515 +519 @@
+-            machine.cancel({ kind: 'disposed' }, { keepInbox: !ready })
++            machine.cancel({ kind: 'disposed' }, { keepInbox: !ready || machine.paused })
+@@ -570,0 +575 @@
++        hostControl: this.hostControlProjectionHandle.readerFor(session),
+--- a/lib/types/agent.d.ts
++++ b/lib/types/agent.d.ts
+@@ -6 +6 @@
+-import type { Agent, AgentCancelCause, AgentOptions, AgentStatus, CancelOptions, ModelSelectionProjectionState, InboxTarget, InboxState } from '@deepseek-ai/dsh-agent';
++import type { Agent, AgentCancelCause, AgentOptions, AgentStatus, CancelOptions, ModelSelectionProjectionState, InboxTarget, InboxState, MbotHostControlState } from '@deepseek-ai/dsh-agent';
+@@ -16,0 +17 @@
++    readonly hostControl: () => MbotHostControlState;
+@@ -25,0 +27,13 @@
++    readonly mbotHostPrimitivesAbi: "dsh-mbot/host-primitives/rc5-v1";
++    private readHostControl;
++    private controlFailed;
++    private disposed;
++    get paused(): boolean;
++    get agentInstructionsDisabled(): boolean;
++    private assertLive;
++    private assertControlBoundary;
++    private writeHostControl;
++    pause(): void;
++    resume(): void;
++    wake(): boolean;
++    disableAgentInstructions(): void;
+@@ -81 +94,0 @@
+-//# sourceMappingURL=agent.d.ts.map
+\ No newline at end of file
+--- a/lib/types/index.d.ts
++++ b/lib/types/index.d.ts
+@@ -97,0 +98 @@
++    private hostControlProjectionHandle;
+@@ -162 +162,0 @@
+-//# sourceMappingURL=index.d.ts.map
+\ No newline at end of file
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -5 +5 @@
+-import { AgentModel, agentEvents, assembleContextFor, modelSelectionProjectionDefinition } from "@deepseek-ai/dsh-agent";
++import { MBOT_HOST_PRIMITIVES_ABI, AgentModel, agentEvents, assembleContextFor, modelSelectionProjectionDefinition } from "@deepseek-ai/dsh-agent";
+@@ -517,0 +518,16 @@
++
++// Local dsh-mbot maintained Host control projection.
++const mbotHostControlStateSchema = z$1.object({ paused: z$1.boolean(), agentInstructionsDisabled: z$1.boolean() }).strict().readonly();
++const mbotHostControlEventSchema = z$1.object({ abi: z$1.literal(1), paused: z$1.boolean(), agentInstructionsDisabled: z$1.boolean() }).strict();
++const mbotHostControlProjection = {
++  key: "mbotHostControl", stateSchema: mbotHostControlStateSchema, stateVersion: 1,
++  init: () => ({ paused: false, agentInstructionsDisabled: false }),
++  apply(state, event) {
++    if (event.type !== "mbot/host-control") return state;
++    const value = mbotHostControlEventSchema.parse(event.data);
++    if (state.agentInstructionsDisabled && !value.agentInstructionsDisabled) throw new Error("Host instruction exclusion cannot be downgraded");
++    return { paused: value.paused, agentInstructionsDisabled: value.agentInstructionsDisabled };
++  },
++  wire: { viewSchema: mbotHostControlStateSchema, view: state => state }
++};
++
+@@ -524,0 +541,51 @@
++
++  mbotHostPrimitivesAbi = MBOT_HOST_PRIMITIVES_ABI;
++  readHostControl;
++  controlFailed = false;
++  disposed = false;
++  get paused() { return this.controlFailed || this.readHostControl().paused }
++  get agentInstructionsDisabled() { return this.readHostControl().agentInstructionsDisabled }
++  assertLive() {
++    if (this.disposed || this.lifetimeSignal.aborted) throw new Error(`agent "${this.id}" is disposed`)
++  }
++  assertControlBoundary() {
++    this.assertLive()
++    if (this.phase.kind === 'running') throw new Error(`agent "${this.id}" already has active work`)
++    if (this.controlFailed) throw new Error('Host control append failed; preserve the Session and restart for verified recovery')
++  }
++  writeHostControl(paused, agentInstructionsDisabled) {
++    const state = this.readHostControl()
++    if (state.paused === paused && state.agentInstructionsDisabled === agentInstructionsDisabled) return
++    // Latch before append: reentrant event/splice listeners and failed writes cannot start work.
++    this.controlFailed = true
++    this.session.append('mbot/host-control', { abi: 1, paused, agentInstructionsDisabled })
++    this.controlFailed = false;
++  }
++  pause() {
++    this.assertControlBoundary()
++    this.writeHostControl(true, this.agentInstructionsDisabled)
++    if (this.phase.kind === 'maintenance') this.phase.wakeRequested = false;
++  }
++  resume() {
++    this.assertControlBoundary()
++    this.writeHostControl(false, this.agentInstructionsDisabled)
++  }
++  wake() {
++    this.assertLive()
++    if (this.paused || !this.inbox.hasPending) return false
++    this.wakeDriver(this.phase.kind !== 'idle' && this.phase.abort.signal.aborted)
++    return true
++  }
++  disableAgentInstructions() {
++    this.assertControlBoundary()
++    if (this.agentInstructionsDisabled) return
++    const hasInstructions = (message) => message.source.kind === 'agent-instructions'
++    if ([...this.inbox.nextTurn, ...this.inbox.nextStep].some(hasInstructions)
++      || this.session.snapshotEvents().some(event =>
++        (event.type === 'user/message' && hasInstructions(event.data))
++        || (event.type === 'agent/inbox/spliced' && event.data.inserted.some(hasInstructions)))) {
++      throw new Error('Cannot exclude previously contributed agent-instructions; preserve history and use an uncontaminated Session')
++    }
++    this.writeHostControl(this.paused, true)
++  }
++
+@@ -549,0 +617 @@
++		this.readHostControl = projections.hostControl;
+@@ -573,0 +642 @@
++		this.assertLive();
+@@ -588,0 +658 @@
++		if (cause.kind === "disposed") this.disposed = true;
+@@ -598,0 +669 @@
++		this.assertLive();
+@@ -631 +702 @@
+-		if (this.lifetimeSignal.aborted) return;
++		if (this.disposed || this.lifetimeSignal.aborted || this.paused) return;
+@@ -1339,0 +1411 @@
++	hostControlProjectionHandle;
+@@ -1355,0 +1428 @@
++		this.hostControlProjectionHandle = await ctx.sessionProjections.register(mbotHostControlProjection);
+@@ -1500 +1573 @@
+-						machine.cancel({ kind: "disposed" }, { keepInbox: !ready });
++						machine.cancel({ kind: "disposed" }, { keepInbox: !ready || machine.paused });
+@@ -1545,0 +1619 @@
++				hostControl: this.hostControlProjectionHandle.readerFor(session),

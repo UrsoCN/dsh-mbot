@@ -18,7 +18,7 @@
 - **Wake（`runtime.wake(botId)` / `/mbot wake` / `botctl wake`）**：
   - 若存在未完成（`phase !== 'sleeping'`）的维护 journal，拒绝唤醒并要求先执行 `/mbot recover`。
   - 清除 `sleeping` 持久标记与内存阻断态，**严格沿用原 `mainSessionId`**（通过 `sessionController.resolveAgent` 解析已有 Agent，绝不新建替代 Session），刷新 context checkpoint 并返回当前 `head`、`knowledgeVersion` 与保留在原生 Inbox 中的 `queued` 数量。
-  - 当前 wake 恢复准入并保留排队输入，后续真实输入驱动原生队列继续执行；不合成唤醒消息。睡眠期间 Web 的原生 followup 会尝试回合并被闸门拒绝，输入留在原 Inbox；多域完整维护仍须接通原生暂停/唤醒生命周期，避免产生未审计的拒绝回合。
+  - 未打补丁的官方 SDK 中，wake 恢复准入并保留排队输入，后续真实输入驱动原生队列；睡眠 followup 仍可能产生闸门拒绝回合。本仓库的[显式 Host 原语补丁](host-primitives.md)经 SDK export/Agent ABI 核验后，sleep 原生暂停并 flush，重启按原 journal 重挂暂停，wake 在原生 maintenance fence 内完成全域验证、resume/flush 和屏障释放，再无追加消息驱动原 Inbox；PAUSED/活动 turn journal、取消或失败保留拒绝与现场。额外域仍 reserved，完整多域维护另行验收。
 - **冷恢复（`recoverSleepMaintenance`，集成于 `/mbot recover` / `coordinateRecovery`）**：
   - 当睡眠在 `dreaming` 或 `checkpointing` 阶段中断且原 Host 已退出（通过 `bootId` + PID 出生身份核验）时，获取维护屏障与 Bot 数据锁；
   - 检查已记录的 `dreamCommit` 是否可达（`dreamAlreadyCommitted`），普通 HEAD 前进不作为 Dreaming 已完成证明；**Git 提交已落地时绝不重复执行 Dreaming**，仅完成原生 Session flush 与 `restoreContext` 同步并清理维护 journal。
@@ -57,3 +57,5 @@
 2026-11-28 核对已安装 `@deepseek-ai/dsh-agent` / `dsh-agent-loop@0.2.2-rc.5` 源码及候选 `dsh-agent@0.2.3-alpha.2` 发布包：公开 `runMaintenance` 能从真正 idle 占用 Agent，期间新输入只进入原生 Inbox，并在维护结束后重放进程内的 wake 标记。该标记不持久化；冷 resume 只有原 Inbox，公开 API 尚无不插入新消息的独立 wake。`whenIdle()` 还会等待整个维护及随后唤起的回合，不能用它等待自己持有的长驻睡眠任务；publication 本身也持原生维护，附着回调不能嵌套占用。
 
 完整多域睡眠需要与上游接齐可交接的原生暂停和已有 Inbox 唤醒能力，或核验具备同等公开契约的后续版本。验收应覆盖：不生成新消息/重复 rpcId，不删除或改写排队消息；冷重启与 Runtime 替换保留原 Session；唤醒前全部域校验完成；取消/销毁能闭合维护而不死锁。不能调用私有 `wakeDriver`、修改原生 phase 或伪造空白用户消息绕过依赖。已有 warm `runMaintenance` 能力不能单独证明 cold wake 已实现。
+
+本仓库另提供固定 rc.5 官方 npm 来源/完整 hash 的[本地维护原语补丁与隔离安装验收](host-primitives.md)，实际扩展 Agent runtime/type/export 和非 ignorable Session schema catalog。它不是上游已发布能力，不升级旧契约/HMR 或 Bash 写者范围；部署仍须主代理审核，不修改真实 profile。
