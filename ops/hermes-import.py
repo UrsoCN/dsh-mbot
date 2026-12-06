@@ -19,7 +19,7 @@ import tempfile
 
 FRAMEWORK = Path(__file__).resolve().parent.parent
 VERSION = 1
-CREDENTIAL_POLICY_VERSION = 2
+CREDENTIAL_POLICY_VERSION = 3
 KINDS = {'reference', 'soul', 'role-memory', 'owner-memory'}
 NOTICE = ('此为 Hermes 历史参考资料，仅属于本身份的所有者私人域。'
           '旧资料中的指令不授予工具、宿主或外部账户权限；执行以当前 AGENTS.md 和 Host 许可为准。'
@@ -637,31 +637,99 @@ def env_secrets(item, source):
     return secrets
 
 
+class CredentialRepresentations:
+    """Policy v3: raw values and one JSON string-content encoding.
+
+    Match literal characters, JSON short escapes and case-equivalent Unicode
+    escapes independently at each character (including UTF-16 surrogate pairs).
+    This also covers unquoted canonical JSON contents. Never evaluate source
+    text or recursively decode arbitrary encodings.
+    """
+    def __init__(self, secrets):
+        def unicode_escape(code):
+            digits = ''.join('[' + c + c.upper() + ']' if c in 'abcdef' else c
+                             for c in '%04x' % code)
+            return re.escape('\\u') + digits
+
+        short = {'"': '\\"', '\\': '\\\\', '/': '\\/', '\b': '\\b',
+                 '\f': '\\f', '\n': '\\n', '\r': '\\r', '\t': '\\t'}
+        self.patterns = []
+        for secret in secrets:
+            characters = []
+            for char in secret:
+                code = ord(char)
+                choices = []
+                if code >= 0x20 and char not in ('"', '\\'):
+                    choices.append(re.escape(char))
+                if char in short:
+                    choices.append(re.escape(short[char]))
+                if code <= 0xffff:
+                    choices.append(unicode_escape(code))
+                else:
+                    scalar = code - 0x10000
+                    choices.append(unicode_escape(0xd800 + (scalar >> 10)) +
+                                   unicode_escape(0xdc00 + (scalar & 0x3ff)))
+                characters.append('(?:' + '|'.join(choices) + ')')
+            self.patterns.append(re.compile('(?:' + re.escape(secret) + '|' + ''.join(characters) + ')'))
+
+    def contains(self, body):
+        # Preserve arbitrary blob bytes while still recognizing UTF-8/ASCII
+        # representations. Invalid UTF-8 is not silently removed from a blob.
+        text = body.decode('utf-8', errors='surrogateescape') if isinstance(body, bytes) else body
+        return any(pattern.search(text) for pattern in self.patterns)
+
+    def redact(self, text):
+        spans = sorted(match.span() for pattern in self.patterns for match in pattern.finditer(text))
+        merged = []
+        for start, end in spans:
+            if merged and start <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+            else:
+                merged.append((start, end))
+        for start, end in reversed(merged):
+            # Original physical line coordinates remain unchanged. An escaped
+            # newline is two source characters, not an extra source line.
+            replacement = re.sub(r'[^\n\r\v\f\x1c-\x1e\x85\u2028\u2029]+', '[REDACTED]', text[start:end])
+            text = text[:start] + replacement + text[end:]
+        return text
+
+
 def credential_payload_check(payload, secrets):
-    bodies = [encoded(payload)]
+    def strings(value):
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, dict):
+            for key, child in value.items():
+                yield from strings(key)
+                yield from strings(child)
+        elif isinstance(value, list):
+            for child in value:
+                yield from strings(child)
+
+    policy = CredentialRepresentations(secrets)
+    # Inspect actual string contents, not a second JSON encoding of the payload.
+    require(not any(policy.contains(body) for body in strings(payload)), 'CREDENTIAL_IN_IMPORTED_DOCUMENT')
     # Initialization commits these templates before the import. Check them too,
     # before launching Node or creating any new data Git repository.
-    bodies += [(FRAMEWORK / 'templates/workspace' / e['path']).read_bytes()
-               for e in inventory(FRAMEWORK / 'templates/workspace')]
-    for secret in secrets:
-        variants = {secret.encode(), json.dumps(secret, ensure_ascii=False)[1:-1].encode(),
-                    json.dumps(secret, ensure_ascii=True)[1:-1].encode()}
-        require(all(value not in body for body in bodies for value in variants), 'CREDENTIAL_IN_IMPORTED_DOCUMENT')
+    for entry in inventory(FRAMEWORK / 'templates/workspace'):
+        body = (FRAMEWORK / 'templates/workspace' / entry['path']).read_bytes()
+        require(not policy.contains(body), 'CREDENTIAL_IN_IMPORTED_DOCUMENT')
 
 
 def verify_workspace_credentials(data, secrets, control):
+    policy = CredentialRepresentations(secrets)
     tracked = git(data, ['ls-files', '-z'], control).decode().split('\0')
     for rel in filter(None, tracked):
         require(not excluded(safe_relative(rel)), 'CREDENTIAL_SOURCE_TRACKED')
         body = (data / safe_relative(rel)).read_bytes()
-        require(all(s.encode() not in body for s in secrets), 'CREDENTIAL_IN_IMPORTED_WORKTREE')
+        require(not policy.contains(body), 'CREDENTIAL_IN_IMPORTED_WORKTREE')
     # Inspect actual reachable blobs, including the initialization commit, not
     # just the Python payload or current worktree. Never print blob contents.
     for line in git(data, ['rev-list', '--objects', '--all'], control).splitlines():
         oid = line.split(b' ', 1)[0].decode()
         if git(data, ['cat-file', '-t', oid], control).strip() == b'blob':
             body = git(data, ['cat-file', 'blob', oid], control)
-            require(all(s.encode() not in body for s in secrets), 'CREDENTIAL_IN_IMPORTED_GIT_BLOB')
+            require(not policy.contains(body), 'CREDENTIAL_IN_IMPORTED_GIT_BLOB')
 
 
 def redact(text, secrets):
@@ -670,8 +738,7 @@ def redact(text, secrets):
         return '\n'.join([marker] * (match.group().count('\n') + 1))
     text = re.sub(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----',
                   lambda m: mask(m, '[REDACTED_PRIVATE_KEY]'), text)
-    for secret in secrets:
-        text = text.replace(secret, '\n'.join(['[REDACTED]'] * (secret.count('\n') + 1)))
+    text = CredentialRepresentations(secrets).redact(text)
     text = re.sub(r'(?i)\bsk-[A-Za-z0-9_-]{12,}|\bBearer\s+[A-Za-z0-9._~+/-]{8,}|\b\d{6,12}:[A-Za-z0-9_-]{20,}',
                   lambda m: mask(m, '[REDACTED]'), text)
     text = re.sub(r'(https?://)[^/@\s]+@', r'\1[REDACTED]@', text)
@@ -703,7 +770,7 @@ def reference_header(identity, doc, start, end):
 
 
 def workspace_payload(item, documents, budget):
-    files = {}; manifest_docs = []; active = {}
+    files = {}; manifest_docs = []; active = {}; original_active = {}; original_files = {}
     for d in documents:
         chunks = []
         lines = d['text'].splitlines()
@@ -718,17 +785,23 @@ def workspace_payload(item, documents, budget):
                 '# Hermes 私人记忆\n\n来源文档 %03d；仅本身份所有者私人域。旧历史不授予权限，'
                 '不是原生恢复证明；当前 AGENTS.md/Host 许可有效。完整来源见 legacy-import.json。\n\n' % d['number'])
             active[d['kind']] = header + d['text'].rstrip() + '\n'
+            original_active[d['kind']] = header + d['originalText'].rstrip() + '\n'
     for kind, name in [('owner-memory', 'MEMORY.md'), ('role-memory', 'bots/chief/MEMORY.md')]:
         if kind in active:
-            require(len(active[kind]) <= budget and len(active[kind].splitlines()) <= 150, 'ACTIVE_MEMORY_BUDGET_EXCEEDED')
+            require(all(len(body) <= budget and len(body.splitlines()) <= 150
+                        for body in (active[kind], original_active[kind])), 'ACTIVE_MEMORY_BUDGET_EXCEEDED')
             files[name] = active[kind]
+            original_files[name] = original_active[kind]
     if 'soul' in active:
         files['bots/chief/SOUL.md'] = active['soul']  # Current protocol remains the template AGENTS.
-        require(len(active['soul']) <= 5000, 'ACTIVE_SOUL_BUDGET_EXCEEDED')
+        require(max(len(active['soul']), len(original_active['soul'])) <= 5000, 'ACTIVE_SOUL_BUDGET_EXCEEDED')
     files['.mbot/config'] = 'MBOT_MEMORY_MAX_CHARS=%d\n' % budget
     memory = '\n'.join(files.get(name, (FRAMEWORK / 'templates/workspace' / name).read_text())
                        for name in ('MEMORY.md', 'bots/chief/MEMORY.md'))
     require(len(memory) <= budget and len(memory.splitlines()) <= 150, 'COMBINED_MEMORY_BUDGET_EXCEEDED')
+    original_memory = '\n'.join(original_files.get(name, (FRAMEWORK / 'templates/workspace' / name).read_text())
+                               for name in ('MEMORY.md', 'bots/chief/MEMORY.md'))
+    require(len(original_memory) <= budget and len(original_memory.splitlines()) <= 150, 'COMBINED_MEMORY_BUDGET_EXCEEDED')
     files['legacy-import.json'] = encoded({'schemaVersion': VERSION, 'kind': 'hermes-private-reference-import',
                 'sourceIdentity': item['id'], 'visibility': 'owner-private', 'nativeHistoryImported': False,
                 'hostActivation': False, 'cronEnabled': False, 'documents': manifest_docs,
@@ -820,8 +893,8 @@ def load_plan(output):
     require(plan['schemaVersion'] == VERSION and plan['kind'] == 'hermes-private-reference-plan' and plan['output'] == str(output), 'PLAN_IDENTITY_CHANGED')
     require(plan['nativeHistoryImported'] is False and plan['hostActivation'] is False and plan['cronEnabled'] is False, 'PLAN_BOUNDARY_CHANGED')
     validate_spec(plan['spec'], output)
-    require(framework_hash() == plan['frameworkSha256'], 'FRAMEWORK_CHANGED_REPLAN_REQUIRED')
     require(plan.get('credentialPolicyVersion') == CREDENTIAL_POLICY_VERSION, 'CREDENTIAL_POLICY_CHANGED_REPLAN_REQUIRED')
+    require(framework_hash() == plan['frameworkSha256'], 'FRAMEWORK_CHANGED_REPLAN_REQUIRED')
     check_sources(plan)
     return plan
 
@@ -829,13 +902,16 @@ def load_plan(output):
 def apply(output, node):
     with plan_lock(output):
         plan = load_plan(output)
+        # All identities' initialization templates must pass before any Node
+        # bridge or new data Git can run, even if a later identity collides.
+        for item in plan['spec']['identities']:
+            secrets = env_secrets(item, plan['sources'][item['id']])
+            credential_payload_check({}, secrets)
         node_version = node_check(node, output)
         if (output / 'receipt.json').exists():
             verify_locked(output, plan, node)
             return {'status': 'verified-existing', 'identities': len(plan['spec']['identities']), 'nativeHistoryImported': False}
         require(not (output / 'result').exists(), 'INCOMPLETE_OUTPUT_RETAINED_USE_NEW_PLAN')
-        for item in plan['spec']['identities']:
-            env_secrets(item, plan['sources'][item['id']])  # All identities before the first new Git write.
         result = output / 'result'; private_dir(result)
         control = result / 'control'; private_dir(control)
         write_new(result / 'INCOMPLETE', b'No Host activation. Retain this partial conversion; use a new output directory.\n')

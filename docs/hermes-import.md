@@ -67,11 +67,13 @@ Git 归档不加载或复制源 config/hooks，不启用源 include、fsmonitor�
 
 原始 SQLite、Markdown 和历史 Git 对象可能继承旧敏感内容；它们仅保存在 Git 外 `0700/0600` 私有归档，不连接 remote、不打包、不进入模型上下文或输出日志。`.env` 和常见凭据文件本身仍只留在原备份。显式进入新数据 Git 的 Markdown 会使用源凭据文件中解析的值及常见 key/Bearer/私钥/URL 模式脱敏，绝不执行配置。凭据排除与收集共用同一文件规则：`.env*`、credentials/secrets/token/password/cookie/private-key、api-keys/keychain/keystore、config/auth/oauth、常见私钥与凭据配置均须安全解析或拒绝；命名的 Git 元数据文件同样检查，普通历史对象仍只作为私人归档。
 
-固定凭据策略为 `credentialPolicyVersion: 2`，随 plan 的完整框架 hash 冻结。支持 UTF-8 dotenv 的字面赋值、严格 JSON（拒绝重复键/非有限数字）、YAML 的缩进映射/序列、JSON flow 值、引号/普通标量和确定的 literal/folded block，以及完整 Base64 PEM 私钥文本（额外加密 header 等未支持格式拒绝）。YAML tag、alias、merge、复杂 flow/折行与其他未支持语法拒绝；未知格式（包括命中排除规则的代码文件）、非文本/控制字节、超过 4 MiB、格式错误、过深结构和不能安全处理的短/非字符串凭据均返回固定错误码，不静默跳过。空配置、空字符串、null/布尔配置不生成凭据。字符串 `"null"`/`"false"` 仍按真实字符串处理。秘密字段向嵌套映射/列表传播；独立凭据 store 的普通字段名也不能隐藏值。
+固定凭据策略为 `credentialPolicyVersion: 3`，随 plan 的完整框架 hash 冻结。来源解析继续支持 UTF-8 dotenv 的字面赋值、严格 JSON（拒绝重复键/非有限数字）、YAML 的缩进映射/序列、JSON flow 值、引号/普通标量和确定的 literal/folded block，以及完整 Base64 PEM 私钥文本（额外加密 header 等未支持格式拒绝）。YAML tag、alias、merge、复杂 flow/折行与其他未支持语法拒绝；未知格式（包括命中排除规则的代码文件）、非文本/控制字节、超过 4 MiB、格式错误、过深结构和不能安全处理的短/非字符串凭据均返回固定错误码，不静默跳过。空配置、空字符串、null/布尔配置不生成凭据。字符串 `"null"`/`"false"` 仍按真实字符串处理。秘密字段向嵌套映射/列表传播；独立凭据 store 的普通字段名也不能隐藏值。
 
-`plan` 在创建输出前检查每个凭据来源，`apply` 在任何新数据 Git 创建前重新检查全部身份；每份 payload 和初始化模板都在 Node 初始化/提交前检查。源文件通过 no-follow 打开，并核对读前/读后身份、大小和固定源 SHA。`verify` 按同一冻结规则重推文档并检查实际工作树和全部可达 Git blob，包含初始化提交。规则/工具变化需要新目录重新计划，不能改旧 receipt hash 或用新核心重封旧证明。旧 wikilink 转为普通文本，源指令明确标为参考。私有归档不能作为公开发布材料。
+v3 的表示匹配由同一个实现用于文档脱敏、Git 前 payload/模板检查、实际工作树和全部可达 Git blob 检查：包括原始值，以及一层 JSON 字符串内容表示（有无外部引号均匹配）。每个字符允许 JSON 原字面字符、标准短转义、`\uXXXX` 大小写等价十六进制与混合转义；补充平面字符支持 UTF-16 surrogate pair，斜杠支持 `\/`。匹配只生成固定的字符模式，不执行资料、配置或脚本，不递归解码或承诺 Base64/URL/任意多层编码覆盖；PEM 正文仍由既有来源收集规则处理。脱敏合并重叠的命中范围，并保留原物理行边界；转义的 `\n` 不增加原行数。原 SHA、原文归档和评测对原行的核验继续保留。
 
-根 MEMORY 与 Chief MEMORY 同时检查合并的 150 行/配置字符预算，SOUL 5000 字符，wiki 按 180 行分片并执行当前 lint。超预算拒绝，保留全量私有来源；不截断事实或暗中增大运行预算。退出信息只含状态、数量和固定错误码，不转发 Git/SQLite/Node stderr 或私有正文。
+`plan` 在创建输出前检查每个凭据来源，`apply` 在任何 Node 调用/新数据 Git 创建前重新检查全部身份的初始化模板（包括后续身份的碰撞）；每份 payload 还在 Node 初始化/提交前检查实际字符串内容与字段名，不通过再次 JSON 编码整体来替代正文检查。源文件通过 no-follow 打开，并核对读前/读后身份、大小和固定源 SHA。`verify` 按同一冻结规则重推文档并检查实际工作树和全部可达 Git blob，包含初始化提交与已从工作树删除的历史 blob。v1/v2 plan 在框架 hash 检查前返回 `CREDENTIAL_POLICY_CHANGED_REPLAN_REQUIRED`；需要新目录重新计划，不能改旧 receipt hash 或用新核心重封旧证明。旧 wikilink 转为普通文本，源指令明确标为参考。私有归档不能作为公开发布材料。
+
+根 MEMORY 与 Chief MEMORY 同时检查合并的 150 行/配置字符预算，SOUL 5000 字符，wiki 按 180 行分片并执行当前 lint。主动资料同时按带来源 header 的原文和脱敏后正文检查，转义表示的脱敏不能隐藏原文超预算。超预算拒绝，保留全量私有来源；不截断事实或暗中增大运行预算。退出信息只含状态、数量和固定错误码，不转发 Git/SQLite/Node stderr 或私有正文。
 
 ## 私有评测
 
@@ -143,3 +145,15 @@ Repair 输入绑定 `RUN-8ffff9ef / polaris-migration / QA-487600cc`，基准 HE
 实现提交 `12911578cb65b1c093e294f55e2d1593e75b2656`；源码冻结框架 SHA256 `db4b48cfd267596e6353587ee8d1a3d515c702cd5c0a7a219725de227aa5b8d1`，包内冻结框架 SHA256 `f612edeb8d3d2e2366d774b8957d65c55cb8cb13a6078ac52a635d65490bbebd`。增强扫描报告文件 SHA256 `f6bb4f540e5c6dfbfaaabbaad9a17ab0d5de9a8b90063d430217efbf01925cfc`；原 v3 来源复验报告文件 SHA256 `4f564d5c923cefeca301f4e388a87a2e87af3595c8c6dcbece47cb5366996cb6`。本地证据目录 `/tmp/polaris-repair-8ffff9ef`，远端最终框架独立保留在 `/tmp/mbot-hermes-migration-20261207-repair-8ffff9ef-v4-final/framework`；原 v3 与首次拒绝的 v4 均保留，最终新 plan 也在创建转换目录前拒绝。原压缩包三份 SHA、源清单、两份 SQLite 全表内容、六个旧 Git 与私有输出/60 案例已用原框架只读复验，属于来源证据，不能据此解除新凭据规则的部署阻塞。
 
 所有需要串行的验证通过共享 `validation.lock`。未修改真实 profile/服务，未执行模型、Host 激活、IM/cron、tag/推送/发布；未重复完整业务 `npm test`，由 Integration 候选执行。后续由 Supervisor 对最终修复提交独立 re-QA，再按上述剩余顺序处理真实转换拒绝项。
+
+## JSON 转义凭据修复与当前证据边界（2026-12-07）
+
+本次 Repair manifest 绑定 `RUN-c1bce19f / polaris-migration / QA-bf12863c`，目标 HEAD `83cb9ba8fbdb646d9eabfe326a1685fa45819bbe`。权威 QA 的源码及逐文件字节核对包探针确认：原 credentials.json collector 缺口已经修复，但带引号/反斜杠的值以 JSON 字符串 literal 留在 SOUL/wiki，apply 与 verify 均误报成功。本次只修该表示缺陷，保留原 collector 和全部来源/锁/原生日志/Git/恢复拒绝边界。
+
+当前固定表示策略升为 v3，脱敏、真实 payload 字符串、全身份初始化模板、实际工作树和可达 blob 使用同一匹配实现。支持上述 raw/单层 JSON/Unicode 等价表示在提交前脱敏或明确拒绝；不依靠最后 verify 才发现已经进入 Git 的凭据。旧 v1/v2 plan 不由新工具解释为完成，须新目录重计划，旧 plan/receipt/输出不改写。主动资料原文预算与原行/SHA 继续检查，不能用转义文本脱敏后的短掩码掩盖原文预算。
+
+设备只读复验本轮未完成：一次 `BatchMode/ConnectTimeout=8` SSH 在 banner 交换阶段超时（退出 255），没有执行新的远端读取或转换。已从主仓库私有 inventory 与原 RUN 日志定位旧 v3；最新旧来源 proof `/tmp/polaris-repair-8ffff9ef/old-v3-provenance-proof.json` 文件 SHA 为 `4f564d5c923cefeca301f4e388a87a2e87af3595c8c6dcbece47cb5366996cb6`，旧增强扫描 proof `/tmp/polaris-repair-8ffff9ef/credential-scan-proof-final.json` 文件 SHA 为 `f6bb4f540e5c6dfbfaaabbaad9a17ab0d5de9a8b90063d430217efbf01925cfc`，仍是原阶段证据，未当作 v3 凭据表示策略的新复验。
+
+u 的 7 个未知格式及 1 个 YAML、yuan 的 8 个未知格式及 1 个 YAML 继续阻塞。真实格式由下一 `polaris-format` 任务处理；本修复未豁免，未创建新的真实转换目录、改写旧 v3/v4/备份或 live profile/service，也未宣称可部署。格式全通过后才可按上一节的完整新目录转换与来源/SQLite/Git/权限/60 案例验收计划推进，原文匹配仍不等于实际模型评测。
+
+本地验收证据保存在 `/tmp/polaris-escaped-repair-c1bce19f-rhuj8ju9`；源码与包分别执行完整迁移回归、原 QA collector/escaped 两个未经修改的独立探针，并用独立 JSON decoder 检查 canonical/all-Unicode/uppercase/mixed literal 的实际可达 blob。新增回归覆盖 quoted/backslash/Unicode/补充平面字符、原 SHA/原行与原文预算、后续身份模板碰撞的 Node 前拒绝、实际 payload 内容、已删除但可达的历史 escaped blob、旧策略 plan 拒绝和旧 receipt 不变。完整 `npm test` 与独立 re-QA 仍由 Integration/Supervisor 对实际候选执行。

@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -70,8 +71,8 @@ class MigrationTests(unittest.TestCase):
         env = migration.controlled_env(self.base)
         return subprocess.check_output(['git', '-c', 'core.hooksPath=/dev/null', '-C', str(repo), *args], env=env, input=input, stderr=subprocess.DEVNULL)
 
-    def cli(self, action, ok=True, output=None, node=NODE):
-        args = ['python3', str(ROOT / 'ops/hermes-import.py'), action, '--output', str(output or self.output)]
+    def cli(self, action, ok=True, output=None, node=NODE, framework=ROOT):
+        args = ['python3', str(framework / 'ops/hermes-import.py'), action, '--output', str(output or self.output)]
         if action == 'plan': args += ['--spec', str(self.spec_path)]
         else: args += ['--node', node]
         r = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -413,6 +414,169 @@ class MigrationTests(unittest.TestCase):
                 migration.apply(self.output, NODE)
             node.assert_not_called()
         self.assertFalse((self.output / 'result/bots/alpha/.git').exists())
+
+    @staticmethod
+    def json_representations(value):
+        # Independently produce JSON-equivalent spellings, rather than use the
+        # importer's matcher as the test oracle. Uppercase hex, escaped slash,
+        # mixed ASCII/Unicode and supplementary-plane surrogate pairs all decode.
+        utf16 = value.encode('utf-16-be')
+        unicode_body = ''.join('\\u' + utf16[n:n + 2].hex().upper() for n in range(0, len(utf16), 2))
+        mixed = ''.join(json.dumps(char, ensure_ascii=True)[1:-1] if n % 2 else
+                        ''.join('\\u' + char.encode('utf-16-be')[i:i + 2].hex().upper()
+                                for i in range(0, len(char.encode('utf-16-be')), 2))
+                        for n, char in enumerate(value)).replace('/', '\\/')
+        quoted = [json.dumps(value, ensure_ascii=False), json.dumps(value, ensure_ascii=True),
+                  '"' + unicode_body + '"', '"' + mixed + '"']
+        assert all(json.loads(literal) == value for literal in quoted)
+        return [value, *quoted, json.dumps(value, ensure_ascii=True)[1:-1]]
+
+    def assert_no_recoverable_credentials(self, data, values):
+        bodies = [(data / rel).read_bytes() for rel in
+                  filter(None, self.git(data, 'ls-files', '-z').decode().split('\0'))]
+        for line in self.git(data, 'rev-list', '--objects', '--all').splitlines():
+            oid = line.split(b' ', 1)[0].decode()
+            if self.git(data, 'cat-file', '-t', oid).strip() == b'blob':
+                bodies.append(self.git(data, 'cat-file', 'blob', oid))
+        for body in bodies:
+            text = body.decode('utf-8')
+            for value in values:
+                for spelling in self.json_representations(value):
+                    self.assertNotIn(spelling, text)
+            for match in re.finditer(r'"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"', text):
+                decoded = json.loads(match.group())
+                for value in values:
+                    self.assertNotIn(value, decoded)
+
+    def test_cli_quoted_backslash_unicode_literals_are_redacted_before_git(self):
+        profile = Path(self.spec['identities'][0]['profile'])
+        values = ['offline-QA-opaque-quote"-slash\\-9876543210',
+                  'offline-fixture-雪/😀-quote"-slash\\-0123456789',
+                  'offline-fixture-line\nsecond\tpart-0123456789']
+        (profile / 'credentials.json').write_text(json.dumps({'values': values}))
+        original = '# Identity\n' + '\n'.join('Historical literal: ' + literal
+                    for value in values for literal in self.json_representations(value)) + '\n'
+        (profile / 'SOUL.md').write_text(original)
+        before = {label: migration.inventory(Path(self.spec['identities'][0][label])) for label in ('profile', 'workspace')}
+        self.build()
+        data = self.output / 'result/bots/alpha'
+        self.assert_no_recoverable_credentials(data, values)
+        archive = self.output / 'result/archives/alpha'
+        self.assertEqual((archive / 'originals/profile/SOUL.md').read_text(), original)
+        report = migration.sealed_read(archive / 'manifest.json')
+        soul = next(d for d in json.loads((data / 'legacy-import.json').read_text())['documents'] if d['kind'] == 'soul')
+        self.assertTrue(soul['redacted'])
+        self.assertEqual(soul['sourceSha256'], migration.hash_file(profile / 'SOUL.md'))
+        self.assertEqual(soul['chunks'][0]['sourceEndLine'], len(original.splitlines()))
+        self.assertEqual(len((data / 'wiki/legacy-hermes/doc-001-000.md').read_text().splitlines()) - 6,
+                         len(original.splitlines()))
+        self.assertIsNone(next(e for e in report['sources'] if e['path'] == 'credentials.json')['archive'])
+        for label in before:
+            self.assertEqual(before[label], migration.inventory(Path(self.spec['identities'][0][label])))
+        inventory = migration.inventory(self.output)
+        self.cli('verify'); self.cli('apply')
+        self.assertEqual(inventory, migration.inventory(self.output))
+        self.assert_no_recoverable_credentials(data, values)
+
+    def copy_framework(self, name):
+        framework = self.base / name
+        for directory in ('core', 'templates'):
+            shutil.copytree(ROOT / directory, framework / directory)
+        (framework / 'ops').mkdir()
+        for name in ('hermes-import.py', 'hermes-workspace.mjs'):
+            shutil.copy2(ROOT / 'ops' / name, framework / 'ops' / name)
+        return framework
+
+    def test_cli_escaped_template_collisions_refuse_all_identities_before_node(self):
+        # Use only disposable framework copies; never modify source/package
+        # templates. The second identity collision must precede the first Git.
+        value = 'offline-template-雪/😀-quote"-slash\\-0123456789'
+        profile = Path(self.spec['identities'][1]['profile'])
+        (profile / 'credentials.json').write_text(json.dumps({'api_key': value}))
+        for n, literal in enumerate(self.json_representations(value)[1:]):
+            with self.subTest(representation=n):
+                framework = self.copy_framework('template-framework-%d' % n)
+                template = framework / 'templates/workspace/AGENTS.md'
+                template.write_text(template.read_text() + '\nHistorical literal: ' + literal + '\n')
+                output = self.base / ('template-output-%d' % n)
+                self.cli('plan', output=output, framework=framework)
+                marker = self.base / ('node-called-%d' % n)
+                node = self.base / ('node-probe-%d' % n)
+                node.write_text('#!/bin/sh\ntouch ' + str(marker) + '\necho v24.9.0\n')
+                node.chmod(0o700)
+                self.assertEqual(self.cli('apply', ok=False, output=output, framework=framework, node=str(node))['code'],
+                                 'CREDENTIAL_IN_IMPORTED_DOCUMENT')
+                self.assertFalse(marker.exists())
+                self.assertFalse((output / 'result').exists())
+                self.assertFalse((output / 'receipt.json').exists())
+
+    def test_escaped_actual_payload_contents_refuse_before_node_bridge(self):
+        from unittest.mock import patch
+        value = 'offline-payload-雪/😀-quote"-slash\\-0123456789'
+        profile = Path(self.spec['identities'][0]['profile'])
+        (profile / 'credentials.json').write_text(json.dumps({'api_key': value}))
+        for n, literal in enumerate(self.json_representations(value)[1:]):
+            with self.subTest(representation=n):
+                output = self.base / ('payload-output-%d' % n)
+                self.cli('plan', output=output)
+                with patch.object(migration, 'workspace_payload', return_value={'files': {'MEMORY.md': literal}}), \
+                        patch.object(migration, 'node_workspace') as node:
+                    with self.assertRaisesRegex(migration.Refused, '^CREDENTIAL_IN_IMPORTED_DOCUMENT$'):
+                        migration.apply(output, NODE)
+                    node.assert_not_called()
+                self.assertFalse((output / 'result/bots/alpha/.git').exists())
+                self.assertFalse((output / 'receipt.json').exists())
+
+    def test_cli_and_blob_checks_refuse_deleted_escaped_credentials_without_resealing(self):
+        value = 'offline-history-雪/😀-quote"-slash\\-0123456789'
+        profile = Path(self.spec['identities'][0]['profile'])
+        (profile / 'credentials.json').write_text(json.dumps({'api_key': value}))
+        self.build()
+        data = self.output / 'result/bots/alpha'; control = self.output / 'result/control'
+        receipt = (self.output / 'receipt.json').read_bytes()
+        for n, literal in enumerate(self.json_representations(value)[1:]):
+            with self.subTest(representation=n):
+                leak = data / 'temporary-escaped-leak.md'; leak.write_text(literal)
+                self.git(data, 'add', '--', leak.name); self.git(data, 'commit', '-qm', 'fixture: injected escaped literal')
+                with self.assertRaisesRegex(migration.Refused, '^CREDENTIAL_IN_IMPORTED_WORKTREE$'):
+                    migration.verify_workspace_credentials(data, [value], control)
+                self.git(data, 'rm', '-q', '--', leak.name); self.git(data, 'commit', '-qm', 'fixture: removed escaped literal')
+                before = migration.inventory(self.output)
+                with self.assertRaisesRegex(migration.Refused, '^CREDENTIAL_IN_IMPORTED_GIT_BLOB$'):
+                    migration.verify_workspace_credentials(data, [value], control)
+                # Public verify additionally refuses the changed immutable output
+                # before scanning; no old receipt is edited to bypass that check.
+                self.assertEqual(self.cli('verify', ok=False)['code'], 'OUTPUT_CHANGED')
+                self.assertEqual(before, migration.inventory(self.output))
+                self.assertEqual(receipt, (self.output / 'receipt.json').read_bytes())
+
+    def test_cli_v2_plan_requires_replan_and_keeps_old_output(self):
+        old = self.copy_framework('old-policy-framework')
+        tool = old / 'ops/hermes-import.py'
+        tool.write_text(tool.read_text().replace('CREDENTIAL_POLICY_VERSION = 3', 'CREDENTIAL_POLICY_VERSION = 2'))
+        self.cli('plan', framework=old); self.cli('apply', framework=old)
+        before = migration.inventory(self.output)
+        for action in ('apply', 'verify'):
+            self.assertEqual(self.cli(action, ok=False)['code'], 'CREDENTIAL_POLICY_CHANGED_REPLAN_REQUIRED')
+        self.assertEqual(before, migration.inventory(self.output))
+
+    def test_cli_escaped_redaction_cannot_hide_original_active_budget(self):
+        value = 'offline-budget-雪/😀-quote"-slash\\-0123456789'
+        profile = Path(self.spec['identities'][0]['profile'])
+        (profile / 'credentials.json').write_text(json.dumps({'api_key': value}))
+        body = '# Identity\n' + (self.json_representations(value)[3] + '\n') * 30
+        self.assertGreater(len(body), 5000)
+        self.assertLess(len(migration.redact(body, [value])), 3000)
+        for n, kind in enumerate(('soul', 'role-memory', 'owner-memory')):
+            with self.subTest(kind=kind):
+                (profile / 'SOUL.md').write_text(body)
+                self.spec['identities'][0]['documents'][1]['kind'] = kind; self.save_spec()
+                output = self.base / ('budget-output-%d' % n)
+                self.cli('plan', output=output)
+                expected = 'ACTIVE_SOUL_BUDGET_EXCEEDED' if kind == 'soul' else 'ACTIVE_MEMORY_BUDGET_EXCEEDED'
+                self.assertEqual(self.cli('apply', ok=False, output=output)['code'], expected)
+                self.assertFalse((output / 'result/bots/alpha/.git').exists())
+                self.assertFalse((output / 'receipt.json').exists())
 
 
 
