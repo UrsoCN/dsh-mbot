@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, readFile, writeFile, access, unlink } from 'node:fs/pro
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
+import { openNativeRead } from '../plugin/dsh-adapter/storage.js'
 
 const repo = fileURLToPath(new URL('../', import.meta.url))
 const root = await mkdtemp('/tmp/mbot-gui-config.')
@@ -357,7 +358,25 @@ try {
   assert.deepEqual(browserErrors.errors, [], 'Uncaught browser errors fail the installed UI acceptance')
   assert.equal(await git(a, 'status', '--porcelain'), '')
   assert.equal(await git(b, 'rev-parse', 'HEAD'), headB, 'Unloading must retain B data/history')
-  await writeFile(join(root, 'acceptance.json'), JSON.stringify({ botA, botB, mainA, mainB, savedHead, requests: await requests(), audits, passed: true }, null, 2))
+  // End the browser and Host before parsing cold native storage with the official
+  // read handle. The in-process event observer alone cannot prove log validity.
+  await browser('close'); opened = false
+  server.child.kill('SIGINT'); await server.child.finished; hostLogs.push(server.child.output); server = null
+  const nativeLogs = []
+  for (const sessionId of [mainA, mainB]) {
+    const reader = await openNativeRead(sessionId, { sessionRoot: join(env.DSH_HOME, 'sessions'), signal: AbortSignal.timeout(10000) })
+    try {
+      const log = reader.log
+      const bySeq = new Map(log.events.map(event => [event.seq, event]))
+      for (const row of observed.filter(row => row.sessionId === sessionId)) assert.deepEqual(bySeq.get(row.event.seq), row.event)
+      for (const audit of audits.filter(audit => audit.sessionId === sessionId)) {
+        assert.ok(log.events.some(event => event.type === 'plugin:mbot/runtime-turn' && event.data.head === audit.head && event.data.phase === 'committed'))
+      }
+      await writeFile(join(root, `${sessionId}.native.json`), JSON.stringify(log, null, 2))
+      nativeLogs.push({ sessionId, events: log.events.length, replacements: log.events.filter(event => event.surfaceOp?.op === 'replace').length })
+    } finally { await reader.close() }
+  }
+  await writeFile(join(root, 'acceptance.json'), JSON.stringify({ botA, botB, mainA, mainB, savedHead, requests: await requests(), audits, nativeLogs, passed: true }, null, 2))
   console.log('GUI PASS: wire-v2/config-v1 installed create/open/edit/save/reset/invalid/stale-two-window/draft-retention/env-source/reconnect/A-B/restart/runtime-native-CAS/model-native-CAS/credential-mask/five-audited-conversations/toggle/uninstall')
 } catch (error) {
   if (opened) {

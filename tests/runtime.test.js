@@ -4837,6 +4837,25 @@ test('different Runtime module adopts the same Agent, refreshes driver code and 
   assert.equal(ctx.agents.list().length, 1)
 })
 
+test('a shared gate without the native request hook marker refuses adoption and retains its Inbox', { timeout: 30000 }, async t => {
+  const { ctx, agent, owner, requests } = await app(t, () => response('before request hook check'), { main: true })
+  agent.followup(message('original completed turn')); await settle(ctx, agent)
+  await owner.dispose()
+  const cell = runtimeCells.get(agent), driver = cell.driver
+  delete cell.hasRequestGate
+  const replacement = ctx.plugin(await replacementRuntime())
+  await assert.rejects(Promise.resolve(replacement), /restart the Host/u)
+  await replacement.dispose()
+  assert.equal(runtimeCells.get(agent), cell)
+  assert.equal(cell.driver, driver)
+  assert.equal(cell.hasRequestGate, undefined)
+  assert.equal(cell.state, undefined)
+  const parked = message('Retain input for a Host restart.')
+  agent.followup(parked); await agent.whenIdle()
+  assert.deepEqual(agent.inbox.nextTurn, [parked])
+  assert.equal(requests.length, 1)
+})
+
 test('a closed shared ABI 1 gate refuses in-place adoption and retains its closed gate and native Inbox', { timeout: 30000 }, async t => {
   const { ctx, bot, handle, owner, requests } = await app(t, options => response(options.purpose === summaryPurpose
     ? '{"items":[]}' : 'reference report '.repeat(1500)), { compaction: true })
