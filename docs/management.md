@@ -141,3 +141,8 @@ GUI 夹具在 Host 启动前逐文件比较安装后的 core/plugin/bin/lib/temp
 上表专项、完整回归与四安装均无需重试，原失败/中断日志保留；所有 native、安装操作使用共享锁串行执行。已直接核对实际 DSH 0.2.2-rc.5 的 ConfigEditor `configuration()/edit()`：锁内重新读取当前/继承配置、校验 entry 身份并走官方 reconciliation；原生 `agent/request` 的公开契约位于 `step/start` 之后，系统 replacement 在已打开 step 内记录。对应 SDK 源文件 hash 及日志/GUI/原生冷日志 hash 保存在机器可读证据中。
 
 最终模块记录只增加验证事实，产品字节继续保持上述 hash；最终提交的全包文件与工作树字节核验记录保存在 `/tmp/mbot-p2-gui-b9bc-final-package.json`，绑定其中的确切最终 HEAD 和 tarball hash。此续接未进行真实 API 评测或 R5，Bash SDK 缺口与扫描器清理继续暂缓；没有修改生产 profile/service、放宽恢复条件、改其他 worktree、创建 tag、推送或发布。交付 root 独立 QA，Worker 的通过记录不代替 QA 结论。
+
+
+## 当前 journal 合流复验（2026-12-07）
+
+原 P2 source `ee86bccceed014331fe5a71836c68a991e37cd81` 的独立 QA 首轮因缺少 agent-browser 执行环境中止，原 FAILED 报告保留。本次以已交付统一 journal 的固定 Action 输入 `04afba79e6110afb8761512a1e292f79602a4117` 合流，逐块保留 `interruptedMaintenancePublication` 与孤立 Git writer 退出检测；没有选择整文件覆盖、丢弃检查或改变生产扫描器。合流阶段 `bcf0cff3018921451b6ccab79a625835712a30c5` 的类型、语法与完整 npm test 已实际通过，日志 `/tmp/mbot-p2-current-RUN-dbb6eddb-full.log`。新产品包含当前 journal，原 GUI hash 仅为历史证据；安装包真实 Chromium 与四类安装须对本次确切 source 重新独立 QA。未改生产 profile/service，未发送外部消息或发布。
