@@ -111,3 +111,5 @@ IssueQ 修复先核对分配 worktree 的 HEAD 为清单目标 `d13119860b41474d
 逐一核对上述六个失败及 `/tmp/mbot-runtime-tests.BA7pu8/native-sessions-*/*/*/session.v4.jsonl`：来源复用、v5→v6、空摘要和 failed-commit/commit/settlement 三个恢复场景的原生 `compaction/end` 都成功；随后 `step/start` 后的 `agent/request` 提前检查 surface，此时尚未登记本轮摘要证明，错误结束为 `Domain history contains an unaudited or foreign summary`。单独压力场景的 `308 >= 308` 是原生严格 shrink 拒绝，不能当成这六项的原因，也未修改其检查或夹具。
 
 请求闸门现在先调用既有 `verifyManagedCompactions`，完整封存本轮闭合原生括号并重新核验 source/Git authority，再进行 reconciliation 与域 surface 检查；最终 LLM 边界仍重复验证。系统替换继续延后至已打开 step 的 `agent/request`，不恢复非法 pre-step 写法，不放宽 reader、来源、敏感身份、scope、预算或摘要 shrink。真实原生来源复用测试额外验证下游 `agent/request` 已取得闭合摘要证明。本阶段类型/语法/diff 通过，专项、GUI 冷日志复验、完整回归与四安装待下列最终记录补齐。
+
+GUI 夹具在 Host 启动前逐文件比较安装后的 core/plugin/bin/lib/templates、package/patch 与本 worktree 字节，保存 `package-evidence.json` 的逐文件 SHA-256、完整产品清单 hash、tarball hash 与实际模型 fixture hash；最终 `acceptance.json` 绑定同一产品/tarball hash。该检查不依赖源码链接或仅凭文件名猜测安装版本，失败保留产物并停止验收。

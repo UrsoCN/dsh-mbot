@@ -1,6 +1,7 @@
 // Installed-tarball acceptance with agent-browser, isolated DSH data and no model key.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, writeFile, access, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -111,6 +112,22 @@ const hostLogs = []
 try {
   const [packed] = JSON.parse(await run('npm', ['pack', repo, '--json', '--ignore-scripts', '--pack-destination', root, '--cache', join(root, 'npm-cache')]))
   await run('dsh', ['plugin', '--profile', 'web', 'add', join(root, packed.filename), '--store-dir', join(root, 'pnpm-store'), '--ignore-scripts'])
+  const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+  const productFiles = packed.files.map(file => file.path).filter(path => /^(?:core|plugin|bin|lib|templates)\//u.test(path)
+    || ['package.json', 'cordis.patch.yml'].includes(path)).sort()
+  const installedRoot = join(env.DSH_HOME, 'profiles/web/node_modules/dsh-mbot')
+  const files = []
+  for (const path of productFiles) {
+    const source = await readFile(join(repo, path)), installed = await readFile(join(installedRoot, path))
+    assert.deepEqual(installed, source, `Installed GUI product bytes differ: ${path}`)
+    files.push({ path, sha256: sha256(installed) })
+  }
+  const packageEvidence = { sourceCommit: (await run('git', ['-C', repo, 'rev-parse', 'HEAD'])).trim(),
+    tarball: packed.filename, tarballSha256: sha256(await readFile(join(root, packed.filename))),
+    productSha256: sha256(JSON.stringify(files)), files,
+    fixtureSha256: sha256(await readFile(join(repo, 'tests/gui-config-fixture.mjs'))),
+    guiHarnessSha256: sha256(await readFile(join(repo, 'tests/gui-config.mjs'))) }
+  await writeFile(join(root, 'package-evidence.json'), JSON.stringify(packageEvidence, null, 2))
   await mkdir(join(root, 'documents'))
   const events = join(root, 'events.jsonl')
   await writeFile(join(env.DSH_HOME, 'profiles/web/cordis.patch.yml'), `- id: workspace-controller\n  config:\n    documentsDirectory: ${join(root, 'documents')}\n- id: agent-default-model\n  config:\n    provider: mbot-config-one\n    model: first\n- insert:\n    - id: mbot-config-fixture\n      name: ${join(repo, 'tests/gui-config-fixture.mjs')}\n`)
@@ -379,7 +396,8 @@ try {
       nativeLogs.push({ sessionId, events: log.events.length, replacements: log.events.filter(event => event.surfaceOp?.op === 'replace').length })
     } finally { await reader.close() }
   }
-  await writeFile(join(root, 'acceptance.json'), JSON.stringify({ botA, botB, mainA, mainB, savedHead, requests: await requests(), audits, nativeLogs, passed: true }, null, 2))
+  await writeFile(join(root, 'acceptance.json'), JSON.stringify({ botA, botB, mainA, mainB, savedHead, requests: await requests(), audits, nativeLogs,
+    productSha256: packageEvidence.productSha256, tarballSha256: packageEvidence.tarballSha256, passed: true }, null, 2))
   console.log('GUI PASS: wire-v2/config-v1 installed create/open/edit/save/reset/invalid/stale-two-window/draft-retention/env-source/reconnect/A-B/restart/runtime-native-CAS/model-native-CAS/credential-mask/five-audited-conversations/toggle/uninstall')
 } catch (error) {
   if (opened) {
