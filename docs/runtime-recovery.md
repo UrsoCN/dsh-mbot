@@ -88,3 +88,13 @@ Runtime 的前台 turn 保存 runtimeOwnership v1：foreground-only、workerDept
 浏览器使用实际 tarball：主 Session 提交失败后 /mbot recover；模型正在运行时 SIGKILL Host，重启后 DSH 原生 closers 与 botctl recover 结算，receipt 查回同一请求的失败结果，PAUSED 保留，显式 resume 后新对话成功。完整回归与安装证据见 RELEASE_NOTE。
 
 只读旧契约的 cold Host recover 与独立 migrate-readonly 共用原生/核心工具/Git 证明；独立工具只读原生日志，保留运行中旧 Host 的内存状态，需加载新 Runtime 后继续业务。
+
+### `/proc` 拒绝证据与联合验收
+
+扫描器对新启动且环境不可读的同 UID 进程继续拒绝；诊断附带扫描时捕获的 `pid/start/boot_id`。生产恢复不自动重试。测试辅助模块 `tests/recovery-proc.mjs` 只在原 boot 中准确 PID 已消失，或相同出生身份已成为 kernel zombie 时重新调用公开 `mbot.recoverTurn`。PID 已复用、boot 变化、出生身份缺失、持续存活或读取状态未知均不能作为退出证明。
+
+每次拒绝在工作树外 `/tmp/mbot-proc-refusal.*` 的 0700 目录保存 0600 `evidence.jsonl` 并 fsync。记录调用前、拒绝后、退出后 Git HEAD/index/diff、Git 与锁 inode、全部工作树文件（含 dirty/untracked/ignored 字节、权限和链接目标）及 journal 的指纹；三处现场必须一致。原始数据内容、环境和 permit 不写入此记录。单纯相同 `git status` 不够：同一脏文件和 ignored 文件的字节变化也禁止重试。只替换测试夹具不能证明原现场恢复。
+
+2026-12-07，Node 24.9.0 `/proc` 专项 10/10（`/tmp/mbot-recovery-proc-scope.log`）通过：真实 Linux `PR_SET_DUMPABLE=0` 的不可读活进程拒绝，准确退出及 kernel zombie 后公开恢复单次提交，dirty/untracked/ignored/journal 字节变化不重试，缺失/错误出生身份和错误 boot 拒绝。包含 cancelled commit 与 captured legacy header 原有回归；测试使用真实原生 Agent/持久 Session、Git 与隔离数据。恢复测试的许可子进程清理等待退出，不把 `kill()` 返回当作静止证明。
+
+独立联合验收入口为 `npm run test:recovery-combined`；脚本按 Git common directory 取得 `.issueq/validation.lock`（可用 `MBOT_VALIDATION_LOCK` 显式指定），串行运行恢复、Actor/代理、两 Host IPC、并发配置、Inbox 与真实进程重启专项，再运行 `tests/recovery-entities.mjs` 的实际 rc.5 Web Controller 隔离安装夹具。无需浏览器、真实 DSH profile、凭据或外部消息。该联合入口及完整回归的最终结算记录见下文，未通过时保留日志并报告失败。

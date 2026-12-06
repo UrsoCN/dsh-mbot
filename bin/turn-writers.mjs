@@ -121,7 +121,9 @@ try {
       }
       if (await start(Number(name)) !== birth) continue
       // A newly launched inaccessible process could still hold the permit.
-      throw new Error(`Cannot inspect possible writer pid ${name}`)
+      // Preserve the exact observation for diagnostics/test retries. A later
+      // lookup of the same numeric PID is not this process's birth identity.
+      throw new Error(`Cannot inspect possible writer pid ${name} (start ${birth}, boot ${bootId})`)
     }
     if (holdsPermit(env)) {
       throw new Error(`A permit-bearing process is still present (pid ${name}); settle it before recovery`)

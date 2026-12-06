@@ -1,3 +1,5 @@
+import { recoverAfterExitedScan, recoveryScene, processIdentity } from './recovery-proc.mjs'
+import { unreadableWriter } from './proc-writer-fixture.mjs'
 import { openNativeRead } from '../plugin/dsh-adapter/storage.js'
 import { proveTurnReceipt } from '../plugin/receipt-proof.js'
 import { runtimeRecoveryData } from '../plugin/runtime-recovery-data.js'
@@ -69,39 +71,12 @@ delete process.env.MBOT_RUN_ID
 delete process.env.MBOT_WS
 let sequence = 0
 const git = (workspace, ...args) => execFileSync('git', ['-C', workspace, ...args], { encoding: 'utf8' }).trim()
-// The production /proc proof deliberately refuses disappearing, uninspectable
-// PIDs. Retry the PUBLIC operation only after that PID exited and the refusal
-// demonstrably left Git/data/journal unchanged. Live/unknown writers still fail.
-async function recoverNativeTurn(ctx, options) {
+// Always re-enter the public coordinator after an exact exit and unchanged data.
+async function recoverNativeTurn(ctx, options, retry = {}) {
   const registry = ctx.mbot.registry()
   const retired = registry.retiredBots.find(entry => entry.bot.botId === options.botId)
   const workspace = (retired?.bot ?? ctx.mbot.bot(options)).workspacePath
-  const ledger = async () => readFile(join(workspace, '.mbot/runs/active-turn.json'), 'utf8').catch(error => {
-    if (error.code === 'ENOENT') return null
-    throw error
-  })
-  const before = { head: git(workspace, 'rev-parse', 'HEAD'), status: git(workspace, 'status', '--porcelain'), journal: await ledger() }
-  for (let attempt = 0; ; attempt++) {
-    try { return await ctx.mbot.recoverTurn(options) }
-    catch (error) {
-      const match = /Cannot inspect possible writer pid (\d+)/u.exec(error.message)
-      if (!match || attempt >= 3) throw error
-      let gone = false
-      const deadline = Date.now() + 5000
-      while (Date.now() < deadline) {
-        try {
-          const value = await readFile(`/proc/${match[1]}/stat`, 'utf8')
-          if (value.slice(value.lastIndexOf(')') + 2).split(/\s+/u)[0] === 'Z') { gone = true; break }
-        }
-        catch (inspection) { if (inspection.code === 'ENOENT') { gone = true; break }; throw error }
-        await delay(20)
-      }
-      if (!gone) throw error
-      assert.equal(git(workspace, 'rev-parse', 'HEAD'), before.head)
-      assert.equal(git(workspace, 'status', '--porcelain'), before.status)
-      assert.equal(contextHash(await ledger()), contextHash(before.journal))
-    }
-  }
+  return recoverAfterExitedScan({ workspace, recover: () => ctx.mbot.recoverTurn(options), ...retry })
 }
 const message = text => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
 
@@ -3632,6 +3607,97 @@ test('Runtime recovery refuses a still live permit-bearing subprocess', { timeou
   child.kill()
   await ended
   assert.equal((await recoverNativeTurn(ctx, { botId: bot.botId })).success, true)
+})
+
+test('proc recovery evidence rejects a real unreadable live writer and retries only its exact exit', { timeout: 30000 }, async t => {
+  const { ctx, ws, bot, journal } = await failedRuntime(t, { fixture: { persistence: true } })
+  const writer = await unreadableWriter(t)
+  const before = await recoveryScene(ws), evidence = []
+  await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }, { timeoutMs: 100, onRefusal: value => {
+    assert.deepEqual(value.observed, { pid: writer.pid, start: writer.start, bootId: writer.bootId })
+    evidence.push(value.directory)
+  } }), /Cannot inspect possible writer/u)
+  assert.deepEqual(await recoveryScene(ws), before)
+  assert.equal((await processIdentity(writer.pid)).start, writer.start)
+  const result = await recoverNativeTurn(ctx, { botId: bot.botId }, { onRefusal: async value => {
+    assert.equal(value.observed.pid, writer.pid)
+    evidence.push(value.directory)
+    await writer.exit()
+  } })
+  assert.equal(result.success, true)
+  assert.equal(result.runId, journal.runId)
+  assert.equal(git(ws, 'rev-list', '--count', `${before.head}..HEAD`), '1')
+  for (const directory of evidence) {
+    const records = (await readFile(join(directory, 'evidence.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse)
+    assert.deepEqual(records[0].before, records[0].refused)
+    assert.equal(records[0].observed.start, writer.start)
+    assert.equal(records[0].observed.bootId, writer.bootId)
+  }
+  const records = (await readFile(join(evidence.at(-1), 'evidence.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse)
+  assert.equal(records.find(record => record.phase === 'process').current.state, 'absent')
+  assert.deepEqual(records.find(record => record.phase === 'exit-verified').after, before)
+  assert.equal(records.at(-1).phase, 'retry-public-api')
+  t.diagnostic(JSON.stringify({ evidence, pid: writer.pid, start: writer.start, bootId: writer.bootId, commits: 1 }))
+})
+
+test('proc recovery evidence permits the exact kernel zombie without requiring its parent to reap', { timeout: 30000 }, async t => {
+  const { ctx, ws, bot } = await failedRuntime(t)
+  const writer = await unreadableWriter(t, 'zombie')
+  let directory
+  const result = await recoverNativeTurn(ctx, { botId: bot.botId }, { onRefusal: async value => {
+    assert.equal(value.observed.pid, writer.pid)
+    directory = value.directory
+    await writer.exit()
+    assert.deepEqual(await processIdentity(writer.pid), { pid: writer.pid, start: writer.start, bootId: writer.bootId, state: 'Z' })
+  } })
+  assert.equal(result.success, true)
+  assert.equal((await processIdentity(writer.pid)).state, 'Z')
+  await writer.reap()
+  assert.equal((await processIdentity(writer.pid)).state, 'absent')
+  assert.equal((await recoverNativeTurn(ctx, { botId: bot.botId })).needed, false)
+  t.diagnostic(JSON.stringify({ evidence: directory, pid: writer.pid, start: writer.start, bootId: writer.bootId, head: git(ws, 'rev-parse', 'HEAD') }))
+})
+
+test('proc recovery evidence refuses changed dirty untracked ignored and journal bytes after a real writer exit', { timeout: 60000 }, async t => {
+  for (const path of ['MEMORY.md', 'human-untracked', '.mbot/proc-canary', '.mbot/runs/active-turn.json']) await t.test(path, async t => {
+    const { ctx, ws, bot } = await failedRuntime(t)
+    const file = join(ws, path), existed = await readFile(file).catch(error => { if (error.code === 'ENOENT') return null; throw error })
+    if (path !== '.mbot/runs/active-turn.json') await writeFile(file, 'already dirty A\n')
+    const original = await readFile(file), before = await recoveryScene(ws), status = git(ws, 'status', '--porcelain')
+    const writer = await unreadableWriter(t)
+    const recover = ctx.mbot.recoverTurn.bind(ctx.mbot)
+    let calls = 0, directory
+    ctx.mbot.recoverTurn = options => { calls++; return recover(options) }
+    await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }, { onRefusal: async value => {
+      assert.equal(value.observed.pid, writer.pid)
+      directory = value.directory
+      await writeFile(file, path === '.mbot/runs/active-turn.json' ? Buffer.concat([original, Buffer.from('\n')]) : 'already dirty B\n')
+      assert.equal(git(ws, 'status', '--porcelain'), status, 'Porcelain is insufficient evidence for these byte changes')
+      await writer.exit()
+    } }), /Data changed while awaiting the exact PID/u)
+    assert.equal(calls, 1, 'The public API must not be retried against changed data')
+    assert.equal(git(ws, 'rev-parse', 'HEAD'), before.head)
+    if (existed === null) await rm(file)
+    else await writeFile(file, existed)
+    ctx.mbot.recoverTurn = recover
+    assert.equal((await recoverNativeTurn(ctx, { botId: bot.botId })).success, true)
+    t.diagnostic(JSON.stringify({ evidence: directory, mutation: path, publicRecoveryCallsBeforeReview: calls }))
+  })
+})
+
+test('proc recovery evidence refuses missing birth reused PID and changed boot observations', { timeout: 30000 }, async t => {
+  const { ws } = await app(t, () => response('unused'))
+  const writer = await unreadableWriter(t)
+  // These malformed diagnostic inputs test the retry helper only; the live
+  // writer refusal itself is exercised above through the actual scanner/API.
+  for (const suffix of ['', ` (start ${BigInt(writer.start) + 1n}, boot ${writer.bootId})`,
+    ` (start ${writer.start}, boot 00000000-0000-4000-8000-000000000001)`]) {
+    const error = new Error(`Cannot inspect possible writer pid ${writer.pid}${suffix}`)
+    let calls = 0
+    await assert.rejects(recoverAfterExitedScan({ workspace: ws, timeoutMs: 100, recover: async () => { calls++; throw error } }), error)
+    assert.equal(calls, 1)
+  }
+  await writer.exit()
 })
 
 test('Runtime recovery refuses an executing Agent without cancelling it', { timeout: 30000 }, async t => {
