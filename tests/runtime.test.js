@@ -152,6 +152,7 @@ async function app(t, script, options = {}) {
   class Editor extends Service {
     constructor(ctx) { super(ctx, 'configEditor') }
     entries() { return [entry] }
+    configuration() { return [{ entry, inherited: {}, override: structuredClone(config) }] }
     async edit(target, update) {
       assert.equal(target.fiber.uid, entry.fiber.uid)
       config = update(config, {})
@@ -273,6 +274,26 @@ test('standalone native read adapter preserves a live writer and exact persisted
   } finally { await reader.close() }
   assert.deepEqual(await snapshot(), before)
   assert.deepEqual((await ctx.sessionQuery.readSession(agent.id)).events, expected.events)
+})
+
+test('context replacements remain valid in persisted native steps after multiple turns and Runtime reload', { timeout: 30000 }, async t => {
+  const sessionRoot = join(root, `context-brackets-${++sequence}`)
+  const { ctx, ws, agent, owner, requests } = await app(t, () => response('persisted context reply'),
+    { main: true, persistence: true, sessionRoot, sessionCompression: 'zstd' })
+  agent.followup(message('first context')); await settle(ctx, agent)
+  const soul = join(ws, 'bots/chief/SOUL.md')
+  await writeFile(soul, await readFile(soul, 'utf8') + '\nHuman fixture persona update.\n')
+  git(ws, 'add', 'bots/chief/SOUL.md'); git(ws, 'commit', '-m', 'human: change fixture persona')
+  agent.followup(message('second context')); await settle(ctx, agent)
+  await owner.dispose(); await ctx.plugin(await replacementRuntime())
+  agent.followup(message('context after reload')); await settle(ctx, agent)
+  await ctx.sessions.flush(agent.session)
+  assert.equal(requests.length, 3)
+  const expected = await ctx.sessionQuery.readSession(agent.id)
+  assert.ok(expected.events.some(event => event.type === 'system/message' && event.surfaceOp?.op === 'replace'))
+  // This independent SDK reader parses the stored zstd log, rather than the live Agent shortcut.
+  const reader = await openNativeRead(agent.id, { sessionRoot, signal: AbortSignal.timeout(10000) })
+  try { assert.deepEqual(reader.log.events, expected.events) } finally { await reader.close() }
 })
 
 test('domain native prompts and scoped tools retain only published knowledge across turns and Runtime reload', { timeout: 30000 }, async t => {
@@ -1550,6 +1571,19 @@ test('domain compaction seals scoped native sources, reuses audited summaries an
     return response('model report '.repeat(1500))
   }, { compaction: true, domainCompaction: true })
   const { ctx, ws, agent, mailbox, scope } = f
+  const requestProofs = []
+  ctx.on('agent/request', async (input, next) => {
+    if (input.agent === agent) {
+      const proofs = ctx.mbotRuntime.states.get(agent).current.compactions ?? []
+      for (const proof of proofs) {
+        const log = await ctx.sessionQuery.readSession(agent.id)
+        assert.ok(log.events.some(event => event.type === 'compaction/end' && event.seq === proof.native.endSeq))
+        assert.equal(proof.status, 'completed')
+        requestProofs.push(proof.compactionId)
+      }
+    }
+    return next()
+  })
   reference = f.policy.references[0]
   await writeFile(join(ws, reference), 'DOMAIN_REFERENCE_CANARY\n')
   git(ws, 'add', reference); git(ws, 'commit', '-m', 'human: publish a domain reference')
@@ -1558,6 +1592,7 @@ test('domain compaction seals scoped native sources, reuses audited summaries an
   await send('domain-compact-1', 'compact: first scoped summary')
   const first = (await ctx.mbotRuntime.checkpoint(agent)).compactions[0]
   assert.equal(first.schemaVersion, 2); assert.equal(first.status, 'completed')
+  assert.ok(requestProofs.includes(first.compactionId), 'The native request boundary authenticates the closed summary before downstream consumers')
   assert.deepEqual(first.input.conversation, scope)
   const checkpoint = await ctx.mbotRuntime.checkpoint(agent)
   const meta = JSON.parse(git(ws, 'show', `${checkpoint.commit}:${checkpoint.meta}`))
@@ -4816,6 +4851,25 @@ test('different Runtime module adopts the same Agent, refreshes driver code and 
   assert.equal(ctx.agents.list().length, 1)
 })
 
+test('a shared gate without the native request hook marker refuses adoption and retains its Inbox', { timeout: 30000 }, async t => {
+  const { ctx, agent, owner, requests } = await app(t, () => response('before request hook check'), { main: true })
+  agent.followup(message('original completed turn')); await settle(ctx, agent)
+  await owner.dispose()
+  const cell = runtimeCells.get(agent), driver = cell.driver
+  delete cell.hasRequestGate
+  const replacement = ctx.plugin(await replacementRuntime())
+  await assert.rejects(Promise.resolve(replacement), /restart the Host/u)
+  await replacement.dispose()
+  assert.equal(runtimeCells.get(agent), cell)
+  assert.equal(cell.driver, driver)
+  assert.equal(cell.hasRequestGate, undefined)
+  assert.equal(cell.state, undefined)
+  const parked = message('Retain input for a Host restart.')
+  agent.followup(parked); await agent.whenIdle()
+  assert.deepEqual(agent.inbox.nextTurn, [parked])
+  assert.equal(requests.length, 1)
+})
+
 test('a closed shared ABI 1 gate refuses in-place adoption and retains its closed gate and native Inbox', { timeout: 30000 }, async t => {
   const { ctx, bot, handle, owner, requests } = await app(t, options => response(options.purpose === summaryPurpose
     ? '{"items":[]}' : 'reference report '.repeat(1500)), { compaction: true })
@@ -6232,8 +6286,10 @@ test('management configuration uses native maintenance and selects the existing 
     yield { type: 'finish', reason: { kind: 'stop' } }
   }, { main: true, persistence: true, modelNotices: true })
   await ctx.plugin(Typert)
-  await ctx.inject(['mbotManagement'], () => {})
-  const bot = ctx.mbot.registry().bots[0], service = ctx.get('mbotManagement'), revision = ctx.mbot.registry().revision
+  // The owner Remote caller has no sessions dependency. Cross-service work must enter Runtime methods.
+  let service
+  await ctx.inject(['mbotManagement'], child => { service = child.mbotManagement })
+  const bot = ctx.mbot.registry().bots[0], revision = ctx.mbot.registry().revision
   const llm = ctx.llm, adapter = llm.listModels.bind(llm)
   llm.listModels = async provider => provider === 'runtime-test' ? ['scripted', 'second', 'third'].map(id => ({ provider, id, name: id })) : adapter(provider)
   t.after(() => { llm.listModels = adapter })

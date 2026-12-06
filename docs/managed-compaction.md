@@ -57,6 +57,8 @@ Agent 的共享 gate ABI 为 2。开发分支在真实源码/tarball 重启交�
 
 原生输入/输出、策略/请求 hash、范围、replacement、知识版本和候选随本次 Git 审计封存，只有 journal 结算和 flush 后才发布 checkpoint。v6 恢复使用 `recorded-domain-compaction-v1`，不能沿用候选或只读证明；提交失败、提交后结算中断或 flush 失败仅补缺失阶段，不重复模型/summary/Git。域回复查询重新读取可达历史审计，使用官方 `foldSurface` 验证来源 cut/Inbox，再发布终态；独立 helper 复用已验证的 DSH SDK 定位器，不读取用户 profile。
 
+原生 pre-step 可在 `step/start` 前闭合摘要；进入 `agent/request` 时先用 `verifyManagedCompactions` 核验本轮完整原生括号、输出/replacement 与来源 authority，再校验域 surface。系统提示 replacement 只在已经打开的 step 内追加，最终 LLM 边界再次验证摘要和普通请求。当前回合的这份证明不替代提交/结算/flush 后才发布的 checkpoint。该顺序修复了合法新摘要在请求闸门被提前判为未审计的问题；18 项原生专项和真实 Chromium/冷日志复验见 [管理面板恢复记录](management.md#gui-回归修复与正式恢复2026-12-07)，摘要 shrink、来源及敏感身份拒绝规则保持。
+
 公开 registry 仍为 reserved，公开 beginTurn 仍拒绝域执行。目前真实 Agent/安装测试只在夹具内接通该 v6 许可；安装夹具显式关闭全局 agent-instructions，默认 profile 的私人目录指令注入仍被域闸门拒绝，需要在公开激活阶段提供每域原生配置；sleep/wake、域维护命令和公开实体准入不属于此阶段交付。
 
 ## 独立域手动维护
