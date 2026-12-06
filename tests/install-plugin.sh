@@ -173,6 +173,14 @@ async function probe(ctx) {
     const interrupted = await ctx.mbot.beginTurn({ botId: bot.botId, sessionId: 'installation-turn', turn: 2, request: 'installed recovery' })
     interrupted.child.stdin.end()
     await interrupted.child.done
+    const interruptedJournal = JSON.parse(await readFile(`${bot.workspacePath}/.mbot/runs/active-turn.json`, 'utf8'))
+    assert.equal(interruptedJournal.format, 'mbot-journal')
+    assert.equal(interruptedJournal.schemaVersion, 1)
+    assert.deepEqual(interruptedJournal.journalContract, { format: 'mbot-journal', version: 1,
+      lifecycle: 'data-turn', policy: 'private-data',
+      proofs: ['input-identity-v1', 'repo-locks-v1', 'git-intent-v1', 'outcome-v1'] })
+    const privateAnchor = JSON.parse(await readFile(`${interruptedJournal.scratch}/journal-contract.json`, 'utf8'))
+    assert.deepEqual(privateAnchor, { journalContract: interruptedJournal.journalContract, journalProof: interruptedJournal.journalProof })
     const recovered = await recoverDataTurn(ctx, bot.botId)
     if (recovered.kind !== 'recovered' || !recovered.needed || recovered.success) throw new Error('installed recovery failed')
     if ((await recoverDataTurn(ctx, bot.botId)).needed) throw new Error('installed recovery was not idempotent')
