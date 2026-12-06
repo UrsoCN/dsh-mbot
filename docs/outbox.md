@@ -121,9 +121,15 @@ SDK 回执后、MBot delivered 后、ack current 意图 fsync 后/阶段发布�
 
 本 worktree 输入包含 unified-journal source
 `6254bf1f0f72320e0701cc48047568481efb960b`，已核验它为 HEAD 祖先。
-其独立 QA 通过不等于依赖已 delivery；首 Integration 因共享锁排队未交付。
-本任务 Integration 必须等待依赖确切 delivery。Worker 阶段测试、最终 QA 和
-target delivery 分别记录，不用源码实现或合成数据冒充完整验收。
+Run 开始时，独立 QA 通过仍不等于 dependency delivery；首 Integration
+因共享锁排队未交付。2026-12-07 后续已只读核验官方
+`INT-198f9f4d-b6a2-40a6-9553-213dd982c6fe` 为 DELIVERED，来源仍是固定
+`6254bf1`，PASSED CI 与 delivery 记录一致；实际
+`refs/issueq/deliveries/INT-198f9f4d-b6a2-40a6-9553-213dd982c6fe`
+指向本 worktree 的输入基准 `b0e388e914d1f79e79473e9c9c6814cd2c1d8528`。
+该依赖交付条件已满足；本任务自己的独立 QA/Integration 仍由 Supervisor
+安排。Worker 阶段测试、最终 QA 和 target delivery 分别记录，不用源码实现
+或合成数据冒充完整验收。
 
 2026-12-07 首个可验收实现阶段：Node 24.9.0 类型、4/4 核心存储与 7/7
 原生 outbox 专项通过。原生日志 `/tmp/mbot-outbox-runtime-stage4.log`，包含
@@ -135,3 +141,30 @@ targetHash、单次底层本地发送和零模型重放。Git 提交前/后 help
 真实 TelegramController/TelegramApi 使用该包的原模块和本地 transport。
 前几轮 Cordis proxy 身份与测试 HTTP response/helper 命名、seed 的原生
 清理事件边界失败日志保持原样；通过结果不替代完整回归/包/安装和独立 QA。
+
+实现提交 `f07a5553d975224f2026abd3c034c7a1bd22a304` 的完整串行回归和安装
+已完成，所有命令退出码为 0：
+
+- `flock … npm test`：440 项 Node，439 通过、1 项真实 API 用例跳过、0
+  失败；Bash 16 integration + 15 runtime + 11 dream + 8 schedule + 14 ops，
+  共 64/64。日志 `/tmp/mbot-outbox-full.log`，包含新的 outbox 全部专项和
+  原有 Worker/域/维护/历史 reader/恢复边界。
+- `flock … npm run test:install`：tarball/source/git/web-tarball 四入口
+  实际安装、原生工具/命令/实体和卸载通过。日志
+  `/tmp/mbot-outbox-install.log`，隔离产物 `/tmp/mbot-plugin-install.QSm00t`。
+- `flock … node tests/outbox-package.mjs`：确切 npm pack、资源/源码字节、
+  包内公开导出/类型及包内五个真实 Host SIGKILL/新进程/ack 边界通过。
+  首个报告 `/tmp/mbot-outbox-package-Xliq4o/report.json`，包 SHA-256
+  `71aa5655b3f9ea9a9cb54887990b24856ff2a610430b47d47548b11e80172efd`。
+  该包对应实现提交，后续文档验收补录不冒充已包含于此前包字节。
+
+最终包核验脚本补齐全部 170 个 core/plugin/bin/lib 文件的逐字节比较，公开
+类型和同样五个包内进程边界再次通过；报告
+`/tmp/mbot-outbox-package-DSv3iG/report.json`，包字节与首个产物相同。
+完整日志 SHA-256、确切包/来源、原生过程证明与 dependency delivery 记录
+汇总于 [验收证据](outbox-evidence.json)。
+
+类型、`git diff --check`、模块链接和 Node 语法通过。没有真实 IM 账号连接或
+外部消息发送；无生产 profile/service/账号改动、SSH 长连接、tag、推送或发布。
+R5、Bash SDK 缺口及扫描器清理保持暂缓。本地已提供完整 outbox/ack 实现与
+真实原生/维护 SDK 夹具，真实 IM 绑定和生产部署继续由对应任务与主代理执行。
