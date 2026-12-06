@@ -1,0 +1,35 @@
+{
+  "passed": true,
+  "upstreamIntegrity": "sha512-Hica+fHIfBrWWx+O0AXYOQKx98/6nyQ/co55umBe3tHUNOd7cqBQMFKht3sYmE3aP1A+qZY57ggmlzhRLuRn9w==",
+  "artifactSha256": "8942be7f7ccf669e17d36212ca4a4e1241806b8b567433d2a4ab417119061ac4",
+  "hostBundleSha256": "394ee2cb065626c9a77490bbbd5cebbd9eab72477222fbcbbee3e3748d0bbeeb",
+  "sdk": "@tencent-connect/qqbot-nodejs@1.0.4",
+  "telegram": {
+    "capture": true,
+    "cursorAfterAccepted": true,
+    "fixedReply": true,
+    "coldMode": true,
+    "sends": 1
+  },
+  "qq": {
+    "officialDispatcherAndSdk": true,
+    "unmodifiedRaw": true,
+    "passiveReply": true,
+    "coldMode": true,
+    "sends": 1
+  },
+  "liveAccountConnected": false,
+  "externalMessagesSent": false,
+  "unitTests": 9,
+  "officialInstallation": {
+    "installedViaOfficialDsh": true,
+    "version": "5.12.0-mbot.1",
+    "hostBundleSha256": "394ee2cb065626c9a77490bbbd5cebbd9eab72477222fbcbbee3e3748d0bbeeb",
+    "sourceAndTypesMatch": true,
+    "liveProfileModified": false,
+    "evidenceRoot": "/tmp/mbot-im-dsh-install-20261207"
+  },
+  "recordedAt": "2026-12-06T18:15:00Z",
+  "host": "DSH 0.2.2-rc.5",
+  "node": "24.9.0"
+}

@@ -32,6 +32,7 @@ ownerMailbox。原始 payload 只作来源证据，不能作为系统提示或�
 降级。冷启动的外部 Runtime 不调用 Harness.ensureRunning，不创建业务 Session
 或独立 Agent，不装普通文本/typing 中间件，也不启用原私聊命令或主动发送路径。
 
+Telegram 冷启动在消费者附着前只认证账号，不发起 getUpdates；附着后的 Runtime 沿用原 cursor。
 同一账号的消费句柄不可并存。代际变化、关闭、取消、账号变化或释放会拒绝后续
 回调与回复。账号 transition 不跨 Host onEvent 工作持有，避免应用回复重入
 同一队列。Telegram 无消费者时保留原 cursor 并停止 poll；QQ SDK 的回调失败
@@ -79,3 +80,5 @@ scripted transport。`MBOT_IM_UPSTREAM_TGZ`、`MBOT_IM_BUILD_DEPS` 可提供离�
 
 实际 polaris 安装与 MBot 绑定必须在补丁独立 QA、Host 修复、域准入和 outbox
 交付后用官方安装/ConfigEditor 执行；现有服务仍保持原样。R5 不在本阶段范围。
+
+当前证据见 [平台验收记录](im-platform-evidence.json)：9项契约测试和类型检查通过，实际 tarball 的 TelegramApi/QQ SDK流程通过，DSH rc.5官方安装后的源码/声明/bundle与固定hash一致。真实账号连接、生产投递和polaris安装仍未执行；R5暂缓。
