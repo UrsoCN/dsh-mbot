@@ -60,7 +60,7 @@ P2 专项覆盖文件内容 CAS、相同 registry revision 的并发保存、环
 
 安装的 Web probe 直接调用固定 DSH `0.2.2-rc.5` 的 Settings/Credentials/LLM/Session 服务，验证数据配置 CAS、凭据只返回引用/掩码、原主 Session 模型事件与持久读取，不调用真实模型。具体执行结果记入 [RELEASE_NOTE](../RELEASE_NOTE.md)。
 
-原有 `npm run test:gui-management` 使用隔离 Web profile、tarball 与 Chromium，覆盖创建/导入/选择/修复/双窗口/刷新/断网/重启/注销/开关/卸载。`npm run test:gui-config` 保留已交付的数据表单流程，使用 agent-browser、真实 tarball 和隔离 Web Host，核验创建/原主 Session/编辑/保存/恢复默认、双窗口配置 CAS/草稿保留、环境有效值、非法输入、重连、A/B 隔离、重启、开关和卸载。已脱敏保存值禁写掩码，仅可显式清除；表单只投递改动字段，后台刷新保留草稿。它不证明更广的多窗口 Runtime/Models 表单传播；这些流程继续由 `p2-gui` 验收。环境准备见 [PLUGIN](../PLUGIN.md#浏览器验收)。
+原有 `npm run test:gui-management` 使用隔离 Web profile、tarball 与 Chromium，覆盖创建/导入/选择/修复/双窗口/刷新/断网/重启/注销/开关/卸载。`npm run test:gui-config` 使用 agent-browser、真实 tarball 和隔离 Web Host，核验创建/原主 Session、数据/模型/Runtime 三类编辑、双窗口内容 CAS/草稿保留、环境有效值、非法输入、重连、A/B 隔离、冷重启、开关和卸载。五次明确的 GUI 对话分别校验界面回复/提交卡片、实际 provider/model/Runtime 值、原生 request header 和同一 Git 审计；关闭浏览器及 Host 后以官方只读句柄解析两个原 Session 的持久日志。已脱敏保存值禁写掩码，仅可显式清除；表单只投递改动字段，后台刷新保留草稿。环境准备见 [PLUGIN](../PLUGIN.md#浏览器验收)。
 
 ## 配置基线整合核验（2026-12-07）
 
@@ -88,3 +88,18 @@ IssueQ 修复先核对分配 worktree 的 HEAD 为清单目标 `d13119860b41474d
 `RUN-9835db55` 在冻结基线 `b9507d2`、有效依赖 `p2-config@4fb7c4e` 上恢复超时 Run 的只读安全副本。未设置 `ISSUEQ_ACTION_INPUT_PATH`；已只读核验 IssueQ 的 `SNAP-0f66fdef` 文件清单及本次 `input_versions_json`，未修改输入。安全 tar 的 SHA256 为 `827ea1c0ee1da0f9d87b3431500ca5551586b989074dde65c9594408aa0af610`，路径检查后在私有临时目录解包，以 `git apply --3way` 保留当前维护代码；新增 GUI fixture 未覆写现存文件。gate 冲突保留当前 drain/重启规则，增加 request hook marker 检查，不恢复旧 ABI 自动升级。
 
 恢复源码包括 Runtime 普通配置的官方 ConfigEditor CAS、Runtime service 内的模型选择/flush、已打开 step 内的系统 surface replacement，以及完整配置浏览器夹具。面板槽位以官方 `configForms.whileServed(['mbot'])` 跟随 Host namespace 关闭/重新启用。旧 Run 日志中 14 项专项通过、1 真实模型跳过；run5 的五次审计对话及冷重启通过，但关闭组件后旧面板残留使整轮失败，run6 仍排队，均不记为本次完整通过。旧 Worker PID 1069781 与 flock PID 1513535 已不存在；此次必须重新核验 namespace 生命周期、完整 Chromium、浏览器退出后的回归及四安装矩阵，最终证据另行追加。
+
+## 完整配置 GUI 验收（2026-12-07）
+
+本次源码基线为 `b9507d2` 加恢复提交 `1c31eb9`，冷日志与 request marker 测试提交 `3d7e826`，界面回复/审计卡片断言提交 `0ad7162`。Node 24.9.0、DSH 0.2.2-rc.5、agent-browser 0.26.0、Chromium 1223，全部使用隔离 `/tmp` 的 DSH_HOME/XDG/数据及本地 scripted adapter；凭据服务只配置不用于请求的测试值，没有真实 API 调用。
+
+| 验证 | 本次结果与证据 |
+|---|---|
+| 完整 Chromium 配置流程 | 通过；`/tmp/mbot-p2-gui-9835-gui1.log`、`/tmp/mbot-gui-config.BnmepN/acceptance.json` |
+| 五次真实 GUI 对话 | A 初始 → 模型切换 → Runtime 重装 → B 重连 → A 冷重启；五次模型请求及五次 Git/原生 committed 回执；已检查 `conversation-config-a-after-runtime.png` 和 `runtime-stale-draft.png` |
+| 原生冷日志 | A 78 事件、9 次 surface replacement；B 24 事件；官方只读 SDK 解析后逐条核对观测事件及五次审计，完整日志在同一 GUI 目录的 `session-*.native.json` |
+| 开关与卸载 | 关闭后面板消失；重新启用只保留唯一 Runtime 面板，数据/模型旧草稿清空；卸载面板消失、数据与历史保留；浏览器未捕获异常 |
+| 类型、语法、模块链接、diff | 已通过 |
+| 完整回归及四类安装 | 已排入共享 validation.lock 队列，尚未执行；结果待补 |
+
+重连期间三类写入口禁用，恢复连接后保留草稿并显式重新读取；Runtime 的普通 Loader 重装保留其他标签的旧草稿并以 `RUNTIME_CONFLICT` 拒绝，Bot 模型以 `MODEL_CONFLICT` 拒绝旧选择。三个保存层独立结算，仍不提供跨插件原子事务。完整回归和安装必须在浏览器彻底退出后串行执行；本次未进行 R5、Bash SDK 扩展或扫描器清理，也没有修改真实 profile、创建 tag、推送或发布。独立 QA 由 IssueQ 后续阶段执行，本 Worker 不代写 QA 结论。
