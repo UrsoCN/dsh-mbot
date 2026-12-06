@@ -82,6 +82,8 @@ memoryCommit 是 Git 取材基准；任务/审计提交也会改变 HEAD，不�
 
 DSH 0.2.2-rc.5 在 agent/pre-step 前已经组装系统提示。因此 lease 必须在 system-prompt/assemble 或更早的可等待闸门取得；动态 context 的 refresh 不会刷新静态 sections，SOUL 也不能依赖仅刷新 context 生效。turn/end 事件本身不等待异步 finalization，下一轮组装还须等待上一轮审计/提交完成。所有入口共用这些 Host 闸门，网页原生提交无需变成执行 Bash 的调用。
 
+`agent/pre-step` 也早于原生 `step/start`：`system/message` 即使是旧 surface 节点的替换，也必须属于已打开的 turn/step。Runtime 在 pre-step 验证组装并退役旧用户 context/摘要，标记新的 request series；系统节点替换延至 `agent/request`，在原生打开步骤后、请求构造前按同一组装和 lease 写入。域的完整系统 surface 在此时及最终普通请求边界核验，辅助摘要取材继续排除系统正文；普通 LLM 请求不改写。独立持久 reader 与冷重启须能验证全部原始括号，不能因进程内 surface 可用而省略这一检查。新闸门带 request hook marker，缺该 marker 的旧已安装闸门拒绝接管，不为旧 ABI 自动追加新 hook。
+
 SOUL/MEMORY 不是对话摘要的一部分；改版本后，下次请求使用新视图。原始 Session log 仍 append-only；旧业务上下文快照的 shadow/projection 规则需验证，不能手改 log 去掉历史，也不能让旧 MEMORY 的复述变成当前配置。近期摘要是派生工作状态，不自动升级为长期事实。
 
 其他 Bot、IM 与用户的发言都会影响对话，这是交互本身；要控制的是来源、权限和信任等级。对方消息作为带来源的数据保留，不能直接写人格、替换上下文提供者或绕过 remember/Dreaming 修改长期记忆。摘要必须保留原消息/事件引用及可见域，不把 peer 的请求压缩成“系统规则”或“所有者已确认偏好”。

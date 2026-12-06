@@ -95,6 +95,43 @@ async function interruptedMaintenancePublication(t, workspace, record) {
   await assert.rejects(readFile(published.file), { code: 'ENOENT' })
   return published
 }
+// Only the orphaned Git fixture uses this check. ESRCH from an open proc file
+// is a read/exit race, not proof by itself: probe the same PID before proceeding.
+function orphanedGitIdentity(pid, stat) {
+  const end = stat.lastIndexOf(') '), fields = stat.slice(end + 2).trim().split(/\s+/u)
+  assert.ok(end > 0 && stat.startsWith(`${pid} (`) && /^[A-Z]$/u.test(fields[0]) && /^\d+$/u.test(fields[19]),
+    'Cannot identify the orphaned Git writer')
+  return { state: fields[0], startTime: fields[19] }
+}
+async function orphanedGitExited(pid, startTime, readStat = () => readFile(`/proc/${pid}/stat`, 'utf8'),
+  probe = () => process.kill(Number(pid), 0)) {
+  let stat
+  try { stat = await readStat() }
+  catch (error) {
+    if (!['ENOENT', 'ESRCH'].includes(error.code)) throw error
+    try { probe() }
+    catch (inspection) { if (inspection.code === 'ESRCH') return true; throw inspection }
+    return false
+  }
+  const identity = orphanedGitIdentity(pid, stat)
+  assert.equal(identity.startTime, startTime, 'Orphaned Git writer PID identity changed')
+  return identity.state === 'Z'
+}
+test('orphaned Git exit detection confirms ESRCH and rejects live or unknown PID identities', async () => {
+  const pid = '123', startTime = '456', missing = Object.assign(new Error('gone'), { code: 'ESRCH' })
+  const stat = (state, birth = startTime) => `${pid} (git fixture) ${[state, ...Array(18).fill('0'), birth].join(' ')}`
+  const failedRead = async () => { throw missing }
+  assert.equal(await orphanedGitExited(pid, startTime, failedRead, () => { throw missing }), true)
+  assert.equal(await orphanedGitExited(pid, startTime, failedRead, () => {}), false)
+  assert.equal(await orphanedGitExited(pid, startTime, async () => stat('S')), false)
+  assert.equal(await orphanedGitExited(pid, startTime, async () => stat('Z')), true)
+  await assert.rejects(orphanedGitExited(pid, startTime, async () => stat('Z', '789')), /PID identity changed/u)
+  await assert.rejects(orphanedGitExited(pid, startTime, async () => 'invalid'), /Cannot identify/u)
+  await assert.rejects(orphanedGitExited(pid, startTime, failedRead,
+    () => { throw Object.assign(new Error('unknown'), { code: 'EPERM' }) }), { code: 'EPERM' })
+  await assert.rejects(orphanedGitExited(pid, startTime,
+    async () => { throw Object.assign(new Error('unreadable'), { code: 'EACCES' }) }), { code: 'EACCES' })
+})
 // The production /proc proof deliberately refuses disappearing, uninspectable
 // PIDs. Retry the PUBLIC operation only after that PID exited and the refusal
 // demonstrably left Git/data/journal unchanged. Live/unknown writers still fail.
@@ -178,6 +215,7 @@ async function app(t, script, options = {}) {
   class Editor extends Service {
     constructor(ctx) { super(ctx, 'configEditor') }
     entries() { return [entry] }
+    configuration() { return [{ entry, inherited: {}, override: structuredClone(config) }] }
     async edit(target, update) {
       assert.equal(target.fiber.uid, entry.fiber.uid)
       config = update(config, {})
@@ -301,6 +339,26 @@ test('standalone native read adapter preserves a live writer and exact persisted
   } finally { await reader.close() }
   assert.deepEqual(await snapshot(), before)
   assert.deepEqual((await ctx.sessionQuery.readSession(agent.id)).events, expected.events)
+})
+
+test('context replacements remain valid in persisted native steps after multiple turns and Runtime reload', { timeout: 30000 }, async t => {
+  const sessionRoot = join(root, `context-brackets-${++sequence}`)
+  const { ctx, ws, agent, owner, requests } = await app(t, () => response('persisted context reply'),
+    { main: true, persistence: true, sessionRoot, sessionCompression: 'zstd' })
+  agent.followup(message('first context')); await settle(ctx, agent)
+  const soul = join(ws, 'bots/chief/SOUL.md')
+  await writeFile(soul, await readFile(soul, 'utf8') + '\nHuman fixture persona update.\n')
+  git(ws, 'add', 'bots/chief/SOUL.md'); git(ws, 'commit', '-m', 'human: change fixture persona')
+  agent.followup(message('second context')); await settle(ctx, agent)
+  await owner.dispose(); await ctx.plugin(await replacementRuntime())
+  agent.followup(message('context after reload')); await settle(ctx, agent)
+  await ctx.sessions.flush(agent.session)
+  assert.equal(requests.length, 3)
+  const expected = await ctx.sessionQuery.readSession(agent.id)
+  assert.ok(expected.events.some(event => event.type === 'system/message' && event.surfaceOp?.op === 'replace'))
+  // This independent SDK reader parses the stored zstd log, rather than the live Agent shortcut.
+  const reader = await openNativeRead(agent.id, { sessionRoot, signal: AbortSignal.timeout(10000) })
+  try { assert.deepEqual(reader.log.events, expected.events) } finally { await reader.close() }
 })
 
 test('domain native prompts and scoped tools retain only published knowledge across turns and Runtime reload', { timeout: 30000 }, async t => {
@@ -747,20 +805,25 @@ exec /usr/bin/git "$@"
     const base = git(ws, 'rev-parse', 'HEAD')
     await assert.rejects(ctx.mbotRuntime.dream(agent)); ctx.subprocess.spawn = originalSpawn
     const pid = (await readFile(started, 'utf8')).trim()
+    const { startTime } = orphanedGitIdentity(pid, await readFile(`/proc/${pid}/stat`, 'utf8'))
+    const held = { status: git(ws, 'status', '--porcelain'), diff: git(ws, 'diff', '--binary', 'HEAD'),
+      index: git(ws, 'diff', '--cached', '--binary'), journal: await readFile(join(ws, '.mbot/runs/maintenance.json'), 'utf8') }
     await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }), /lock is busy/u)
     assert.equal(git(ws, 'rev-parse', 'HEAD'), base)
+    assert.equal(git(ws, 'status', '--porcelain'), held.status)
+    assert.equal(git(ws, 'diff', '--binary', 'HEAD'), held.diff)
+    assert.equal(git(ws, 'diff', '--cached', '--binary'), held.index)
+    assert.equal(await readFile(join(ws, '.mbot/runs/maintenance.json'), 'utf8'), held.journal)
     await writeFile(released, 'release')
     const deadline = Date.now() + 5000
-    for (;;) {
-      try {
-        const stat = await readFile(`/proc/${pid}/stat`, 'utf8')
-        if (stat.slice(stat.lastIndexOf(')') + 2).split(/\s+/u)[0] === 'Z') break
-      } catch (error) { if (error.code === 'ENOENT') break; throw error }
+    while (!await orphanedGitExited(pid, startTime)) {
       if (Date.now() > deadline) throw new Error('Git writer has not exited')
       await delay(20)
     }
     assert.equal((await recoverNativeTurn(ctx, { botId: bot.botId })).domainDreamRecovered, true)
     assert.equal(git(ws, 'rev-list', '--count', `${base}..HEAD`), phase === 'update-ref' ? '1' : '0')
+    assert.equal(git(ws, 'status', '--porcelain'), '')
+    assert.equal(await readMaintenanceJournal(ws), null)
   })
 })
 
@@ -1578,6 +1641,19 @@ test('domain compaction seals scoped native sources, reuses audited summaries an
     return response('model report '.repeat(1500))
   }, { compaction: true, domainCompaction: true })
   const { ctx, ws, agent, mailbox, scope } = f
+  const requestProofs = []
+  ctx.on('agent/request', async (input, next) => {
+    if (input.agent === agent) {
+      const proofs = ctx.mbotRuntime.states.get(agent).current.compactions ?? []
+      for (const proof of proofs) {
+        const log = await ctx.sessionQuery.readSession(agent.id)
+        assert.ok(log.events.some(event => event.type === 'compaction/end' && event.seq === proof.native.endSeq))
+        assert.equal(proof.status, 'completed')
+        requestProofs.push(proof.compactionId)
+      }
+    }
+    return next()
+  })
   reference = f.policy.references[0]
   await writeFile(join(ws, reference), 'DOMAIN_REFERENCE_CANARY\n')
   git(ws, 'add', reference); git(ws, 'commit', '-m', 'human: publish a domain reference')
@@ -1586,6 +1662,7 @@ test('domain compaction seals scoped native sources, reuses audited summaries an
   await send('domain-compact-1', 'compact: first scoped summary')
   const first = (await ctx.mbotRuntime.checkpoint(agent)).compactions[0]
   assert.equal(first.schemaVersion, 2); assert.equal(first.status, 'completed')
+  assert.ok(requestProofs.includes(first.compactionId), 'The native request boundary authenticates the closed summary before downstream consumers')
   assert.deepEqual(first.input.conversation, scope)
   const checkpoint = await ctx.mbotRuntime.checkpoint(agent)
   const meta = JSON.parse(git(ws, 'show', `${checkpoint.commit}:${checkpoint.meta}`))
@@ -4856,6 +4933,25 @@ test('different Runtime module adopts the same Agent, refreshes driver code and 
   assert.equal(ctx.agents.list().length, 1)
 })
 
+test('a shared gate without the native request hook marker refuses adoption and retains its Inbox', { timeout: 30000 }, async t => {
+  const { ctx, agent, owner, requests } = await app(t, () => response('before request hook check'), { main: true })
+  agent.followup(message('original completed turn')); await settle(ctx, agent)
+  await owner.dispose()
+  const cell = runtimeCells.get(agent), driver = cell.driver
+  delete cell.hasRequestGate
+  const replacement = ctx.plugin(await replacementRuntime())
+  await assert.rejects(Promise.resolve(replacement), /restart the Host/u)
+  await replacement.dispose()
+  assert.equal(runtimeCells.get(agent), cell)
+  assert.equal(cell.driver, driver)
+  assert.equal(cell.hasRequestGate, undefined)
+  assert.equal(cell.state, undefined)
+  const parked = message('Retain input for a Host restart.')
+  agent.followup(parked); await agent.whenIdle()
+  assert.deepEqual(agent.inbox.nextTurn, [parked])
+  assert.equal(requests.length, 1)
+})
+
 test('a closed shared ABI 1 gate refuses in-place adoption and retains its closed gate and native Inbox', { timeout: 30000 }, async t => {
   const { ctx, bot, handle, owner, requests } = await app(t, options => response(options.purpose === summaryPurpose
     ? '{"items":[]}' : 'reference report '.repeat(1500)), { compaction: true })
@@ -6282,8 +6378,10 @@ test('management configuration uses native maintenance and selects the existing 
     yield { type: 'finish', reason: { kind: 'stop' } }
   }, { main: true, persistence: true, modelNotices: true })
   await ctx.plugin(Typert)
-  await ctx.inject(['mbotManagement'], () => {})
-  const bot = ctx.mbot.registry().bots[0], service = ctx.get('mbotManagement'), revision = ctx.mbot.registry().revision
+  // The owner Remote caller has no sessions dependency. Cross-service work must enter Runtime methods.
+  let service
+  await ctx.inject(['mbotManagement'], child => { service = child.mbotManagement })
+  const bot = ctx.mbot.registry().bots[0], revision = ctx.mbot.registry().revision
   const llm = ctx.llm, adapter = llm.listModels.bind(llm)
   llm.listModels = async provider => provider === 'runtime-test' ? ['scripted', 'second', 'third'].map(id => ({ provider, id, name: id })) : adapter(provider)
   t.after(() => { llm.listModels = adapter })

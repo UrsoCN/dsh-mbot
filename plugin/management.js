@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { nativeBindingAvailable } from './binding.js'
 import { redact, redactValue } from './redact.js'
 import { readWorkspaceConfiguration, updateWorkspaceConfig } from '../core/maintenance/index.js'
-import { mainModelState, modelConfiguration, selectMainModel } from './configuration.js'
+import { mainModelState, modelConfiguration, runtimeConfiguration, updateRuntimeConfiguration } from './configuration.js'
 import { workspaceConfigSnapshot, workspaceDefaults } from '../core/workspace/config.js'
 import { botSessionIds } from './conversations.js'
 
@@ -14,6 +14,17 @@ import { botSessionIds } from './conversations.js'
 export function managementRequest(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid management request')
   const { action, revision } = value
+  if (action === 'runtime-read' || action === 'runtime') {
+    const keys = action === 'runtime' ? ['action', 'revision', 'expectedVersion', 'updates'] : ['action', 'revision']
+    if (!Number.isSafeInteger(revision) || revision < 0 || Object.keys(value).length !== keys.length
+      || Object.keys(value).some(key => !keys.includes(key))) throw new Error('Invalid management request')
+    if (action === 'runtime' && (typeof value.expectedVersion !== 'string' || !/^runtime-v1:[0-9a-f]{64}$/u.test(value.expectedVersion)
+      || !value.updates || typeof value.updates !== 'object' || Array.isArray(value.updates)
+      || Object.keys(value.updates).length !== 2 || Object.keys(value.updates).some(key => !['workers', 'compactMaxBytes'].includes(key))
+      || typeof value.updates.workers !== 'boolean' || !Number.isSafeInteger(value.updates.compactMaxBytes)
+      || value.updates.compactMaxBytes < 4096 || value.updates.compactMaxBytes > 4194304)) throw new Error('Invalid Runtime configuration')
+    return { action, revision, ...(action === 'runtime' ? { expectedVersion: value.expectedVersion, updates: { ...value.updates } } : {}) }
+  }
   const directoryAction = ['init', 'import'].includes(action)
   const configAction = action === 'config' || action === 'model'
   if (!directoryAction && !configAction && !['select', 'repair', 'remove', 'open', 'config-read'].includes(action)) throw new Error('Unknown management action')
@@ -126,7 +137,7 @@ export class MBotManagement extends TypertRemoteService {
     }
     signal?.throwIfAborted()
     if (host.closed || !isDeepStrictEqual(host.registry(), registry)) throw new Error('Bot registry changed; refresh the panel')
-    return { registry, diagnostics, configurations }
+    return { registry, diagnostics, configurations, runtimeConfiguration: runtimeConfiguration(this.ctx) }
   }
 
   async execute(input, signal) {
@@ -134,6 +145,19 @@ export class MBotManagement extends TypertRemoteService {
     const request = managementRequest(input)
     signal?.throwIfAborted()
     const host = this.ctx.mbot, { action, revision, botId, directory, updates, expectedVersion, selection } = request
+    if (action === 'runtime' || action === 'runtime-read') {
+      try {
+        const configuration = await host.manage(async () => {
+          const verify = () => {
+            signal?.throwIfAborted()
+            if (host.closed || host.registry().revision !== revision) throw new Error('Bot registry changed; reload before saving')
+          }
+          verify()
+          return action === 'runtime-read' ? runtimeConfiguration(this.ctx) : updateRuntimeConfiguration(this.ctx, updates, expectedVersion, verify)
+        })
+        return { ok: true, text: 'Runtime configuration saved/read through DSH', runtimeConfiguration: configuration }
+      } catch (error) { return { ok: false, text: error.message ?? String(error) } }
+    }
     let workspace = botId ? host.bot({ botId }).workspacePath : host.workspace({ workspace: directory })
     try {
       if (action === 'init') {
@@ -157,7 +181,7 @@ export class MBotManagement extends TypertRemoteService {
             verify()
           } else if (action === 'model') {
             if (!runtime) throw new Error('Native MBot Runtime is unavailable')
-            updated = { mainModel: await selectMainModel(runtime, botId, selection, expectedVersion, { signal, verify }) }
+            updated = { mainModel: await runtime.selectMainModel(botId, selection, expectedVersion, { signal, verify }) }
           } else {
             const save = (_bot, nativeSignal = signal) => updateWorkspaceConfig(target.workspacePath, updates, { signal: nativeSignal, expectedVersion, verify })
             // Data-only headless Hosts retain the independent core entry point.
