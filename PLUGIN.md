@@ -2,6 +2,8 @@
 
 当前基线 `dsh-mbot@0.2.0-rc.1`，Linux/WSL、Node 24.9+，实测 DSH `0.2.2-rc.5`。本文件维护插件安装、公开入口、生命周期和验证方式；用户操作见 [README](README.md)，架构/规划见 [DESIGN](DESIGN.md)，版本记录见 [RELEASE_NOTE](RELEASE_NOTE.md)。
 
+2026-12-07 [SDK/安全核验矩阵](docs/sdk-compatibility.md) 确认 rc.5 的 undici 8.11.2 尚有未修复公告；alpha.2 和当前 alpha.4 仍固定 8.12.4，而当前修复要求为 8.14.1。alpha Host 还要求 Node `^24.22.3 || >=26.13.1`。本仓库保留 rc.5 的兼容声明，尚无经过核验的安全升级 Host；候选不进入 peers/engines/CI 支持范围，不以开发 override 替代宿主修复。额外域所需原生贡献者排除、暂停和 cold wake 仍缺失。
+
 ## 安装与资源
 
 `dsh plugin` 调用 pnpm；npm 安装的 DSH 不会自动提供它。首次准备命令行安装环境可运行以下命令；已有 DSH 时只补缺失的 pnpm，并确认两者都在 PATH 中：
@@ -81,6 +83,7 @@ npm run test:gui
 |---|---|
 | `test:gui` | tarball 安装、命令反馈、目录保存、多窗口/刷新/重启、无业务模型调用 |
 | `test:gui-management` | 实际 Plugins 面板创建/导入/选择/修复/注销、实体诊断、双窗口、刷新/重启、开关和卸载 |
+| `test:gui-config` | agent-browser 驱动 tarball 配置表单、内容版本冲突与草稿保留、有效来源、A/B、断线重连、重启、开关和卸载；设置 `MBOT_AGENT_BROWSER` 和 `AGENT_BROWSER_EXECUTABLE_PATH` 可指定已有 CLI/Chromium |
 | `test:gui-runtime` | 主 Session、审计/停止、队列、晚到写者及 Worker 崩溃恢复 |
 | `test:gui-conversations` | tarball 安装、域 mailbox 收信/重试、预留拒绝、双窗口、刷新/Host 重启、私人主 Session 续聊 |
 | `test:gui-compaction` | 原生摘要、Git checkpoint、刷新和维护闸门 |

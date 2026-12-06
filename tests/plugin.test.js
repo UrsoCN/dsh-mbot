@@ -2338,6 +2338,39 @@ test('management owner service serializes revisioned writes and rejects stale or
   assert.equal(afterRecovery.effective.MBOT_TIMEOUT.value, 180)
 })
 
+test('management config fencing prevents concurrent panel overwrites and redacts saved and effective values', async t => {
+  const { default: Typert } = await import('@deepseek-ai/dsh-typert-registry')
+  const { ctx, ws, owner } = await app(t)
+  await configEditor(ctx, owner, ws)
+  await ctx.plugin(Typert)
+  await ctx.inject(['mbotManagement'], () => {})
+  const service = ctx.get('mbotManagement')
+  const bot = await ctx.mbot.importBot(ws)
+  const snap = await service.snapshot(), config = snap.configurations.find(item => item.botId === bot.botId)
+  const request = { action: 'config', revision: snap.registry.revision, botId: bot.botId, expectedVersion: config.version }
+  await assert.rejects(service.execute({ action: 'config', revision: request.revision, botId: bot.botId, updates: { MBOT_TIMEOUT: 180 } }), /Invalid management/)
+  const results = await Promise.all([180, 240].map(value => service.execute({ ...request, updates: { MBOT_TIMEOUT: value } })))
+  assert.equal(results.filter(item => item.ok).length, 1)
+  assert.match(results.find(item => !item.ok).text, /CONFIG_CONFLICT/)
+  const saved = results.find(item => item.ok)
+  assert.equal(saved.configuration.fields.MBOT_TIMEOUT.stored, '180')
+  assert.equal(saved.effective.MBOT_TIMEOUT.value, 180)
+  assert.equal(ctx.mbot.registry().revision, request.revision, 'Config fencing does not rely on the registry revision changing')
+  const secret = 'mbot-fixture-key-config-983741'
+  const previous = process.env.DEEPSEEK_API_KEY
+  process.env.DEEPSEEK_API_KEY = secret
+  t.after(() => { if (previous === undefined) delete process.env.DEEPSEEK_API_KEY; else process.env.DEEPSEEK_API_KEY = previous })
+  const sensitive = await service.execute({ ...request, expectedVersion: saved.configuration.version, updates: { MBOT_GRANTS: `/tmp/${secret}` } })
+  assert.equal(sensitive.ok, true, sensitive.text)
+  assert.equal(sensitive.configuration.fields.MBOT_GRANTS.masked, true)
+  assert.ok(!JSON.stringify(sensitive).includes(secret))
+  assert.ok(!JSON.stringify(await service.snapshot()).includes(secret))
+  const read = await service.execute({ action: 'config-read', revision: request.revision, botId: bot.botId })
+  assert.equal(read.configuration.fields.MBOT_GRANTS.masked, true)
+  assert.equal(read.configuration.version, sensitive.configuration.version)
+  assert.ok(!JSON.stringify(read).includes(secret))
+})
+
 test('management diagnostics observe missing, archived and mismatched native entities without resolving Agents', async t => {
   const { inspectBot } = await import('../plugin/management.js')
   const { ctx, ws } = await app(t)
@@ -2653,6 +2686,9 @@ test('browser and Host management codecs accept the same CAS requests and reject
   ]
   for (const request of requests) assert.equal(JSON.stringify(browser(request)), JSON.stringify(managementRequest(request)))
   for (const request of [{ ...base, action: 'config', updates: { MBOT_TIMEOUT: 240 } },
+    { ...requests[1], configVersion: requests[1].expectedVersion },
+    { ...requests[1], updates: { UNKNOWN_FIELD: 240 } },
+    { ...requests[1], updates: { MBOT_TIMEOUT: true } },
     { ...requests[2], selection: { ...requests[2].selection, apiKey: 'forbidden' } },
     { ...requests[1], expectedVersion: 'config-v0:old' }, { ...requests[1], workspace: '/untrusted' }]) {
     assert.throws(() => managementRequest(request), /Invalid/u)

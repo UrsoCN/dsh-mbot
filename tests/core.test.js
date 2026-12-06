@@ -13,7 +13,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
-import { parseConfig, readConfigFile, readWorkspaceConfigFile, resolveWorkspaceConfig, workspaceDefaults } from '../core/workspace/config.js'
+import { parseConfig, readConfigFile, readWorkspaceConfigFile, resolveWorkspaceConfig, workspaceDefaults, workspaceConfigSnapshot, workspaceConfigVersion } from '../core/workspace/config.js'
 import { initWorkspace, initWorkspaceLocked, loadWorkspace, renderBootContext } from '../core/workspace/index.js'
 import { checkBoard, countChars, countLines, lintWorkspace, parseBoardRows } from '../core/workspace/lint.js'
 import { addBoardTask, appendRememberCandidate, appendTaskResult, setBoardTask, showBoard, showTask } from '../core/board/index.js'
@@ -482,6 +482,18 @@ test('conversation profile, git batch reader, reply redaction spans, process ide
   assert.equal(caps.coldWakeApi, false)
 })
 
+test('Host capability probing does not mistake an unverified wake method for public domain lifecycle support', () => {
+  const caps = probeHostCapabilities({ get: name => name === 'sessionController'
+    ? { wakeSession() { throw new Error('Unverified method must not be invoked') } } : null })
+  assert.equal(caps.sessionController, true)
+  assert.equal(caps.coldWakeApi, false)
+  assert.equal(caps.nativePauseApi, false)
+  assert.equal(caps.scopedInstructionExclusion, false)
+  assert.equal(caps.publicDomainLifecycle, false)
+  assert.equal(caps.domainLifecycleBlockers.length, 3)
+  assert.ok(Object.isFrozen(caps.domainLifecycleBlockers))
+})
+
 test('Node guard, render, and in-process botctl enforce memory protection, HEAD rollback, symlink safety, and redaction', async t => {
   const dir = await mkdtemp('/tmp/mbot-guard-render.')
   t.after(() => rm(dir, { recursive: true, force: true }))
@@ -711,6 +723,42 @@ async function eventually(check) {
   }
   throw new Error('Timed out waiting for fixture')
 }
+
+test('config content fences survive unrelated commits and reject stale saves without changing the repository', async t => {
+  const { ws, env, git } = await reviewFixture(t, 'config-fence')
+  const original = workspaceConfigSnapshot(ws, env)
+  assert.match(original.version, /^config-v1:[a-f0-9]{64}$/u)
+  assert.equal((await readWorkspaceConfiguration(ws, { env })).version, original.version, 'Core reads and maintenance writes share the same fence')
+  assert.notEqual(workspaceConfigVersion(Buffer.from([0xff])), workspaceConfigVersion(Buffer.from([0xfe])), 'Distinct bytes must not share a fence after lossy UTF-8 decoding')
+  assert.throws(() => workspaceConfigSnapshot(join(ws, 'missing'), env), { code: 'ENOENT' })
+  await writeFile(join(ws, 'notes.md'), 'unrelated commit\n')
+  git('add', 'notes.md'); git('commit', '-m', 'fixture: unrelated data')
+  assert.equal(workspaceConfigSnapshot(ws, env).version, original.version)
+  const input = { MBOT_TIMEOUT: 180 }
+  const pending = updateWorkspaceConfig(ws, input, { env, expectedVersion: original.version })
+  input.MBOT_TIMEOUT = 240
+  const saved = await pending
+  assert.equal(saved.effective.MBOT_TIMEOUT.value, 180, 'The accepted update owns its values before waiting on locks')
+  const head = git('rev-parse', 'HEAD'), text = await readFile(join(ws, '.mbot/config'), 'utf8')
+  await assert.rejects(updateWorkspaceConfig(ws, { MBOT_TIMEOUT: 240 }, { env, expectedVersion: original.version }), /CONFIG_CONFLICT/)
+  assert.equal(git('rev-parse', 'HEAD'), head)
+  assert.equal(git('status', '--porcelain'), '')
+  assert.equal(await readFile(join(ws, '.mbot/config'), 'utf8'), text)
+  const unchanged = await updateWorkspaceConfig(ws, { MBOT_TIMEOUT: 180 }, { env, expectedVersion: saved.version })
+  assert.equal(unchanged.changed, false)
+  assert.equal(unchanged.version, saved.version)
+  assert.equal(git('rev-parse', 'HEAD'), head)
+  const reset = await updateWorkspaceConfig(ws, { MBOT_TIMEOUT: null }, { env, expectedVersion: saved.version })
+  assert.equal(reset.effective.MBOT_TIMEOUT.value, 300)
+  assert.equal(reset.effective.MBOT_TIMEOUT.source, 'default')
+  const baseline = await readFile(join(ws, '.mbot/config'), 'utf8')
+  await assert.rejects(updateWorkspaceConfig(ws, { MBOT_TIMEOUT: 240 }, {
+    env: { ...env, GIT_AUTHOR_NAME: '' }, expectedVersion: reset.version,
+  }), error => error.status === 128)
+  assert.equal(await readFile(join(ws, '.mbot/config'), 'utf8'), baseline)
+  assert.equal(git('rev-parse', 'HEAD'), reset.commit)
+  assert.equal(git('status', '--porcelain'), '')
+})
 
 async function exited(pid) {
   try {

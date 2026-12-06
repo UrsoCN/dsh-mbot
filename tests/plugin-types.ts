@@ -18,6 +18,9 @@ const result: Promise<plugin.ExecuteResult> = ctx.mbot.execute('botctl', ['lint'
 void result
 ctx.mbot.initialize('/tmp/mbot-types', { revision: 0 })
 ctx.mbotManagement.snapshot()
+ctx.mbotManagement.execute({ action: 'config', revision: 1, botId: 'bot-example', expectedVersion: `config-v1:${'a'.repeat(64)}`, updates: { MBOT_TIMEOUT: 180 } })
+// @ts-expect-error Config writes require the captured content version.
+ctx.mbotManagement.execute({ action: 'config', revision: 1, botId: 'bot-example', updates: { MBOT_TIMEOUT: 180 } })
 ctx.mbotManagement.execute({ action: 'select', revision: 1, botId: 'bot-example' })
 ctx.mbotManagement.execute({ action: 'config-read', revision: 1, botId: 'bot-example' })
 ctx.mbotManagement.execute({ action: 'config', revision: 1, botId: 'bot-example', expectedVersion: 'config-v1:hash', updates: { MBOT_TIMEOUT: 240 } })

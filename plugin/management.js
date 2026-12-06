@@ -7,6 +7,7 @@ import { nativeBindingAvailable } from './binding.js'
 import { redact, redactValue } from './redact.js'
 import { readWorkspaceConfiguration, updateWorkspaceConfig } from '../core/maintenance/index.js'
 import { mainModelState, modelConfiguration, selectMainModel } from './configuration.js'
+import { workspaceConfigSnapshot, workspaceDefaults } from '../core/workspace/config.js'
 import { botSessionIds } from './conversations.js'
 
 /** Wire input is intentionally smaller than the trusted Host service surface. */
@@ -26,6 +27,8 @@ export function managementRequest(value) {
       || !value[field] || typeof value[field] !== 'object' || Array.isArray(value[field])) {
       throw new Error('Invalid management request')
     }
+    if (action === 'config' && Object.keys(value.updates).some(key => !Object.hasOwn(workspaceDefaults, key)
+      || value.updates[key] !== null && !['string', 'number'].includes(typeof value.updates[key]))) throw new Error('Invalid management request')
     if (action === 'model' && (Object.keys(value.selection).some(key => !['provider', 'model', 'reasoningEffort'].includes(key))
       || ['provider', 'model'].some(key => typeof value.selection[key] !== 'string' || !value.selection[key] || value.selection[key].length > 512 || /[\0\r\n]/u.test(value.selection[key]))
       || value.selection.reasoningEffort !== undefined && (typeof value.selection.reasoningEffort !== 'string' || !value.selection.reasoningEffort || value.selection.reasoningEffort.length > 128 || /[\0\r\n]/u.test(value.selection.reasoningEffort)))) throw new Error('Invalid management request')
@@ -51,6 +54,19 @@ export const managementDescriptors = ['snapshot', 'execute'].map(method => ({
 function ownerOnly(ctx) {
   // Undefined is a trusted in-process service call; every Remote call has a principal.
   if (ctx.invocation && ctx.invocation.peer.principal.kind !== 'owner') throw new Error('MBot management requires the Host owner')
+}
+
+/** Only the content fence is derived from raw bytes; browser values are redacted. */
+async function presentConfig(bot, snapshot) {
+  const fields = {}
+  for (const [key, fallback] of Object.entries(workspaceDefaults)) {
+    const stored = snapshot.values[key] ?? ''
+    const value = snapshot.effective[key].value
+    const safeStored = await redact(stored, bot.workspacePath)
+    fields[key] = { stored: safeStored, value: typeof value === 'string' ? await redact(value, bot.workspacePath) : value,
+      source: snapshot.effective[key].source, default: fallback, masked: stored !== safeStored }
+  }
+  return { botId: bot.botId, version: snapshot.version, fields }
 }
 
 /** Observational diagnostics: never resolve/create an Agent or change a binding. */
@@ -102,11 +118,15 @@ export class MBotManagement extends TypertRemoteService {
     ownerOnly(this.ctx)
     signal?.throwIfAborted()
     const host = this.ctx.mbot, registry = host.registry()
-    const diagnostics = []
-    for (const bot of registry.bots) diagnostics.push(await inspectBot(host, bot, signal))
+    const diagnostics = [], configurations = []
+    for (const bot of registry.bots) {
+      diagnostics.push(await inspectBot(host, bot, signal))
+      try { configurations.push(await presentConfig(bot, workspaceConfigSnapshot(bot.workspacePath, process.env))) }
+      catch (error) { configurations.push({ botId: bot.botId, error: await redact(error.message ?? String(error), bot.workspacePath) }) }
+    }
     signal?.throwIfAborted()
     if (host.closed || !isDeepStrictEqual(host.registry(), registry)) throw new Error('Bot registry changed; refresh the panel')
-    return { registry, diagnostics }
+    return { registry, diagnostics, configurations }
   }
 
   async execute(input, signal) {
@@ -132,7 +152,7 @@ export class MBotManagement extends TypertRemoteService {
           const runtime = host.ctx.get('mbotRuntime')
           let updated
           if (action === 'config-read') {
-            updated = { configuration: await readWorkspaceConfiguration(target.workspacePath, { signal }),
+            updated = { configuration: await presentConfig(target, await readWorkspaceConfiguration(target.workspacePath, { signal })),
               models: await modelConfiguration(host, signal), mainModel: mainModelState(runtime, target) }
             verify()
           } else if (action === 'model') {
@@ -143,6 +163,9 @@ export class MBotManagement extends TypertRemoteService {
             // Data-only headless Hosts retain the independent core entry point.
             if (!runtime && botSessionIds(host.registry(), target).length) throw new Error('Native MBot Runtime is unavailable; owned Session configuration cannot be edited')
             updated = runtime ? await runtime.configurationMaintenance(botId, save, { signal }) : await save()
+            const configuration = await presentConfig(target, updated)
+            updated = { changed: updated.changed, commit: updated.commit, version: updated.version, configuration,
+              effective: Object.fromEntries(Object.entries(configuration.fields).map(([key, field]) => [key, { value: field.value, source: field.source }])) }
           }
           return { target, updated }
         })

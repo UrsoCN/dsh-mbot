@@ -5,7 +5,17 @@ import { constants } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 
+// API/reader compatibility baseline; this is not a vulnerability certification.
 export const VERIFIED_DSH_VERSIONS = Object.freeze(['0.2.2-rc.5'])
+
+// These are required public contracts, not guesses based on method names.
+// rc.5, alpha.2 and alpha.4 expose maintenance and send(message, ..., wakeup),
+// but none exposes durable pause or wake of an existing Inbox without input.
+export const DOMAIN_LIFECYCLE_BLOCKERS = Object.freeze([
+  'Agent/Session-scoped exclusion of the global agent-instructions contributor',
+  'Native pause that survives Host restart while preserving Inbox delivery',
+  'Independent cold wake of the original Session Inbox without a new message',
+])
 
 /** Probe Cordis runtime context capabilities without assuming a single hardcoded SDK build. */
 export function probeHostCapabilities(ctx) {
@@ -26,9 +36,14 @@ export function probeHostCapabilities(ctx) {
     configEditor: has('configEditor'),
     profileContext: has('profileContext'),
     typert: has('typert'),
-    // Upstream primitives tracked in docs/sleep-wake.md & docs/core-refactor-plan.md:
-    coldWakeApi: typeof ctx?.get?.('sessionController')?.wakeSession === 'function',
+    // No verified public contract in the audited SDKs. In particular, an
+    // arbitrary plugin's wakeSession() is not evidence of a native cold wake.
+    // See docs/sdk-compatibility.md before adding support for a future SDK.
+    coldWakeApi: false,
+    nativePauseApi: false,
     scopedInstructionExclusion: false,
+    publicDomainLifecycle: false,
+    domainLifecycleBlockers: DOMAIN_LIFECYCLE_BLOCKERS,
   })
 }
 

@@ -2,11 +2,7 @@
 
 以 `0.2.0-rc.1` 为当前基线（2026-11-28）。本文件只保留未完成的执行事项；架构、路线依赖和远期大纲以 [DESIGN](DESIGN.md) 为准，已交付事项见 [RELEASE_NOTE](RELEASE_NOTE.md)。R1–R4 及 R5 首批热点优化已移出待办。
 
-## 核心重构：调用链迁移与验收
-
-共享配置、outcome、repo/workspace/board、部分资料读取、证明核验、`bin/mbot-turn` 回合/恢复事务（`core/transaction/{turn-engine,guard,render}.js`）、受管回合 `HostWriteProxy`（含运行内代理端口 `turn-proxy.sock`）以及纯 Node `bin/botctl` 已进入生产调用链；上下文、摘要来源/封存、Dreaming/compact 生命周期及固定域来源/计划/报告算法已进入核心，Host 通过原生 evidence adapter 与必要的持锁 Node 事务桥接入。模块文件存在或原型测试通过不代表迁移完成。Bash 范围归属缺口及依赖它的扫描器清理已移至 [已知缺陷](docs/native-runtime.md#bash-写者归属的-sdk-依赖)，暂缓跟进。剩余事项：
-
-- [ ] 在旧执行路径完全下线后收敛统一 journal，隔离冻结 v1–v6 reader，并完成 drain → 重启恢复验收后撤除 ABI 升级分支。
+开发阶段暂无用户，2026-12-03 起不再安排旧版格式迁移、冻结 reader 和跨 ABI 升级的兼容收尾；后续契约按当前开发范围演进。核心调用链合流及已知 SDK 缺陷见 [架构](DESIGN.md#核心架构重构)，现存事务与恢复证据继续保留。
 
 ## R5：持续运行与性能 -- 等待稳定发布后考虑集中测试验证
 
@@ -16,7 +12,7 @@
 - [ ] 在 Node 事务核稳定后评估缩锁和纯对话审计分层，验证写集/回滚隔离与单次结算，见 [性能规划](DESIGN.md#性能与事务演进)。
 - [ ] 设计版本化 Markdown 结构标记与记忆/看板分级归档，验证旧模板导入、格式变化和预算临界值。
 
-## P1：对话域、消息与写者扩展（核心迁移后）
+## P1：对话域、消息与写者扩展
 
 - [ ] 在 [原生域上下文](docs/conversations.md#原生提示读工具与历史隔离) 基础上接通域信封的公开回合准入及实体激活；复用 conversationMailbox 和域回复证明，为实际 DSH profile 的 agent-instructions 等前置贡献者提供每域隔离配置（当前内部安装夹具显式关闭该全局贡献者），将当前内部模型夹具改为公开完整流程，覆盖不同用户/群/线程、跨域拒绝、重载与中断；与域维护一起验收后才开放 reserved 闸门。
 - [ ] 在已实现的 [域摘要与独立手动维护](docs/managed-compaction.md#独立域手动维护) 及 [全 Bot cutoff/唤醒基础](docs/sleep-wake.md#多对话-cutoff-与唤醒基础) 上接通默认多域 sleep 的 Dreaming/compact 阶段串联、所有者域维护命令与联合恢复；复用 [域 Dreaming 维护服务](docs/domain-dreaming.md)，接齐原生暂停/唤醒以避免睡眠收信生成未审计拒绝回合或依赖下一条输入驱动。固定 SDK 和候选均缺独立唤醒已有 Inbox 的公开入口，先补 [原生生命周期依赖](docs/sleep-wake.md#原生生命周期依赖)，再验证 cutoff、记忆更新、原 Session 唤醒及各阶段崩溃，完整验收后才开放额外域。
@@ -27,10 +23,10 @@
 - [ ] 在对应写者契约接齐后扩展后台/IPC、非只读旧契约及日志/原所有者丢失的迁移与恢复；保留未知现场拒绝路径。
 - [ ] 补两 Host writer-held/端点交接、过期 Worker 回写、配置与 Inbox 并发编辑、实体缺失/归档/意外返回与故障重启的联合验收。
 
-## P2：完整管理与配置编辑（核心迁移后）
+## P2：完整管理与配置编辑
 
-- [ ] 在已交付的 `core/maintenance/index.js`（原子 `.mbot/config` 校验与 `human: update config` 提交）及 `MBotManagement` `config` 动作基础上，补齐浏览器面板表单 UI、多模型凭据引用与 DSH 实体联调编辑；增加配置内容版本/CAS，避免同一 registry revision 的旧面板覆盖新配置。
-- [ ] 在已交付的 [实例管理面板](docs/management.md) 上补完整编辑流程的真实 Chromium 验收：“创建 → 主 Session → 编辑 → 重启 → A/B 切换”，覆盖配置编辑期间多标签页、重连、开关与卸载；CLI/headless 独立入口继续保留。
+- [ ] 在已交付的 [Bot 数据配置表单与内容版本校验](docs/management.md#数据配置服务开发分支) 上补 Runtime 配置编辑、多模型凭据引用与 DSH 实体联调编辑；跨层保存须捕获各自有效值并明确部分成功。
+- [ ] 为新增 Runtime/模型/实体编辑扩展真实 Chromium 验收，覆盖配置编辑期间多标签页、重连、开关与卸载；CLI/headless 独立入口继续保留。
 
 ## 发布与配套交付
 

@@ -52,6 +52,8 @@
 
 ## 原生生命周期依赖
 
+2026-12-07 已将 rc.5、alpha.2 与当前 alpha.4 的官方类型/源码、隔离 Host 和依赖核验归入 [SDK 兼容矩阵](sdk-compatibility.md)。三版都没有可持久暂停或无新增消息的 cold wake；alpha.4 的 session-auto-resume 会创建续跑消息，不能替代该契约。额外域继续 reserved。
+
 2026-11-28 核对已安装 `@deepseek-ai/dsh-agent` / `dsh-agent-loop@0.2.2-rc.5` 源码及候选 `dsh-agent@0.2.3-alpha.2` 发布包：公开 `runMaintenance` 能从真正 idle 占用 Agent，期间新输入只进入原生 Inbox，并在维护结束后重放进程内的 wake 标记。该标记不持久化；冷 resume 只有原 Inbox，公开 API 尚无不插入新消息的独立 wake。`whenIdle()` 还会等待整个维护及随后唤起的回合，不能用它等待自己持有的长驻睡眠任务；publication 本身也持原生维护，附着回调不能嵌套占用。
 
 完整多域睡眠需要与上游接齐可交接的原生暂停和已有 Inbox 唤醒能力，或核验具备同等公开契约的后续版本。验收应覆盖：不生成新消息/重复 rpcId，不删除或改写排队消息；冷重启与 Runtime 替换保留原 Session；唤醒前全部域校验完成；取消/销毁能闭合维护而不死锁。不能调用私有 `wakeDriver`、修改原生 phase 或伪造空白用户消息绕过依赖。已有 warm `runMaintenance` 能力不能单独证明 cold wake 已实现。

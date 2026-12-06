@@ -4,6 +4,22 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### DSH 生命周期与 undici 修复兼容核验（2026-12-07）
+
+- 核验 npm 当前 rc.5、已知 alpha.2 和当前 alpha.4 的官方发布包、公开类型/源码及独立 Host 实际依赖。rc.5 固定 undici 8.11.2，alpha.2/alpha.4 均固定 8.12.4；维护者最新公告要求 8.14.1，所列版本仍分别适用 24/13/13 条未修复公告。alpha 的 Node 要求为 `^24.22.3 || >=26.13.1`。固定 integrity、源码 hash、CVE/范围/修复版本见 [SDK 兼容核验](docs/sdk-compatibility.md) 和测试证据清单；没有用 override 或改上游结算宿主修复。
+- 三版真实默认 Web Host 均验证官方 Controller/preset：minimal 可省略自身指令贡献者，但不能排除祖先全局 agent-instructions；warm maintenance 期间输入只入原 Inbox、whenIdle 等待、释放后单次执行；真实 flush → SIGKILL → 新 OS 进程 resolve 保持原 Session/完整 Inbox，但空维护仍是 0 turn/0 模型。公开暂停/无输入 cold wake 仍缺失；alpha.4 的 sessionAutoResume 会新增续跑消息，不替代该契约。能力探测拒绝把任意同名 wakeSession 视为官方能力，额外域保持 reserved，写者/日志/锁/Git/恢复边界未放宽。
+- 新 `test:sdk-compat -- --dsh <独立 Host 绝对路径>` 使用指定 Host 的 SDK 和隔离无 key fixture，校验 engines/实际 undici/发布源码 hash，保存原生行为证据；rc.5 使用 Node 24.9.0，两个 alpha 使用官方 integrity 核验的 Node 24.22.3。三个原生矩阵均通过，类型、核心 42/42、语法/文档链接通过。rc.5 source/tarball 完整安装/运行/卸载通过；alpha.2/alpha.4 的 source 安装被官方 installer 按本包 engines.dsh 拒绝，tarball 未执行，不豁免、不宣称兼容。保留 rc.5 peers/engines/CI 支持范围，安全升级与 P1 原生依赖仍外部阻塞。
+- 证据目录 `/tmp/mbot-sdk-compat-evidence`，安装产物 rc.5 `/tmp/mbot-plugin-install.mpZ78G`、候选拒绝 `/tmp/mbot-plugin-install.FBpFge` 与 `/tmp/mbot-plugin-install.ySvJZF`。首轮网络下载、Web preset 夹具和候选包边界拒绝的失败均保留，修正后才完成有效矩阵；未运行 GUI、R5 或重复全仓回归。未创建 tag、推送或发布。
+
+### Bot 数据配置表单与并发保存（2026-12-04）
+
+- Plugins → MBot 的每个实例新增“编辑配置”，覆盖全部 11 个数据配置项；显示保存值、有效值与来源，支持恢复默认。后台刷新保留草稿，显式重载才替换编辑；断线禁写，版本冲突保留输入。只提交改动字段，已脱敏字段仅可清除，返回值不暴露凭据。
+- owner-only 配置请求必须携带登记 revision 与配置内容版本；核心在双锁内按原始文件字节复核版本，普通 Git HEAD 前进不造成配置冲突。无变化保存不新增提交；Git 提交失败恢复原始配置字节与目标索引，未结算 turn/维护仍拒绝保存。只读快照按 Bot 隔离错误，不激活 Agent。
+- 按最新开发范围移除旧格式迁移、冻结 reader 和跨 ABI 升级的兼容收尾 TODO；既有事务与恢复保护保留，Bash SDK 缺口继续暂缓。Runtime 配置、多模型凭据引用与 DSH 实体编辑仍在 P2，本阶段只交付 Bot 数据配置。
+- Node 24.22.3 完整 `npm test` 通过：397 项 Node（396 通过、1 真实模型跳过）、Bash 64/64，日志 `/tmp/mbot-config-full.log`。最后补齐目录检查、原始字节版本和提交失败回滚后，5 项专项通过（`/tmp/mbot-config-final-scope-5.log`）；类型、语法、文档链接、包资源与 `git diff --check` 通过。
+- tarball/source/Git/Web tarball 四类安装通过（`/tmp/mbot-plugin-install.4VXQTY`、`/tmp/mbot-config-install.log`）。最终 agent-browser/Chromium tarball 流程覆盖创建 → 原主 Session → 编辑/保存/恢复默认、非法输入、双窗口过期拒绝/草稿保留、环境来源、A/B 隔离、断线重连、Host 重启、开关和卸载；确认无模型回合（`/tmp/mbot-gui-config.9ExugE`、`/tmp/mbot-config-gui-final.log`）。新脚本为 `test:gui-config`，浏览器/DSH 状态均在隔离临时目录。
+- 新界面脚本的早期失败来自原生引导确认/关闭动画、列表加载、`tabId` 定位和开关状态未落定，最终改为真实控件及状态条件后通过；保留 `/tmp/mbot-config-gui-1.log` 至 `-9.log`。提交失败专项最初匹配英文 Git 文案，被中文环境拒绝，改验真实退出状态；失败日志 `/tmp/mbot-config-final-scope-2.log` 保留。未调用真实模型 API 或进行 R5 长期观察。
+
 ### P2 配置内容 CAS 与编辑接口（2026-12-07）
 
 - 数据配置新增原文件字节/存在状态的 `config-v1` 版本和双锁内 CAS，管理 descriptor v2 强制携带版本与独立 registry revision。同 revision 的旧表单拒绝，不受无关业务 HEAD 前进影响；相同值不改写文件/注释。保存前单独验证仓库值，非法值不能借环境覆盖通过；Git 提交前失败恢复原配置并只复位其 index，已提交的回执失败不撤销配置。

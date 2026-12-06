@@ -5,11 +5,10 @@ import { durableArchive, archiveJournalPath } from './archive.js'
 // - Atomic workspace `.mbot/config` editing with validation and human audit commit (P2)
 import { chmodSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { gitSync, safeRepoPathSync } from '../repo/index.js'
 import { withRepoLock } from '../repo/lock.js'
-import { parseConfig, resolveWorkspaceConfig, workspaceDefaults } from '../workspace/config.js'
+import { parseConfig, resolveWorkspaceConfig, workspaceDefaults, workspaceConfigVersion } from '../workspace/config.js'
 import { resolveStateRoot, workspaceKey } from '../transaction/state.js'
 
 const EDITABLE_CONFIG_KEYS = Object.freeze(Object.keys(workspaceDefaults))
@@ -80,6 +79,7 @@ function serializeWorkspaceConfig(entries) {
 }
 
 function configContents(workspace, env) {
+  if (!lstatSync(workspace).isDirectory()) throw new Error('Bot data path must be a regular directory')
   const path = safeRepoPathSync(workspace, '.mbot/config')
   let bytes = Buffer.alloc(0), existed = false, mode = 0o600
   try {
@@ -87,7 +87,7 @@ function configContents(workspace, env) {
     if (!info.isFile() || info.isSymbolicLink()) throw new Error('symlink not allowed for .mbot/config')
     bytes = readFileSync(path); existed = true; mode = info.mode & 0o777
   } catch (error) { if (error.code !== 'ENOENT') throw error }
-  const version = `config-v1:${createHash('sha256').update(existed ? 'file\0' : 'absent\0').update(bytes).digest('hex')}`
+  const version = workspaceConfigVersion(existed ? bytes : null)
   const values = parseConfig(bytes.toString('utf8'), { scope: 'workspace' })
   resolveWorkspaceConfig(values)
   return { path, bytes, existed, mode, version, values, effective: resolveWorkspaceConfig(values, env) }
@@ -112,7 +112,7 @@ export async function updateWorkspaceConfig(workspace, updates, { env = process.
   }
   // Own the accepted values before waiting for a repository lock.
   updates = { ...updates }
-  if (expectedVersion !== undefined && !/^config-v1:[0-9a-f]{64}$/u.test(expectedVersion)) throw new Error('Invalid configuration version')
+  if (expectedVersion !== undefined && (typeof expectedVersion !== 'string' || !/^config-v1:[0-9a-f]{64}$/u.test(expectedVersion))) throw new Error('Invalid configuration version')
   const updateKeys = Object.keys(updates)
   if (!updateKeys.length) throw new Error('no config fields specified')
   for (const key of updateKeys) {
@@ -148,8 +148,10 @@ export async function updateWorkspaceConfig(workspace, updates, { env = process.
     const reparsed = parseConfig(serialized, { scope: 'workspace' })
     resolveWorkspaceConfig(reparsed)
     const effective = resolveWorkspaceConfig(reparsed, env)
-    if (isDeepStrictEqual(merged, current)) return { changed: false, commit: head, version, effective }
+    if (isDeepStrictEqual(merged, current)) return { changed: false, commit: head, version, effective, values: current }
 
+    signal?.throwIfAborted()
+    verify?.()
     const tempPath = `${configPath}.${process.pid}.${Date.now()}.tmp`
     try {
       writeFileSync(tempPath, serialized, { mode, flag: 'wx' })
@@ -157,12 +159,12 @@ export async function updateWorkspaceConfig(workspace, updates, { env = process.
       renameSync(tempPath, configPath)
       const diff = gitSync(workspace, ['status', '--porcelain', '--', '.mbot/config'], { safe: true, env }).trim()
       if (!diff) {
-        return { changed: false, commit: head, version: configContents(workspace, env).version, effective }
+        return { changed: false, commit: head, version: configContents(workspace, env).version, effective, values: reparsed }
       }
       gitSync(workspace, ['add', '--', '.mbot/config'], { safe: true, env })
       gitSync(workspace, ['commit', '-q', '-m', `human: update config (${updateKeys.sort().join(', ')})`], { safe: true, env })
       const commit = gitSync(workspace, ['rev-parse', 'HEAD'], { safe: true, env }).trim()
-      return { changed: true, commit, version: configContents(workspace, env).version, effective }
+      return { changed: true, commit, version: configContents(workspace, env).version, effective, values: reparsed }
     } catch (error) {
       rmSync(tempPath, { force: true })
       // Never undo a commit that succeeded before an acknowledgment failed.

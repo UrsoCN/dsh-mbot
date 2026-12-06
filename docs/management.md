@@ -45,7 +45,7 @@ Runtime 表单独立编辑 `workers` 和 `compactMaxBytes`，使用官方 `confi
 | action | 额外字段 | 返回 |
 |---|---|---|
 | `config-read` | `botId` | `configuration`、`models`、`mainModel` |
-| `config` | `botId, expectedVersion, updates` | `commit, version, effective, changed` |
+| `config` | `botId, expectedVersion, updates` | `commit, version, configuration, effective, changed` |
 | `model` | `botId, expectedVersion, selection` | `mainModel` |
 
 每项请求均含 `action, revision`。数据配置写入通过管理队列、Runtime Bot/原生维护屏障和双锁，锁内再次核验登记 revision。已有主/预留/域 Session 归属而 Runtime 不可用时拒绝。数据型 headless Host 保留无原生实体的核心保存入口；核心 `updateWorkspaceConfig` 的 `expectedVersion` 可选，兼容既有 CLI 调用；浏览器写入强制提供它。
@@ -58,4 +58,4 @@ P2 专项覆盖文件内容 CAS、相同 registry revision 的并发保存、环
 
 安装的 Web probe 直接调用固定 DSH `0.2.2-rc.5` 的 Settings/Credentials/LLM/Session 服务，验证数据配置 CAS、凭据只返回引用/掩码、原主 Session 模型事件与持久读取，不调用真实模型。具体执行结果记入 [RELEASE_NOTE](../RELEASE_NOTE.md)。
 
-原有 `npm run test:gui-management` 使用隔离 Web profile、tarball 与 Chromium，覆盖创建/导入/选择/修复/双窗口/刷新/断网/重启/注销/开关/卸载。新增编辑流程“创建 → 主 Session → 编辑 → 重启 → A/B 切换”、配置草稿多窗口冲突、重连及 Runtime/Models 界面传播由后续 `p2-gui` 验收；本任务不宣称 GUI 全流程已通过。环境准备见 [PLUGIN](../PLUGIN.md#浏览器验收)。
+原有 `npm run test:gui-management` 使用隔离 Web profile、tarball 与 Chromium，覆盖创建/导入/选择/修复/双窗口/刷新/断网/重启/注销/开关/卸载。`npm run test:gui-config` 保留已交付的数据表单流程，使用 agent-browser、真实 tarball 和隔离 Web Host，核验创建/原主 Session/编辑/保存/恢复默认、双窗口配置 CAS/草稿保留、环境有效值、非法输入、重连、A/B 隔离、重启、开关和卸载。已脱敏保存值禁写掩码，仅可显式清除；表单只投递改动字段，后台刷新保留草稿。它不证明更广的多窗口 Runtime/Models 表单传播；这些流程继续由 `p2-gui` 验收。环境准备见 [PLUGIN](../PLUGIN.md#浏览器验收)。

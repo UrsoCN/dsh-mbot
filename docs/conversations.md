@@ -142,6 +142,8 @@ const historical = await ctx.mbot.inspectConversationView(botId, record.source, 
 
 DSH `0.2.2-rc.5` 在原生 step 内再次执行 `refreshContext`，仅过滤 assemble 返回值不足以隔离 required provider。Runtime 用官方 Agent-scoped 空 context 覆盖已观察到的外来 provider；掩码随 Agent 保留，Runtime 重载可继续使用。最终 `llm/stream` 验证原生请求标记、Session/surface、原始事件投影、消息与工具历史；迟到 required context、输入改写、外来工具/PTC 或额外消息拒绝，普通模型请求不在中间件中改写。
 
+2026-12-07 的 [SDK 兼容核验](sdk-compatibility.md) 覆盖 rc.5、alpha.2 与当前 alpha.4：全局 agent-instructions 仍无公开 Agent/Session 排除配置，不能把 scoped context 掩码或安装夹具关闭全局贡献者当成该能力。公开域准入继续关闭；原生暂停/cold wake 和宿主 undici 修复也仍受上游发布契约阻塞。
+
 `domain-tools.js` 按契约安装独立 botctl schema：v4 只含 `boot`/`view`，v5/v6 另含本域 `remember`，同时限制继承的工具。每次执行核对持久域归属、本轮 lease 和精确参数，再走原生 sandboxPolicy/approval。`boot` 只能选当前角色；`view` 只能读快照清单内的路径，不能传宿主目录或私人路径，候选写入也只能走版本化 remember。scope-local 工具不受 DSH inherited restriction 约束，因此最终 schema 仍须精确核验。
 
 历史 user/assistant/tool 事件须来自本轮原生记录或已经 Git/context 联合验证的回合；不收养预先写入的私人历史，也不继承父 Session。旧派生系统/运行上下文通过原生 surface replacement 退役，原始日志保留。恢复时从 snapshot 捕获的 Inbox cut 取原消息并验 hash；准入失败而尚无 user/message 的回合也能验证，展示消息不能替代原输入字节。准备阶段失败保留未派发输入；最终模型检查发生在原生派发后时，保留真实失败终态，不伪造 queued 状态。
