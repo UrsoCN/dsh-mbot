@@ -2,5 +2,7 @@
 .env.*
 .m0-outside.*
 node_modules
+__pycache__/
+*.py[cod]
 *.tgz
 .issueq/
