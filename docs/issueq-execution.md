@@ -12,7 +12,7 @@ IssueQ 状态、原始日志、隔离 worktree 与验收报告保存在被忽略
 | `recovery-proc` | `/proc` 间歇拒绝、Writer 与实体联合恢复验收 | `core-handoff` |
 | `domain-lifecycle` | 默认逐域 Dreaming/compact、sleep/wake 与联合恢复 | `core-handoff`、`sdk-compat` |
 | `domain-admission` | 公开隔离域完整准入与实体激活 | `domain-lifecycle` 与每域贡献者隔离 |
-| `outbox` | 已验证路线的持久 outbox、ack 与不确定投递 | `domain-admission` |
+| `outbox` | 已验证路线的持久 outbox、ack 与不确定投递 | `core-handoff`；私人回复可独立推进，域回复仍受域准入限制 |
 | `peer` | 独立 Bot 的异步信封、权限、关联与 TTL | `outbox` |
 | `worker-extension` | 可证明的 Worker grants/生命周期与 compaction | `sdk-compat`、`core-handoff`；Bash 缺口仍暂缓 |
 | `extended-recovery` | 已支持 Writer 的扩展恢复与历史迁移 | `worker-extension` |
