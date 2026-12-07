@@ -4,6 +4,17 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### IssueQ 当前事务、消息、配置和恢复交付（2026-12-07）
+
+部署评估：polaris-debian 当前服务运行 Node 22.23.4，低于本包要求的 Node 24.9。已准备的 ARM64 组合 Host 在 RUN-81083562 的 HTTP 阶段达到 800 秒期限（exit 124，未产生 HTTP 完成报告）；新源/u转换 RUN-ba00139a 的 source apply 被 SQLITE_VIRTUAL_TABLE_UNSUPPORTED 拒绝。两者没有完整验收/交付证明，生产服务、原备份和现有 profile 保留，不部署失败或未完成的产物。设备上旁置的 Node 24 与安装准备不代表生产已升级。Worker 摘要与私有评测工具各自通过独立 QA，但尚未通过新候选 CI/交付；真实记忆模型质量评测、IM/peer 与公开域仍未完成。R5 继续暂缓。
+
+- 统一 journal source `6254bf1f0f72320e0701cc48047568481efb960b`，独立 QA `QA-6926fdce`，集成 `INT-198f9f4d-b6a2-40a6-9553-213dd982c6fe` / CI `CI-8a6a938e-6ff4-4312-9e9b-d938cdae4430` 已正式交付。当前生命周期/策略/必需证明、原生 marker、工作树外私有 publication anchor 和冻结历史 reader；真实发布/清除崩溃与单次恢复通过。
+- 可信 Host outbox source `51c5b9543b303e3666bb8a76dbd670d1429e588f`，独立 QA `QA-d36e3435`，集成 `INT-b6f76a74-9a0d-46fa-b50a-fe291ce5f133` / CI `CI-d9e886e9-a391-4579-ac46-f50c8f7fc4fb` 已正式交付。每次 enqueue/deliver/ack 联合重验原生/Git/journal，持久绑定目标、正文、attempt 与不确定阶段；源码/包及本地真实 SDK/进程崩溃恢复通过，未向真实 IM 账户发送。
+- 完整配置编辑与 Chromium source `d040a1a24d147d655228c1ebc4731af02a8852e0`，独立 QA `QA-d60ab805`，集成 `INT-b03611c3-419f-496e-b780-6f98ae5c5248` / CI `CI-ac16adba-ec0a-4b1d-b35f-856c3c509e00` 已正式交付。官方 ConfigEditor CAS、Runtime 有效值与原主 Session 模型选择、凭据掩码和部分成功；新确切源码 280 个包文件字节、双窗口/重连/重启/A-B/开关/卸载的真实 Chromium 及四安装通过。
+- 联合恢复 source `70e5185b8c746bc8e702413260c3554ee90da2c0`，独立 QA `QA-ba0056d4`，集成 `INT-f9853def-6d4a-4336-94a1-a075a950617f` / CI `CI-5f258444-603a-4f3f-9ce4-aacf51d7dc72` 已正式交付。测试仅在 PID/start/boot 确切退出且 Git/工作树/journal/私有 proof 未变后重试公开恢复；生产活/未知写者拒绝保持。两 Host、过期 Worker、并发 Inbox/配置、实体状态、实际 Web 重启及浏览器退出后的恢复联合验收通过。
+
+各确切候选完整回归通过后才由 delivery receipt 合入本地开发分支。原失败/超时记录仍保留；开发包版本仍为 `0.2.0-rc.1`，未创建 tag 或 npm 发布；dev 远端同步由本轮最终 Git 核验确认。Host 两层组合 ARM64、完整真实来源新转换、域生命周期/公开准入、真实 IM/peer 与实际私有模型评测继续待办，R5/Bash SDK 缺口/生产扫描器清理继续暂缓。后面的早期阶段记录反映当时状态。
+
 ### IssueQ 已交付的 Host 与 IM 维护层（2026-12-07）
 
 - 历史 reader 隔离与 drain/真实进程重启交接 source `1fb87582802b7bdf6a3782b9f8808810f3eba47d`，独立 QA `QA-bc3b21a1` 与集成 `INT-e44ce11c` 已交付；source/tarball 验证原 Session、Inbox、checkpoint、回复和摘要证明，跨 ABI 原位升级分支删除。统一 journal 仍待交付。

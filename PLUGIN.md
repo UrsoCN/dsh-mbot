@@ -37,7 +37,7 @@ dsh plugin --profile web add /tmp/dsh-mbot-0.2.0-rc.1.tgz
 
 `dsh.client` 声明客户端注入和 external；`dsh.bundle` 声明 patch 与 Linux/WSL 平台。关闭/卸载通过 Cordis effects 释放注册和监听，等待已转交操作；数据仓库保留。代码更新走 drain、实际旧进程退出与新 Host 恢复，保留原 Session/Inbox/审计；组件开关的 effect 生命周期与代码更新分别验证。
 
-核心重构按 [实施方案](docs/core-refactor-plan.md) 逐条迁移调用链：共享配置、outcome、repo/workspace/board、Host 常规数据命令和部分资料/证明读取已使用 `core/`。HostWriteProxy、统一 ConversationProfile、Node guard/render、Session/Agent/Tool adapter 和 Node 主事务已接入主调用链，历史 reader 已独立冻结；Bash 模型桥与无生产调用者 helper 已退役。代码更新以 drain + 实际 Host 重启为准，跨 ABI 原位升级已删除；统一 journal 仍在验收，已暂缓的 Bash 写者归属/扫描器保持原边界。
+核心重构按 [实施方案](docs/core-refactor-plan.md) 逐条迁移调用链：共享配置、outcome、repo/workspace/board、Host 常规数据命令和部分资料/证明读取已使用 `core/`。HostWriteProxy、统一 ConversationProfile、Node guard/render、Session/Agent/Tool adapter 和 Node 主事务已接入主调用链，历史 reader 已独立冻结；Bash 模型桥与无生产调用者 helper 已退役。代码更新以 drain + 实际 Host 重启为准，跨 ABI 原位升级已删除；统一 journal 的当前生命周期/策略/证明、私有 publication anchor 与冻结历史 reader 已交付，已暂缓的 Bash 写者归属/扫描器保持原边界。
 
 ## Host、工具与客户端边界
 
@@ -45,7 +45,7 @@ Host 通过官方 ConfigEditor 保存 profile 配置，操作开始时固定 Bot
 
 普通原生工具通过 sandboxPolicy/approval 获得配置数据目录的操作许可；模型不能指定任意宿主目录或命令。受管理主 Session 直接使用本轮 lease，Worker 只持任务派生 token。结构化工具不重入 owner IPC/FIFO，`run/tick/dream` 继续有嵌套防护。服务 argv 不经 shell，取消和卸载等待自己的子进程；凭据与许可在返回 Session 前脱敏。
 
-client 复用 DSH 命令事件和聊天视图，在主 Session 展示独立审计/控制卡片；结果默认不进入模型 role content。开发分支的 Plugins 面板已接通 Bot 实例管理与只读实体诊断，使用 owner-only Typert Remote、ConfigEditor revision 和已有绑定/退役流程；不要求预先存在管理 Session，完整配置编辑仍在 P2。注册、订阅、重连、开关/卸载和真实渲染须联合验证，见 [反馈](docs/runtime-feedback.md) 与 [管理面板](docs/management.md)。
+client 复用 DSH 命令事件和聊天视图，在主 Session 展示独立审计/控制卡片；结果默认不进入模型 role content。开发分支的 Plugins 面板已接通 Bot 实例管理与只读实体诊断，使用 owner-only Typert Remote、ConfigEditor revision 和已有绑定/退役流程；不要求预先存在管理 Session；开发分支已交付数据/Runtime 配置、凭据引用与原主 Session 模型编辑，分别捕获有效值并明确部分成功。注册、订阅、重连、开关/卸载和真实渲染须联合验证，见 [反馈](docs/runtime-feedback.md) 与 [管理面板](docs/management.md)。
 
 Runtime 不可用时 Agent-owned 闸门继续阻止业务执行；关闭先等待写者、Git 审计和消息/reply flush。中断恢复使用原生 writer/closers 与持久证据，未知契约拒绝，见 [恢复](docs/runtime-recovery.md) 与早期 [模块交接归档](docs/archive/runtime-handoff.md)。
 
@@ -90,6 +90,8 @@ npm run test:gui
 | `test:gui-sleep` | tarball 睡眠/唤醒卡片、原生 Inbox、刷新与 Host SIGKILL 后同 Session 续聊；通过 CLI 显式跳过 Dreaming，不调用真实模型 |
 | `test:gui-handoff` | 实际 Runtime 模块替换、原主 Session 与故障证明保留 |
 | `test:gui-migration` | 隔离旧安装包、只读旧回合迁移及同 Session 后续对话 |
+
+联合恢复入口 `node tests/recovery-combined.mjs` 已覆盖准确 PID/start/boot 退出证明、完整工作树/Git/私有 journal 字节、两 Host 归属、Inbox/配置并发和实体状态。测试只在确切 PID 消失或同出生身份 kernel zombie、现场完全未变后重走公开 recover；生产继续拒绝活或未知写者。真实 Runtime GUI 在恢复前关闭浏览器，之后重开原 Session 核验。
 
 恢复的 `/proc` 全进程核验与 Chromium 测试不得并行；新浏览器沙箱进程可能不可读，不能为验收放宽写者检查。
 

@@ -37,6 +37,7 @@
 | [消息准入](message-admission.md) | 所有者身份/来源、原生 Inbox、去重与投递收据 |
 | [本地 IPC](host-ipc.md) | 终端 botctl、profile 私有端点、断连/归属与 drain |
 | [请求结果](request-replies.md) | 原生/Git/journal 联合核验及固定回复信封 |
+| [可信 Host outbox](outbox.md) | 固定回复路线、持久 attempt/uncertain/delivery/ack 与实际进程恢复；真实 IM 接入待办 |
 | [统一 journal](unified-journal.md) | 当前生命周期/策略/证明、旧 turn v1–v6 与维护 v1–v3 冻结兼容 |
 | [turn 事务](turn-transactions.md) | 基准/锁、lease/permit、guard 与数据恢复范围 |
 | [反馈与停止](runtime-feedback.md)、[outcome](turn-outcomes.md) | 控制/审计卡片、捕获回合停止、故障计数 |
@@ -52,7 +53,7 @@
 | [原生 Worker](native-workers.md) | scoped botctl 执行、fresh 上下文、并发/取消及父审计 |
 | [Worker 恢复](worker-recovery.md) | 原生 closers、子事件证明、恢复 ledger 与模块交接 |
 | [持久恢复证据](durable-recovery.md) | 私有状态位置/权限/fsync、PID 与 boot_id |
-| [Runtime 恢复](runtime-recovery.md) | 前台协调、原生/Git/journal 单次结算及拒绝边界 |
+| [Runtime 恢复](runtime-recovery.md) | 前台协调、单次结算、准确退出证据和两 Host/Inbox/实体/GUI 联合验收；未知写者拒绝 |
 
 ## 历史记录与归档
 

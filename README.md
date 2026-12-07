@@ -2,7 +2,7 @@
 
 DeepSeek Harness 的 Cordis 插件，以 Markdown/Git 管理任务和长期记忆，提供受管理主 Session、Chief/Worker 派活、独立 Dreaming 和可恢复的运行事务。
 
-当前版本 **0.2.0-rc.1**，对应标签 `v0.2.0-rc.1`（2026-11-28）。Bot 实例、主 Session、持久恢复、上下文 checkpoint、自动/手动摘要、sleep/wake 和最小管理面板均已发布。隔离对话域、IM/peer/outbox、Worker Bash/文件/PTC 写工具、完整配置编辑及至少 7 天真实调度观察仍未完成。
+当前版本 **0.2.0-rc.1**，对应标签 `v0.2.0-rc.1`（2026-11-28）。Bot 实例、主 Session、持久恢复、上下文 checkpoint、自动/手动摘要、sleep/wake 和最小管理面板均已发布。隔离对话域、真实 IM/peer、Worker Bash/文件/PTC 写工具及至少 7 天真实调度观察仍未完成；开发分支已交付的可信 Host outbox 与完整配置编辑见下文。
 
 开发分支已增加 [conversation 身份与来源权限预留](docs/conversations.md)，registry v3 兼容 v1/v2；显式域资料清单可按固定 Git 版本检查。内部域事务已支持隔离资料快照、只读 boot/view、预算/脱敏与 checkpoint 恢复；原生提示和工具已接线，核验最终模型请求及历史来源；新 v5 契约支持本域候选写入、脱敏与原生/Git 审计，保留 v4 只读恢复。可信 Host 可通过 conversationMailbox 向已存在的域原生 Inbox 收信并去重。[独立域 Dreaming](docs/domain-dreaming.md) 已接通可信 Host 的无工具模型请求、持久维护、记忆/报告/checkpoint 同次提交及中断恢复。[活动域回合摘要](docs/managed-compaction.md#活动域回合摘要) 已增加 journal v6/policy 2、发送者来源、摘要复用/退役和单次恢复；[独立域手动 compact](docs/managed-compaction.md#独立域手动维护) 已接通可信 Host、Git 审计与冷恢复；额外域仍保持 `reserved`。全 Bot 睡眠 cutoff 与唤醒前校验已接入；默认多域 Dreaming/compact 串联、公开回合准入与实体激活、实际适配器继续开发。
 
@@ -17,7 +17,7 @@ DeepSeek Harness 的 Cordis 插件，以 Markdown/Git 管理任务和长期记�
 | [模块文档](docs/README.md) | 数据、Runtime、恢复和运维的详细契约 |
 | [AGENTS](AGENTS.md) | 框架维护约定 |
 
-开发分支已通过 IssueQ 独立 QA 和确切候选 CI 交付历史 reader 隔离与 drain/真实进程重启交接，以及两层独立的受维护 Host 补丁：原生暂停、无消息 wake、每 Session 贡献者隔离见 [Host 原语](docs/host-primitives.md)，加载前安装 undici 8.14.1 Web APIs 见 [安全安装](docs/host-security-install.md)。两层组合产物及 Polaris ARM64 验收仍待完成。 [Telegram/QQ 外部消费补丁](docs/im-platform-contracts.md) 已验证固定包与真实本地 SDK 生命周期；生产账户绑定、域准入和 outbox 仍待接齐。统一 journal 与完整 P2 GUI 仍在实现/验收中，未计为交付。
+开发分支已通过 IssueQ 独立 QA 和确切候选 CI 交付历史 reader 隔离与 drain/真实进程重启交接，以及两层独立的受维护 Host 补丁：原生暂停、无消息 wake、每 Session 贡献者隔离见 [Host 原语](docs/host-primitives.md)，加载前安装 undici 8.14.1 Web APIs 见 [安全安装](docs/host-security-install.md)。两层组合产物及 Polaris ARM64 验收仍待完成。 [Telegram/QQ 外部消费补丁](docs/im-platform-contracts.md) 已验证固定包与真实本地 SDK 生命周期；生产账户绑定和公开域准入仍待接齐。开发分支的 [统一 journal](docs/unified-journal.md)、[可信 Host outbox](docs/outbox.md)、完整 P2 编辑与 [联合恢复验收](docs/runtime-recovery.md) 已经独立 QA 和确切候选完整 CI 交付；本地适配器验收不代表真实 IM 部署。
 
 ## 安装
 
@@ -74,7 +74,7 @@ Web profile 的 `init` 创建独立 Git 数据、登记 Bot 和原生 DSH 工作
 
 ## 配置与管理面板
 
-开发分支的 DSH Plugins → MBot 面板已支持创建、导入、选择、打开、修复和注销，并自动诊断数据目录与缺失/归档的原生实体。每个 Bot 可通过“编辑配置”修改预算、超时和 headless 配置，显示保存值、有效值与来源；内容版本校验拒绝过期面板覆盖，后台刷新保留草稿。操作携带登记修订号，失败保留已创建的数据和身份，双窗口不会互相导航。`/mbot overview` 或 `botctl overview --profile web` 提供运行状态与只读 `effectiveConfig`，凭据只返回引用或掩码。Runtime、多模型凭据引用与 DSH 实体编辑仍待交付，见 [管理面板](docs/management.md) 和 [只读配置视图](docs/sleep-wake.md)。
+开发分支的 DSH Plugins → MBot 面板已支持创建、导入、选择、打开、修复和注销，并自动诊断数据目录与缺失/归档的原生实体。每个 Bot 可通过“编辑配置”修改预算、超时和 headless 配置，显示保存值、有效值与来源；内容版本校验拒绝过期面板覆盖，后台刷新保留草稿。操作携带登记修订号，失败保留已创建的数据和身份，双窗口不会互相导航。`/mbot overview` 或 `botctl overview --profile web` 提供运行状态与只读 `effectiveConfig`，凭据只返回引用或掩码。开发分支已支持 Runtime 编辑、凭据引用与原主 Session 模型选择；各层保存捕获有效值并显示部分成功，真实 Chromium 已覆盖双窗口冲突、重连、重启、A/B 切换和卸载。见 [管理面板](docs/management.md) 和 [只读配置视图](docs/sleep-wake.md)。
 
 Host 操作按显式 Bot → 调用 Session 的持久绑定 → profile 当前选择 → 旧 `workspace` 路由，在途操作固定原身份。配置保存走官方 ConfigEditor；升级保留角色、记忆、历史及旧 Session 归属。
 
@@ -106,7 +106,7 @@ botctl talk --profile web --bot <Bot-ID> --request-id manual-001 --text '整理�
 botctl receipt --profile web --bot <Bot-ID> --request-id manual-001 --wait
 ```
 
-同 ID 重试复用原消息；断连只结束等待。`confirmed/ended` 与 Git 事务成功是不同状态，回复查询联合核验原生/Git/journal。详见 [本地 IPC](docs/host-ipc.md) 和 [请求结果](docs/request-replies.md)。IM 投递/ack 和独立 Bot 通信尚未开放。
+同 ID 重试复用原消息；断连只结束等待。`confirmed/ended` 与 Git 事务成功是不同状态，回复查询联合核验原生/Git/journal。详见 [本地 IPC](docs/host-ipc.md) 和 [请求结果](docs/request-replies.md)。可信 Host 可通过 [outbox](docs/outbox.md) 绑定已审计回复的路线，查询 claimed/uncertain/delivered/acked 并显式重试；每次操作重验原生/Git/journal。真实 IM 绑定与独立 Bot 通信继续待办。
 
 注销使用 `/mbot remove <Bot>`，`/mbot removed` 查看退役身份。注销保留数据、日志、Inbox 和恢复证据，旧 Session 继续受闸门保护；重新 import 同一目录创建新身份。旧只读回合可先用 `botctl -C <目录> migrate-readonly --check` 核验，见 [Bot 退役](docs/bot-removal.md) 与 [旧回合迁移归档](docs/archive/legacy-migration.md)。
 

@@ -4,13 +4,13 @@
 
 ## 当前基线
 
-| 领域 | rc.1 已实现 | 仍待交付 |
+| 领域 | rc.1 已实现 | 开发分支进展与后续 |
 |---|---|---|
 | 实例与原生实体 | 稳定 Bot 登记、独立数据、原生工作区/主 Session、修复/选择/注销、旧 Session 退役 | 缺失/归档实体主动诊断、更多旧版迁移与故障验收 |
 | 执行与恢复 | turn 事务、前台工具、scoped Worker v3、持久私有证据/boot_id、已支持契约恢复、共享 gate ABI 2 模块交接 | Worker Bash/文件/PTC、其他写者及未知/缺日志旧契约；旧闸门原位迁移不再扩展 |
 | 上下文与维护 | turn checkpoint、原生自动/手动摘要、普通 turn 旧摘要退役、sleep/wake 和维护冷恢复 | Worker compaction、多 conversation 的维护与可见域扩展 |
-| 消息 | Web 多窗口、所有者私聊准入、本地 IPC、已审计回答查询 | 额外 conversation、IM、异步 peer、外部 outbox/ack |
-| 管理与运行 | 最小 Plugins 面板、只读 overview/effectiveConfig、cron/备份/clone/观察工具 | 完整 P2 编辑、跨层并发保存、至少 7 天实际观察 |
+| 消息 | Web 多窗口、所有者私聊准入、本地 IPC、已审计回答查询 | 开发分支已交付可信 Host outbox/ack；额外 conversation、真实 IM、异步 peer 继续待办 |
+| 管理与运行 | 最小 Plugins 面板、只读 overview/effectiveConfig、cron/备份/clone/观察工具 | 开发分支已交付完整 P2 编辑、跨层 CAS 和部分成功结果；至少 7 天实际观察继续暂缓 |
 | 性能与工程 | Runtime 四层拆分、100/300/1000 轮基准、首批恢复/事件/脱敏热点优化、CI 模板 | 更大规模与冷日志策略、完整旧版迁移矩阵 |
 
 正式版准备已配置 CI 回归与安装矩阵（Node 24.9.0 / 24、DSH 0.2.2-rc.5），仓库 workflow 与随包模板同步维护；远端运行结果与本地验收分别记录。
@@ -55,15 +55,15 @@ registry 通过官方 ConfigEditor 按 profile 原子保存 `schemaVersion/revis
 
 支持范围取舍：停止给旧 journal 与跨 ABI HMR 追加新能力，后续更新采用 drain + Host 重启；旧格式读取与活跃执行分开维护，不因清空 active journal 就丢弃历史 checkpoint/摘要/回复的解释能力。迁移前已有保护继续生效，完成替代验收后删除对应旧实现。可靠互斥优先于“零 flock”，结构化来源校验须有上游语义支持。
 
-当前完成的是共享基础与事务/写代理主调用链迁移：配置、outcome、repo/workspace/board、Host 常规 `botctl`、域视图、checkpoint 恢复、回执证明、`bin/mbot-turn` 的快照/guard/render/提交/恢复事务（`core/transaction/{turn-engine,guard,render}.js`）、受管回合/Actor 的 `HostWriteProxy` lease 签发/撤销/drain（含运行内 Unix 代理端点 `turn-proxy.sock`）以及纯 Node `bin/botctl` 已进入生产调用链，并已删除 `lib/turn.sh` 与 `lib/turn-recovery.sh`。Actor/域事务/Runtime recovery helper 已进程内化，无生产调用者的旧 snapshot/reply/state/actor/receipt/runtime-recovery/domain/维护 helper 与 Shell guard 已删除；Shell render 仅保留人工 ops 脱敏；`bin/mbot` 的 init/status/pause/resume/archive/recover 已走 Node 核心/事务桥，run/tick/dream 已共用纯 Node headless 事务、Dreaming 输入/验证/报告和 push，Host 直调并持有可取消/drain 的操作；旧 headless Shell 模型桥与 shell-permit 已删除。维护桥已为 Node，协议/文件核验共用核心且 Git 继承 scoped 双锁；`lib/permit.sh` 已删除，`bin/turn-writers.mjs` 必须等全部写者归属及恢复验收后清理；`ConversationProfile` 已接入 Session 身份、上下文捕获、工具投影和维护所有者校验，知识读取已共用核心；工具注册/审批/执行已共用 `plugin/conversation-tools.js` 和核心 argv/结果处理，Tool adapter 已接入原生定义与审批；私人/域/Worker 的固定提示段与 turn 来源元数据共用 `core/conversation/context.js`，原生来源与 surface 校验仍由 Host 持有；Session/Agent adapter 已接入既有实体解析、仅明确不存在时的主实体创建、冷实体只读检查与原 Inbox 回存；维护辅助模型流已共用官方 BlockAssembler 收集器；原生 Worker 修复与冷注销写句柄已收口至 adapter；独立只读 SDK reader 与 Session SDK 回退解析已收口至 `dsh-adapter/storage.js`；私人/域/Worker 上下文 surface 替换与摘要退役已由核心统一规划，原生桥合并至 `dsh-adapter/prompt.js`；摘要来源/渲染/封存与域消息信封已迁核心，headless Dreaming/事务、私人 compact、域 Dreaming/compact 及恢复已接入 `core/maintenance/lifecycle.js` 共用控制流，私人 native 维护保持到 flush/结算；域来源捕获、编辑计划、报告/知识版本认证与持久事务已进入核心，维护 journal 的既有 v1–v3 存储也已迁核心；`dsh-adapter/maintenance-evidence.js` 只绑定原生/Git 认证端口。`.mbot/config` 已有管理服务入口；transcript 月归档已有持久计划/提交意图与单次恢复，归档/恢复/GC 已通过 maintain CLI、Host IPC 与聊天命令接入 Bot/原生维护屏障；冻结 0.1/rc.1/dev 数据的原生 checkpoint/reply/域维护联合验收已通过，含真实归档 CLI SIGKILL 与单次恢复；统一 Conversation 的上下文/摘要/维护算法与实际入口合流已验收；Bash 写者归属及扫描器清理已暂缓，历史 reader 隔离与 drain/真实进程重启交接已独立 QA/CI 交付；统一 journal 仍未完成。实际版本 CLI 已生成并冻结 0.1/rc.1/dev 数据 Git bundle，当前私人 CLI 读取/对话提交/Dreaming/data-subprocesses 中断恢复及开发域 VIEW 读取已联合验收；后续原生/归档验收继续覆盖实际入口、崩溃恢复和旧历史，不能用模块数量或合成夹具代替迁移完成度。
+当前完成的是共享基础与事务/写代理主调用链迁移：配置、outcome、repo/workspace/board、Host 常规 `botctl`、域视图、checkpoint 恢复、回执证明、`bin/mbot-turn` 的快照/guard/render/提交/恢复事务（`core/transaction/{turn-engine,guard,render}.js`）、受管回合/Actor 的 `HostWriteProxy` lease 签发/撤销/drain（含运行内 Unix 代理端点 `turn-proxy.sock`）以及纯 Node `bin/botctl` 已进入生产调用链，并已删除 `lib/turn.sh` 与 `lib/turn-recovery.sh`。Actor/域事务/Runtime recovery helper 已进程内化，无生产调用者的旧 snapshot/reply/state/actor/receipt/runtime-recovery/domain/维护 helper 与 Shell guard 已删除；Shell render 仅保留人工 ops 脱敏；`bin/mbot` 的 init/status/pause/resume/archive/recover 已走 Node 核心/事务桥，run/tick/dream 已共用纯 Node headless 事务、Dreaming 输入/验证/报告和 push，Host 直调并持有可取消/drain 的操作；旧 headless Shell 模型桥与 shell-permit 已删除。维护桥已为 Node，协议/文件核验共用核心且 Git 继承 scoped 双锁；`lib/permit.sh` 已删除，`bin/turn-writers.mjs` 必须等全部写者归属及恢复验收后清理；`ConversationProfile` 已接入 Session 身份、上下文捕获、工具投影和维护所有者校验，知识读取已共用核心；工具注册/审批/执行已共用 `plugin/conversation-tools.js` 和核心 argv/结果处理，Tool adapter 已接入原生定义与审批；私人/域/Worker 的固定提示段与 turn 来源元数据共用 `core/conversation/context.js`，原生来源与 surface 校验仍由 Host 持有；Session/Agent adapter 已接入既有实体解析、仅明确不存在时的主实体创建、冷实体只读检查与原 Inbox 回存；维护辅助模型流已共用官方 BlockAssembler 收集器；原生 Worker 修复与冷注销写句柄已收口至 adapter；独立只读 SDK reader 与 Session SDK 回退解析已收口至 `dsh-adapter/storage.js`；私人/域/Worker 上下文 surface 替换与摘要退役已由核心统一规划，原生桥合并至 `dsh-adapter/prompt.js`；摘要来源/渲染/封存与域消息信封已迁核心，headless Dreaming/事务、私人 compact、域 Dreaming/compact 及恢复已接入 `core/maintenance/lifecycle.js` 共用控制流，私人 native 维护保持到 flush/结算；域来源捕获、编辑计划、报告/知识版本认证与持久事务已进入核心，维护 journal 的既有 v1–v3 存储也已迁核心；`dsh-adapter/maintenance-evidence.js` 只绑定原生/Git 认证端口。`.mbot/config` 已有管理服务入口；transcript 月归档已有持久计划/提交意图与单次恢复，归档/恢复/GC 已通过 maintain CLI、Host IPC 与聊天命令接入 Bot/原生维护屏障；冻结 0.1/rc.1/dev 数据的原生 checkpoint/reply/域维护联合验收已通过，含真实归档 CLI SIGKILL 与单次恢复；统一 Conversation 的上下文/摘要/维护算法与实际入口合流已验收；Bash 写者归属及扫描器清理已暂缓，历史 reader 隔离与 drain/真实进程重启交接已独立 QA/CI 交付；当前生命周期、策略和必需证明已统一为 [journal 契约](docs/unified-journal.md)，原生 marker 与私有 publication anchor 阻止降级和未闭合阶段绕过。实际版本 CLI 已生成并冻结 0.1/rc.1/dev 数据 Git bundle，当前私人 CLI 读取/对话提交/Dreaming/data-subprocesses 中断恢复及开发域 VIEW 读取已联合验收；后续原生/归档验收继续覆盖实际入口、崩溃恢复和旧历史，不能用模块数量或合成夹具代替迁移完成度。
 
-2026-12-03 将 Bash 受管范围生命周期与冷恢复接口缺口登记为 [已知缺陷](docs/native-runtime.md#bash-写者归属的-sdk-依赖)，上游讨论见 [Discussion #14809](https://github.com/deepseek-ai/deepseek-harness/discussions/14809)。此项与依赖它的扫描器清理暂缓，移出执行 TODO；现有扫描、writer scope 与 journal 保留。历史 reader 隔离与 drain/真实进程重启交接已交付，统一 journal 仍待交付；宿主文案断言继续等待完整来源语义。已合流的核心调用链可支持独立推进 P2 配置编辑，暂缓项不代表已交付。
+2026-12-03 将 Bash 受管范围生命周期与冷恢复接口缺口登记为 [已知缺陷](docs/native-runtime.md#bash-写者归属的-sdk-依赖)，上游讨论见 [Discussion #14809](https://github.com/deepseek-ai/deepseek-harness/discussions/14809)。此项与依赖它的扫描器清理暂缓，移出执行 TODO；现有扫描、writer scope 与 journal 保留。历史 reader 隔离与 drain/真实进程重启交接已交付，统一 journal 已独立 QA/候选 CI 交付，历史 reader 只解释原有事实；宿主文案断言继续等待完整来源语义。已合流的核心调用链可支持独立推进 P2 配置编辑，暂缓项不代表已交付。
 
-2026-12-07 当前已交付 [Host 原语](docs/host-primitives.md) 和 [undici 安全安装](docs/host-security-install.md) 两个独立维护层，分别通过固定来源/包字节、真实本地 SDK/HTTP 与恢复验收；组合安装与 ARM64 仍未验收。上游原版能力与受维护补丁分开声明。IM 外部消费/SDK drain 补丁已交付，实际平台绑定与 outbox/域准入仍待完成，见 [IM 契约](docs/im-platform-contracts.md)。
+2026-12-07 当前已交付 [Host 原语](docs/host-primitives.md) 和 [undici 安全安装](docs/host-security-install.md) 两个独立维护层，分别通过固定来源/包字节、真实本地 SDK/HTTP 与恢复验收；组合安装与 ARM64 仍未验收。上游原版能力与受维护补丁分开声明。IM 外部消费/SDK drain 补丁已交付，可信 Host outbox/ack 已交付，实际平台绑定与公开域准入仍待完成，见 [IM 契约](docs/im-platform-contracts.md)。
 
 ## 工程边界
 
-2026-12-03 的开发范围不预设未来版本兼容；2026-12-07 本次 IssueQ 执行已交付历史 reader 隔离和实际 drain/重启，保留既有审计解释与恢复边界。新契约按当前开发需要定义，跨 ABI 原位升级分支已退役。既有事务、锁、guard 和恢复证据继续执行，兼容收尾不再作为 P1/P2 的前置条件。统一 journal 仍可按后续实际调用链需要收敛，暂不单独安排旧格式迁移验收。
+2026-12-03 的开发范围不预设未来版本兼容；2026-12-07 本次 IssueQ 执行已交付历史 reader 隔离和实际 drain/重启，保留既有审计解释与恢复边界。新契约按当前开发需要定义，跨 ABI 原位升级分支已退役。既有事务、锁、guard 和恢复证据继续执行，兼容收尾不再作为 P1/P2 的前置条件。统一 journal 的当前生命周期/策略/证明契约已经收敛，原有 turn v1–v6 与维护 v1–v3 在冻结 reader 中解释；新证明不能通过删除字段或切换 reader 降级。
 
 | 路径 | 职责 |
 |---|---|
@@ -98,7 +98,7 @@ checkpoint 绑定知识内容 hash、原生有序来源 cut、Inbox 字节与阶
 
 sleep 固定 cutoff，独立 Dreaming 后按需 compact/checkpoint，再持久发布 sleeping；原生 Inbox 始终收信，wake 沿用原主 Session。维护中断按阶段核验，已提交 Dreaming 不重跑。详细契约见 [事务桥](docs/turn-transactions.md)、[checkpoint](docs/context-checkpoints.md)、[摘要](docs/managed-compaction.md)、[睡眠](docs/sleep-wake.md)。
 
-私有恢复证据放 Bot 工作树外的持久状态目录，检查 UID/权限/非软链祖先/格式版本，原子写和 fsync 后发布 journal；PID 出生身份与内核 boot_id 联合验证。前台 journal v2、Worker v3 和维护 journal 各按持久版本恢复；未知 Writer/缺失日志保持拒绝，独立数据 recover 不处理 agent-runtime。见 [持久证据](docs/durable-recovery.md)、[Runtime 恢复](docs/runtime-recovery.md)、[Worker 恢复](docs/worker-recovery.md)。
+私有恢复证据放 Bot 工作树外的持久状态目录，检查 UID/权限/非软链祖先/格式版本，原子写和 fsync 后发布 journal；PID 出生身份与内核 boot_id 联合验证。当前 turn 与维护以生命周期/策略/必需证明恢复，旧前台 v2、Worker v3 和维护 journal 由冻结 reader 按原版本解释；未知 Writer/缺失日志保持拒绝，独立数据 recover 不处理 agent-runtime。见 [持久证据](docs/durable-recovery.md)、[Runtime 恢复](docs/runtime-recovery.md)、[Worker 恢复](docs/worker-recovery.md)。
 
 ## 后续路线
 
@@ -110,7 +110,7 @@ sleep 固定 cutoff，独立 Dreaming 后按需 compact/checkpoint，再持久�
 | P1 阶段 3a | 持久 conversation、来源/记忆可见域、IM 路由与附件 | 主人私聊/群/不同用户隔离，多窗口与重启绑定正确 |
 | P1 阶段 3b | outbox/ack、异步 peer、路由/权限/correlation/hops/TTL | 回复只回原路线，重试与不确定状态可查询，A/B 互相请求不死锁 |
 | P1 阶段 4 | Worker grants、Bash/文件/PTC、compaction、扩展 Writer 恢复 | 真实工具/取消/并发写入/中断和旧契约拒绝通过 |
-| P2 完整管理 | 数据配置表单与内容版本校验已接通；继续补 Runtime、多模型凭据引用与 DSH 实体编辑 | 安装后的创建→对话→编辑→重启→切换，以及重连/开关/卸载闭合 |
+| P2 完整管理 | 开发分支已交付数据/Runtime 配置、凭据引用和原主 Session 模型编辑；各层保存捕获有效值并报告部分成功 | 安装后的创建→对话→编辑→重启→切换，以及重连/开关/卸载闭合 |
 
 ### 对话域与外部消息
 
@@ -138,7 +138,7 @@ outbox 复用已核验 replyId/replyRoute，区分投递确认与不确定；原
 
 ### 完整管理与配置
 
-开发分支已复用 `dsh.client`、lazy-CJS factory、Plugins 槽位与 ConfigForms 接通实例创建/导入/选择/打开/修复/注销、独立退役列表和主动实体诊断。owner-only Typert 管理接口独立于 Session，写操作携带稳定身份和 registry revision，复用原绑定/退役屏障；诊断只读原生元数据。详见 [管理面板](docs/management.md)。后续在现有 overview/effectiveConfig 基础上补预算、PAUSED、报告及配置编辑；SOUL/MEMORY 初期展示，写者规则不变。
+开发分支已复用 `dsh.client`、lazy-CJS factory、Plugins 槽位与 ConfigForms 接通实例创建/导入/选择/打开/修复/注销、独立退役列表和主动实体诊断。owner-only Typert 管理接口独立于 Session，写操作携带稳定身份和 registry revision，复用原绑定/退役屏障；诊断只读原生元数据。详见 [管理面板](docs/management.md)。开发分支已交付数据/Runtime 配置与原主 Session 模型编辑，使用官方保存接口和各层内容版本；PAUSED、报告与 SOUL/MEMORY 展示继续按各自范围完善，写者规则不变。
 
 插件默认项走 ConfigEditor/form revision；Bot `.mbot/config` 走静态校验、人类 Git 事务；DSH 实体仍由官方服务持有。凭据只存引用，不重复维护同一有效值，无效/并发/保存失败保留旧有效配置。Provider 透传策略应从硬编码 DeepSeek key 推广为受控多模型凭据引用。完整 GUI 的保存/重启/多标签页/开关/卸载必须实测，CLI/headless 继续独立可用。
 
