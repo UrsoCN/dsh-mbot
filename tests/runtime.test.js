@@ -5572,18 +5572,29 @@ test('owned runtime facts retire before older pre-step consumers while operation
 
 test('the managed deadline cancels the actual model before the aborted turn audit', { timeout: 30000 }, async t => {
   let aborted = false
+  const entered = Promise.withResolvers()
   const { ctx, ws, agent, requests } = await app(t, async options => {
+    assert.equal(options.signal.aborted, false, 'The model must enter before the deadline being tested')
+    entered.resolve()
     await new Promise(resolve => options.signal.addEventListener('abort', resolve, { once: true }))
     aborted = true
     return response('interrupted')
   })
   const config = join(ws, '.mbot/config')
-  await writeFile(config, (await readFile(config, 'utf8')).replace(/^MBOT_TIMEOUT=.*$/mu, 'MBOT_TIMEOUT=1'))
+  await writeFile(config, (await readFile(config, 'utf8')).replace(/^MBOT_TIMEOUT=.*$/mu, 'MBOT_TIMEOUT=10'))
   git(ws, 'add', '.mbot/config')
-  git(ws, 'commit', '-m', 'fixture: one second deadline')
+  git(ws, 'commit', '-m', 'fixture: ten second model cancellation deadline')
   const base = git(ws, 'rev-parse', 'HEAD')
   agent.followup(message('wait until timeout'))
-  await settle(ctx, agent)
+  // The timeout includes data admission and context capture. A one-second
+  // fixture can expire before model entry on a loaded host, which exercises
+  // abandoned admission rather than this actual model cancellation case.
+  const settled = settle(ctx, agent)
+  await Promise.race([entered.promise, settled.then(() => {
+    throw new Error('Managed deadline expired before the model cancellation case entered')
+  })])
+  assert.equal(requests.length, 1)
+  await settled
   assert.equal(aborted, true)
   assert.equal(requests.length, 1)
   assert.equal(git(ws, 'rev-list', '--count', `${base}..HEAD`), '1')
