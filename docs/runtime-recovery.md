@@ -153,3 +153,8 @@ Runtime 的前台 turn 保存 runtimeOwnership v1：foreground-only、workerDept
 ### 已交付 P2 上的恢复合流
 
 当前恢复 source `178995565db5eca5c3393fbf9198af2f690eb3cc` 与已交付 P2 候选 `44a60f21aef3981db30207d9402f91ff000f6a4a` 在测试辅助函数处产生一次内容冲突；保留 P2 的 orphaned Git PID/出生身份证明及其负例测试，并保留恢复 helper 的显式 retry 参数、完整现场证明与公开 coordinator 调用。新 coding Run `RUN-e89d3ca8` 的类型、恢复专项、联合恢复与 importer 检查通过，日志/hash 位于 `/tmp/mbot-recovery-p2-merge-o3byttjc/manifest.json`。本次仅合流已交付检查，不将原 QA/CI 改为新源证据；新确切源码的独立 QA 与完整候选 CI 待后续正式记录，生产活/未知写者拒绝保持。
+
+
+### deadline 夹具与固定安装器的收尾验收
+
+原候选 b787 的 CI-170ca535 一秒 deadline 用例在数据准入阶段耗尽预算，现场为 abandoned、Git 基准不变、未产生业务失败计数；原证据 .issueq/artifacts/recovery-ci-deadline-failure-20261207-0131.json 保留。阶段 fa06ed09d19c596810c05c3ff8a281e0cbddbd1d 将该夹具改为十秒且等待模型真实进入，再由原生自动 deadline 取消；专项、完整串行 npm test 和 importer 已通过，原日志/hash /tmp/mbot-recovery-deadline-RUN-c7e44c55-jl9v52u_/manifest.json 保留。其后联合验收在安装阶段 Corepack 查询 pnpm/latest 遇网络超时，尚未创建 Bot 或业务回合；原 /tmp/mbot-recovery-entities.cMp8ps/install.log 保留。本 Run 仅固定已核验公开 pnpm 12.23.0 二进制作为隔离验收 PATH，不修改生产恢复、writer 检查、用户配置或旧现场，重新通过完整联合入口；命令与 SHA 见 /tmp/mbot-recovery-fixed-pnpm-RUN-65c6ae06-9uci7d_i/manifest.json。新确切提交仍须独立 QA 与候选 CI 后才交付。
