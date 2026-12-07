@@ -4,6 +4,18 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 修复：headless Dreaming/tick/run 忽略 Web Models 页凭据导致 `MISSING_CREDENTIAL` 及静默失败（2026-12-08）
+
+- **缺陷现象与根因**：DSH 的 `headless` profile（`@deepseek-ai/dsh-headless/cordis.patch.yml`）默认禁用 `@deepseek-ai/dsh-credentials-local`（`credentials.disabled: true`），只读启动环境与 `.env`。用户通过 Web Models 页将 API Key（如 `refs.DEEPSEEK_API_KEY`）存入 `$DSH_HOME/.credentials.yaml` 后，Web 主会话可正常调用模型，但 `/mbot dream`、`/mbot tick`、`/mbot run`、`/mbot sleep` 的 Dreaming 阶段及独立 `mbot dream|tick|run` 在 `core/headless/run.js` 中启动 `dsh --profile headless --patch patches/dream.yml|run.yml` 时因未启用 `credentials` 而报 `MISSING_CREDENTIAL`。同时，`core/headless/run.js` 仅输出 `final.text` 与摘要行；当模型在调用前失败且 `final.text` 为空时，实际错误原因只落在 `dream-reports/<run>.meta.json` 与 `.mbot/runs/<run>.stderr`，聊天区与 CLI 输出看不到具体错误码与诊断。
+- **修复内容**：
+  - 在 `patches/dream.yml` 与 `patches/run.yml` 中显式启用 `- id: credentials` / `disabled: false`（不写入 `config:` 字段，保留用户在 `$DSH_HOME/profiles/headless/cordis.patch.yml` 中对 `credentials.config` 的自定义覆盖，并保持 `authorization`/`deepseek-account` 禁用），使 headless 模式按 DSH 标准顺序（`$DSH_HOME/.credentials.yaml` > 启动环境 > `<cwd>/.env` > `$DSH_HOME/.env`）解析 API Key。
+  - 在 `core/headless/run.js` 新增失败诊断摘要（`headlessFailureDetail`）：当 `failed` 为真时，依次提取已脱敏的 `final.reason.error`、runner `error` 事件、无正文时的 `stderr` 诊断/超时状态或 guard `violations`，直接输出至 CLI、`stdout`、`/mbot dream|tick|run` 错误卡片及 `/mbot sleep` 异常信息。
+  - 在 `core/workspace/redact.js` 与 `core/transaction/render.js` 增加 `$DSH_HOME/.credentials.yaml` 凭据提取（覆盖 `refs:` 标量/块值及 `records:` 敏感字段，跳过非敏感元数据），确保通过 Web Models 页保存的非 `sk-` 密钥同样在 transcript、dream-reports、审计元数据与命令输出中脱敏；同步更新 [headless 工作流](docs/headless.md) 与 [README](README.md)。
+- **验证（Node v22.23.2，DSH `0.2.2-rc.5`）**：
+  - 新增核心测试验证 `patches/dream.yml` 与 `patches/run.yml` 在真实 `dsh --profile headless --dump-config` 中启用 `credentials` 且保留自定义 `credentials.config.path`，并通过本地回环 HTTP 桩验证仅存放在隔离 `$DSH_HOME/.credentials.yaml`（`0600`）中的 `DEEPSEEK_API_KEY` 被真实 headless `dsh` 解析并随请求发出（无外网请求、无 `MISSING_CREDENTIAL`）。
+  - 新增 `runHeadless` 与 `/mbot dream` 命令测试覆盖 `MISSING_CREDENTIAL`、runner `error`、纯 `stderr` 失败、guard 违规透出以及 `.credentials.yaml` 密钥脱敏。
+  - `npm run check:types`、`npm run test:core`（59/59）、`npm run test:outbox`（4/4）、`npm run test:release`（1/1）、`npm run test:im-contract`（9/9）、`npm run test:plugin`（107/107）、`bash tests/run.sh`（64/64）、`npm pack --dry-run`（含 `patches/dream.yml` 与 `patches/run.yml`）与 `git diff --check` 全部通过；未运行真实外部 API 模型、Chromium GUI 或 `tests/runtime.test.js` 全量回归。
+
 ### 修复：DSH 权限预设切换（`user-approval`）导致回合拒绝与重复排队执行（2026-12-07）
 
 - **缺陷现象与根因**：在 DSH 中切换权限预设（如授予 Full access 执行 `/permission danger-full-access`）时，`@deepseek-ai/dsh-user-approval` 的 `ApprovalService.setPolicy(agent, policy)` 会通过 `agent.inject()` 向原生 `next-step` 队列注入一条 `source: { kind: 'user-approval' }` 策略切换通知（不立即唤醒回合）。当用户发送下一条 prompt（进入 `next-turn`）并触发回合时，DSH 同时 claim `next-step` 的 `user-approval` 与 `next-turn` 的用户输入；由于 `plugin/messages.js` 的 `operationalSources` 缺少 `user-approval`，准入阶段报错 `Message producer user-approval is not admitted to this managed conversation`，回合在 `step/start` 前失败且界面无回复。同时，`restoreAgentClaims` / `parkAgentMessages` 将全部未派发 claim 一并归还至 `next-turn`，导致原本属于 `next-step` 的 `user-approval` 通知与用户原 prompt 一同出现在待发送队列中；用户关闭第 1 条待发送通知后，原 prompt 仍留在 `next-turn`，再次发送同一 prompt 时触发连续两个回合重复执行。

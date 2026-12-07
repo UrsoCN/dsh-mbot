@@ -1,3 +1,5 @@
+- id: credentials
+  disabled: false
 - id: subagent
   config:
     maxDepth: 1

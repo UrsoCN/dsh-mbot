@@ -3,6 +3,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { extractCredentialYamlSecrets } from '../workspace/redact.js'
 
 const SECRET_ENV_KEY = /(?:API_KEY|TOKEN|PASSWORD|SECRET)$/u
 const ENV_LINE = /^(?:export\s+)?[A-Z_]*(?:API_KEY|TOKEN|PASSWORD|SECRET)=(.*)$/u
@@ -26,6 +27,10 @@ export function captureSecrets(workspace, env = process.env) {
       }
       raw.push(value)
     }
+  }
+  const credentialsFile = join(dshHome, '.credentials.yaml')
+  if (existsSync(credentialsFile)) {
+    try { raw.push(...extractCredentialYamlSecrets(readFileSync(credentialsFile, 'utf8'))) } catch {}
   }
   return [...new Set(raw.filter(s => typeof s === 'string' && s.length >= 8))].sort()
 }
@@ -199,5 +204,5 @@ export function renderAudit({
   writeFileSync(join(scratch, 'clean-events.json'), JSON.stringify(cleanEvents) + '\n', 'utf8')
   writeFileSync(join(scratch, 'meta.json'), JSON.stringify(meta, null, 2) + '\n', 'utf8')
   writeFileSync(join(scratch, 'transcript.md'), transcript, 'utf8')
-  return { meta, transcript, cleanEvents }
+  return { meta, transcript, cleanEvents, diagnostics }
 }

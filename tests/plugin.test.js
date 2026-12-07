@@ -2760,3 +2760,37 @@ test('current durable proof cannot become historical by deleting markers or chan
   assert.equal((await recoverDataAfterExitedScan(ctx, bot.botId, ws)).needed, false)
   assert.equal(git(ws, 'rev-parse', 'HEAD'), settled)
 })
+
+test('/mbot dream surfaces MISSING_CREDENTIAL diagnostics directly in command error output', async t => {
+  const { ctx, ws } = await app(t)
+  const mockDsh = join(root, `mock-dsh-missing-cred-${++seq}`)
+  const event = JSON.stringify({
+    type: 'final',
+    sessionId: 's-cmd',
+    reason: {
+      kind: 'error',
+      error: {
+        message: 'llm-deepseek: no API key for provider route "deepseek-official"',
+        code: 'MISSING_CREDENTIAL',
+      },
+    },
+    text: '',
+  })
+  await writeFile(mockDsh, `#!/usr/bin/env bash
+set -euo pipefail
+cat >/dev/null
+printf '%s\\n' '${event}'
+exit 1
+`, { mode: 0o755 })
+  const prevDsh = process.env.MBOT_DSH
+  process.env.MBOT_DSH = mockDsh
+  t.after(() => {
+    if (prevDsh === undefined) delete process.env.MBOT_DSH
+    else process.env.MBOT_DSH = prevDsh
+  })
+  const execution = await ctx.commands.execute({ session: Session.create('headless-dream-error') }, '/mbot dream', [], new AbortController().signal)
+  assert.equal(execution.result.kind, 'error')
+  assert.match(execution.result.text, /Error \(MISSING_CREDENTIAL\): llm-deepseek: no API key for provider route "deepseek-official"/u)
+  assert.match(execution.result.text, /dream .*: success=0; record=/u)
+  assert.equal(git(ws, 'status', '--porcelain'), '')
+})

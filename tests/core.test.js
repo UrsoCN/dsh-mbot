@@ -8,7 +8,8 @@ import { writeFileSync } from 'node:fs'
 import { selectDreamInputs } from '../core/maintenance/dream-inputs.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, writeFile, rm, symlink, mkdir, rename, lstat } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile, chmod, rm, symlink, mkdir, rename, lstat } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -25,7 +26,9 @@ import { applyRedactions, redactionSpans } from '../core/transaction/reply-proof
 import { currentBootId, processStart, validBootId } from '../core/transaction/process.js'
 import { HostWriteProxy, sendProxyRequest } from '../core/transaction/write-proxy.js'
 import { guardParent, snapshotIgnoredFiles, runGuard, recordViolation } from '../core/transaction/guard.js'
-import { captureSecrets, scrubValue, renderAudit, parseRawEvents } from '../core/transaction/render.js'
+import { captureSecrets, scrubText, scrubValue, renderAudit, parseRawEvents } from '../core/transaction/render.js'
+import { extractCredentialYamlSecrets, redact } from '../core/workspace/redact.js'
+import { runHeadless } from '../core/headless/run.js'
 import { executeBotctlInProcess } from '../core/transaction/botctl-exec.js'
 import {
   eventsToRawJsonl,
@@ -1370,4 +1373,185 @@ test('maintenance anchor authenticates complete contents and real process public
     await clearMaintenanceJournal(f.ws, f.env)
     await assert.rejects(readFile(f.anchor), { code: 'ENOENT' })
   })
+})
+
+test('headless patches enable DSH credentials store without clobbering user config and resolve .credentials.yaml', async t => {
+  for (const rel of ['patches/dream.yml', 'patches/run.yml']) {
+    const text = await readFile(join(root, rel), 'utf8')
+    assert.match(text, /^- id: credentials\n  disabled: false$/mu, `${rel} must enable credentials`)
+    assert.doesNotMatch(text, /^- id: credentials\n  disabled: false\n  config:/mu, `${rel} must not replace user credentials config`)
+  }
+  const dshCheck = spawnSync('which', ['dsh'], { encoding: 'utf8' })
+  if (dshCheck.status !== 0) return
+  const dshBin = dshCheck.stdout.trim()
+  const base = await mkdtemp('/tmp/mbot-headless-creds.')
+  t.after(() => rm(base, { recursive: true, force: true }))
+  const dshHome = join(base, 'dsh-home'), workDir = join(base, 'work')
+  await mkdir(join(dshHome, 'profiles', 'headless'), { recursive: true })
+  await mkdir(workDir, { recursive: true })
+  const customCredPath = join(base, 'custom-creds.yaml')
+  await writeFile(join(dshHome, 'profiles', 'headless', 'cordis.patch.yml'), `- id: credentials\n  config:\n    path: ${customCredPath}\n`)
+  const baseEnv = { ...process.env, DSH_HOME: dshHome, DSH_TELEMETRY_MODE: 'DISABLED' }
+  delete baseEnv.DEEPSEEK_API_KEY
+  for (const rel of ['patches/dream.yml', 'patches/run.yml']) {
+    const dumped = spawnSync(dshBin, ['--profile', 'headless', '--patch', join(root, rel), '--dump-config'], { env: baseEnv, encoding: 'utf8' })
+    assert.equal(dshCheck.status, 0)
+    assert.equal(dumped.status, 0, dumped.stderr)
+    assert.match(dumped.stdout, new RegExp(`- id: credentials\\n  name: '@deepseek-ai/dsh-credentials-local'\\n  disabled: false\\n  config:\\n    path: ${customCredPath.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}`, 'u'))
+  }
+  await rm(join(dshHome, 'profiles', 'headless', 'cordis.patch.yml'))
+  const fixtureKey = 'sk-headless-cred-fixture-0123456789abcdef'
+  await writeFile(join(dshHome, '.credentials.yaml'), `version: 1\nrefs:\n  DEEPSEEK_API_KEY: ${fixtureKey}\n`, { mode: 0o600 })
+  await chmod(join(dshHome, '.credentials.yaml'), 0o600)
+  const seenKeys = []
+  const server = createServer((req, res) => {
+    const apiKey = req.headers['x-api-key'] || (typeof req.headers.authorization === 'string' ? req.headers.authorization.replace(/^Bearer\s+/iu, '') : '')
+    if (apiKey) seenKeys.push(apiKey)
+    res.writeHead(401, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'fixture loopback auth reject' } }))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const { port } = server.address()
+  for (const rel of ['patches/dream.yml', 'patches/run.yml']) {
+    seenKeys.length = 0
+    const child = spawn(dshBin, ['--profile', 'headless', '--patch', join(root, rel), '--json', '--permission-mode', 'workspace-write', '--approval-policy', 'never', '-'], {
+      cwd: workDir,
+      env: { ...baseEnv, DEEPSEEK_BASE_URL: `http://127.0.0.1:${port}` },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    let stdout = '', stderr = ''
+    child.stdout.on('data', chunk => { stdout += chunk.toString('utf8') })
+    child.stderr.on('data', chunk => { stderr += chunk.toString('utf8') })
+    child.stdin.end('credential resolution probe\n')
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`dsh timed out for ${rel}`)) }, 30000)
+      child.once('error', error => { clearTimeout(timer); reject(error) })
+      child.once('close', () => { clearTimeout(timer); resolve() })
+    })
+    assert.ok(seenKeys.includes(fixtureKey), `${rel} should resolve DEEPSEEK_API_KEY from .credentials.yaml (stdout=${stdout}, stderr=${stderr})`)
+    assert.doesNotMatch(stdout + stderr, /MISSING_CREDENTIAL/u)
+  }
+})
+
+test('runHeadless surfaces MISSING_CREDENTIAL, runner errors, stderr diagnostics, and redacts .credentials.yaml secrets', async t => {
+  const base = await mkdtemp('/tmp/mbot-headless-diag.')
+  t.after(() => rm(base, { recursive: true, force: true }))
+  const ws = join(base, 'ws'), dshHome = join(base, 'dsh-home'), mockDsh = join(base, 'mock-dsh')
+  await mkdir(dshHome, { recursive: true })
+  const customRefSecret = 'custom-non-sk-ref-secret-99887766'
+  const customRecordSecret = 'custom-record-token-value-55443322'
+  const quotedRefSecret = 'quoted-"secret"-value-11223344'
+  const singleRefSecret = "single-'secret'-value-66778899"
+  const blockSecretLine = 'block-multiline-secret-line-445566'
+  const credsYaml = [
+    'version: 1',
+    'refs:',
+    `  DEEPSEEK_API_KEY: ${customRefSecret}`,
+    `  DOUBLE_QUOTED_KEY: ${JSON.stringify(quotedRefSecret)}`,
+    `  SINGLE_QUOTED_KEY: 'single-''secret''-value-66778899'`,
+    '  BLOCK_KEY: |-',
+    `    ${blockSecretLine}`,
+    '    second-secret-line-778899',
+    'records:',
+    '  llm-pi-ai/fixture:',
+    '    kind: grant',
+    '    payload:',
+    '      type: oauth',
+    `      access: ${customRecordSecret}`,
+    '      expires: 1786000000000',
+    '  llm-pi-ai/bedrock:',
+    '    kind: api-key',
+    '    env:',
+    '      AWS_PROFILE: prod-profile-name',
+    '      AWS_SECRET_ACCESS_KEY: aws-custom-secret-key-123456',
+  ].join('\n') + '\n'
+  await writeFile(join(dshHome, '.credentials.yaml'), credsYaml, { mode: 0o600 })
+  const extracted = extractCredentialYamlSecrets(credsYaml)
+  for (const secret of [customRefSecret, customRecordSecret, quotedRefSecret, singleRefSecret, blockSecretLine, 'aws-custom-secret-key-123456']) {
+    assert.ok(extracted.includes(secret), `expected ${secret} to be extracted`)
+  }
+  assert.ok(!extracted.includes('grant') && !extracted.includes('oauth') && !extracted.includes('prod-profile-name'))
+
+  const env = {
+    ...process.env,
+    DSH_HOME: dshHome,
+    XDG_CONFIG_HOME: join(base, 'config'),
+    GIT_AUTHOR_NAME: 'mbot tests', GIT_AUTHOR_EMAIL: 'mbot-tests@example.invalid',
+    GIT_COMMITTER_NAME: 'mbot tests', GIT_COMMITTER_EMAIL: 'mbot-tests@example.invalid',
+    MBOT_DSH: mockDsh,
+    MBOT_TIMEOUT: '15',
+  }
+  delete env.MBOT_RUN_ID; delete env.MBOT_PERMIT_TOKEN; delete env.DEEPSEEK_API_KEY
+  initWorkspace(ws, { templateDir: join(root, 'templates/workspace'), env })
+
+  const captured = captureSecrets(ws, env)
+  assert.ok(captured.includes(customRefSecret))
+  assert.ok(captured.includes(customRecordSecret))
+  assert.equal(scrubText(`leaked ${customRefSecret} and ${customRecordSecret} keep prod-profile-name`, captured), 'leaked [REDACTED] and [REDACTED] keep prod-profile-name')
+  const prevDshHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dshHome
+  try {
+    assert.equal(await redact(`leaked ${customRefSecret} and ${customRecordSecret}`, ws), 'leaked [REDACTED] and [REDACTED]')
+  } finally {
+    if (prevDshHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevDshHome
+  }
+
+  const missingCredEvent = JSON.stringify({
+    type: 'final',
+    sessionId: 's-1',
+    reason: {
+      kind: 'error',
+      error: {
+        message: `llm-deepseek: no API key for provider route "deepseek-official"; leaked ${customRefSecret}`,
+        code: 'MISSING_CREDENTIAL',
+      },
+    },
+    text: '',
+  })
+  await writeFile(mockDsh, `#!/usr/bin/env bash
+set -euo pipefail
+cat >/dev/null
+case "\${MOCK_CASE}" in
+  missing-cred)
+    printf '%s\\n' '${missingCredEvent}'
+    printf 'dsh: MISSING_CREDENTIAL: leaked %s\\n' '${customRefSecret}' >&2
+    exit 1
+    ;;
+  runner-error)
+    printf '%s\\n' '{"type":"error","code":"LOAD_FAILED","message":"failed to boot credentials provider"}'
+    exit 1
+    ;;
+  stderr-only)
+    printf '%s\\n' 'credentials-local: .credentials.yaml is readable beyond its owner (mode 644); run chmod 600' >&2
+    exit 1
+    ;;
+  missing-report)
+    printf '%s\\n' '{"type":"final","sessionId":"s-2","reason":{"kind":"completed"},"text":""}'
+    exit 0
+    ;;
+esac
+`, { mode: 0o755 })
+
+  const missingCred = await runHeadless({ cliWorkspace: ws, frameworkRoot: root, env: { ...env, MOCK_CASE: 'missing-cred' }, bot: 'dream', request: 'dream', dream: true })
+  assert.equal(missingCred.exitCode, 1)
+  assert.match(missingCred.stdout, /Error \(MISSING_CREDENTIAL\): llm-deepseek: no API key for provider route "deepseek-official"/u)
+  assert.doesNotMatch(missingCred.stdout, new RegExp(customRefSecret, 'u'))
+  assert.match(missingCred.stdout, /\[REDACTED\]/u)
+
+  const runnerErr = await runHeadless({ cliWorkspace: ws, frameworkRoot: root, env: { ...env, MOCK_CASE: 'runner-error' }, bot: 'dream', request: 'dream', dream: true })
+  assert.equal(runnerErr.exitCode, 1)
+  assert.match(runnerErr.stdout, /Error \(LOAD_FAILED\): failed to boot credentials provider/u)
+
+  const stderrOnly = await runHeadless({ cliWorkspace: ws, frameworkRoot: root, env: { ...env, MOCK_CASE: 'stderr-only' }, bot: 'dream', request: 'dream', dream: true })
+  assert.equal(stderrOnly.exitCode, 1)
+  assert.match(stderrOnly.stdout, /credentials-local: .*chmod 600/u)
+
+  // Clear PAUSED triggered after 3 consecutive failures before testing guard violation surfacing.
+  await rm(join(ws, '.mbot/PAUSED'), { force: true })
+  await writeFile(join(ws, '.mbot/failures'), '0\n')
+  const missingReport = await runHeadless({ cliWorkspace: ws, frameworkRoot: root, env: { ...env, MOCK_CASE: 'missing-report' }, bot: 'dream', request: 'dream', dream: true })
+  assert.equal(missingReport.exitCode, 1)
+  assert.match(missingReport.stdout, /Violations: dream-reports\/.* \(missing_dream_report\)/u)
 })

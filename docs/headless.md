@@ -19,7 +19,9 @@ mbot -C /tmp/mbot-example status
 
 每次 run 创建新的 headless Session，使用 workspace-write/never、框架 overlay、超时、全局 flock 和干净 Git 基准。嵌套运行、PAUSED、目录/控制路径异常在模型执行前检查。上下文由角色、长期记忆、看板、任务和请求组装，跨次进展以任务文件为准。
 
-Host 收集 NDJSON，检查退出码、final/reason 和 guard；恢复越权/非追加变更，校验 BOARD/tasks，生成脱敏 transcript/meta 后统一提交。不能将工具事件 completed 当作业务成功。合法任务产出可随失败审计保留，违规、模型失败和异常终止计失败；连续三次故障熔断，HEAD/控制路径异常立即暂停。
+DSH 的 `headless` profile 默认禁用托管凭据存储（`credentials.disabled: true`），导致通过 Web Models 页保存在 `$DSH_HOME/.credentials.yaml` 的 API Key 不可用。框架的 `patches/run.yml` 与 `patches/dream.yml` 显式设置 `credentials.disabled: false`（不覆盖用户自定义 `credentials.config`），按 DSH 标准顺序（`$DSH_HOME/.credentials.yaml` > 启动环境 > `<cwd>/.env` > `$DSH_HOME/.env`）解析 API Key，同时保持 `authorization`/`deepseek-account` 禁用，GUI 账号登录仍不代替 headless 的 API Key 配置。脱敏器同步读取 `$DSH_HOME/.credentials.yaml` 中的凭据值，避免非 `sk-` 密钥漏入审计记录或命令输出。
+
+Host 收集 NDJSON，检查退出码、final/reason 和 guard；恢复越权/非追加变更，校验 BOARD/tasks，生成脱敏 transcript/meta 后统一提交。不能将工具事件 completed 当作业务成功。当模型调用前或运行期失败且无回复正文（如 `MISSING_CREDENTIAL`、`AUTH`、runner 错误、stderr 诊断或 guard 违规）时，Host 在输出中直接附带脱敏错误摘要，供 CLI、`/mbot dream|tick|run` 与 `/mbot sleep` 可见。合法任务产出可随失败审计保留，违规、模型失败和异常终止计失败；连续三次故障熔断，HEAD/控制路径异常立即暂停。
 
 入库记录在 `transcripts/`，原始流/stderr 在被忽略且私有的 `.mbot/runs/`。顶层 token 不等于包含 Worker 的总成本。Git 元数据/提交失败保留证据并暂停，不能伪造成功；`resume` 只解除控制状态，不替代事务恢复或丢弃未提交改动。受管理 turn 的中断必须沿 [Runtime 恢复](runtime-recovery.md) 处理。
 

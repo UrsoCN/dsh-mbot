@@ -82,6 +82,39 @@ async function modelProcess(program, args, workspace, env, scratch, seconds, pus
   }
 }
 
+function headlessFailureDetail(audit, finalText = '') {
+  const parts = []
+  const reason = audit.meta.reason
+  if (reason && typeof reason === 'object' && reason.kind === 'error') {
+    const err = reason.error && typeof reason.error === 'object' ? reason.error : reason
+    const code = typeof err.code === 'string' && err.code.trim() ? err.code.trim() : ''
+    const message = typeof err.message === 'string' && err.message.trim() ? err.message.trim() : ''
+    if (code && message) parts.push(`Error (${code}): ${message}`)
+    else if (message) parts.push(`Error: ${message}`)
+    else if (code) parts.push(`Error (${code})`)
+  }
+  if (!parts.length) {
+    const errorEvent = audit.cleanEvents.findLast(event => event && typeof event === 'object' && event.type === 'error')
+    if (errorEvent) {
+      const code = typeof errorEvent.code === 'string' && errorEvent.code.trim() ? errorEvent.code.trim() : ''
+      const message = typeof errorEvent.message === 'string' && errorEvent.message.trim() ? errorEvent.message.trim() : ''
+      if (code && message) parts.push(`Error (${code}): ${message}`)
+      else if (message) parts.push(`Error: ${message}`)
+      else if (code) parts.push(`Error (${code})`)
+    }
+  }
+  if (!parts.length && !finalText) {
+    const diag = (audit.diagnostics || '').trim()
+    if (diag) parts.push(diag.length > 1000 ? `${diag.slice(0, 1000)}...` : diag)
+    else if (audit.meta.dsh_exit_code === 124) parts.push('Error: timed out (exit 124)')
+  }
+  if (!parts.length && audit.meta.violations?.length) {
+    parts.push(`Violations: ${audit.meta.violations.map(item => `${item.path} (${item.reason})`).join(', ')}`)
+  }
+  const detail = parts.join('\n')
+  return detail && (!finalText || !finalText.includes(detail)) ? detail : ''
+}
+
 export async function runHeadless({ cliWorkspace, frameworkRoot, env = process.env, bot = 'chief', request, task = '', tick = false, dream = false, signal, maintenanceCheck }) {
   if (Object.hasOwn(env, 'MBOT_RUN_ID') && env.MBOT_RUN_ID !== undefined) throw new Error(`nested mbot ${dream ? 'dream' : tick ? 'tick' : 'run'} is forbidden (MBOT_RUN_ID is set)`)
   if (Object.hasOwn(env, 'MBOT_PERMIT_TOKEN') && env.MBOT_PERMIT_TOKEN !== undefined) throw new Error('managed turn permit cannot fall back to a standalone run')
@@ -194,8 +227,15 @@ export async function runHeadless({ cliWorkspace, frameworkRoot, env = process.e
             },
             refresh: async () => {}, finish: async () => {}, close: async () => {},
             result: () => {
-              const final = audit.cleanEvents.findLast(event => event.type === 'final')?.text
-              return { exitCode: failed ? 1 : 0, stdout: pushMessage + (final ? final + '\n' : '') + `${mode} ${runId}: success=${failed ? 0 : 1}; record=${workspace}/${published.record}\n` }
+              const final = audit.cleanEvents.findLast(event => event.type === 'final')?.text || ''
+              const detail = failed ? headlessFailureDetail(audit, final) : ''
+              return {
+                exitCode: failed ? 1 : 0,
+                stdout: pushMessage
+                  + (final ? final + '\n' : '')
+                  + (detail ? detail + '\n' : '')
+                  + `${mode} ${runId}: success=${failed ? 0 : 1}; record=${workspace}/${published.record}\n`,
+              }
             },
           })
         } catch (error) {

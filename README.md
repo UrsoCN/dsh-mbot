@@ -88,7 +88,7 @@ Host 操作按显式 Bot → 调用 Session 的持久绑定 → profile 当前�
 | `MBOT_DSH` / `MBOT_GRANTS` | dsh / 空 |
 | `MBOT_PUSH_AFTER_DREAM` / `MBOT_PUSH_TIMEOUT` | 0（关闭）/ 30 秒 |
 
-凭据放被忽略的 `DSH_HOME/.env`（默认 `~/.dsh/.env`），不放 crontab 或命令参数。GUI 登录不代替 headless 的 key 配置。
+API Key 可通过 DSH Web Models 页保存至 `$DSH_HOME/.credentials.yaml`（headless overlay `patches/dream.yml` 与 `patches/run.yml` 已启用 `credentials`），或放于被忽略的 `DSH_HOME/.env`（默认 `~/.dsh/.env`）/启动环境，不放 crontab 或命令参数。GUI 账号登录仍不代替 headless 的 API Key 配置。
 
 ## 运行、维护与恢复
 
