@@ -148,3 +148,8 @@ Runtime 的前台 turn 保存 runtimeOwnership v1：foreground-only、workerDept
 全部日志 hash、固定 Action key/依赖、当前修改文件 hash、包核验及真实 Web/GUI 报告位置见 `/tmp/mbot-recovery-59b25419-evidence/manifest.json` 与 `installed-package.json`。已检查提交失败重放、Host 恢复后继续和 Worker 恢复截图。所有原生/Host、`/proc`、安装及浏览器命令共用 validation.lock 串行；三次 GUI 恢复均等待浏览器关闭，通过已安装的公开 botctl 完成，再重开原 Session 验证，没有浏览器与恢复扫描并行。私有 snapshot/当前 proof、原生日志、双锁、Git 与活/未知 writer 的拒绝检查保持；本次生产变更仅为不可检查 PID 的诊断增加扫描时 start/boot 身份。
 
 只修改分配 worktree 和本模块文档，根 README/TODO/DESIGN/RELEASE_NOTE 未修改。没有真实 profile/service、外部模型/账户消息、tag、push、publish、R5、Bash SDK 或生产扫描器清理操作。本次 Worker 实现和本地验收完成，剩余是 root 对最终 source 的独立 QA 与确切 Integration；不将原失败 Integration 或本地提交提升为交付。
+
+
+### 已交付 P2 上的恢复合流
+
+当前恢复 source `178995565db5eca5c3393fbf9198af2f690eb3cc` 与已交付 P2 候选 `44a60f21aef3981db30207d9402f91ff000f6a4a` 在测试辅助函数处产生一次内容冲突；保留 P2 的 orphaned Git PID/出生身份证明及其负例测试，并保留恢复 helper 的显式 retry 参数、完整现场证明与公开 coordinator 调用。新 coding Run `RUN-e89d3ca8` 的类型、恢复专项、联合恢复与 importer 检查通过，日志/hash 位于 `/tmp/mbot-recovery-p2-merge-o3byttjc/manifest.json`。本次仅合流已交付检查，不将原 QA/CI 改为新源证据；新确切源码的独立 QA 与完整候选 CI 待后续正式记录，生产活/未知写者拒绝保持。
