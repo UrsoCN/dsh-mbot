@@ -40,9 +40,11 @@ Runtime 重载/关闭、Agent 退出、主 Session 绑定改变或显式 dispose
 
 组装系统提示前，Runtime 验证所有本次 claim 的来源，await Session flush，再取得数据 lease。之后每个新 claim 的 steer/inject 也经过来源与持久化闸门，不能借已有 lease 绕过。最终 pre-step 结果允许原 claim 的消息和已核实的原生上下文来源，新增业务消息必须先进入准入路径。
 
-直接 `user/retry` 消息沿用 DSH 的所有者语义；带 `principal` 的非所有者消息被拒绝。MBot 信封核对 Bot、身份、格式及内容指纹。原生 runtime/time/tmux context、agent-instructions、user-question-reply、user-approval（`@deepseek-ai/dsh-user-approval` 的 `ApprovalService.setPolicy` / `/permission` 权限切换通知）、plan-mode、skill-catalog/invocation、session-reference、repeat-tool-reminder 保留；未接生命周期的 goal、jobs、peer 等来源暂停准入。新增来源需核实实际生产者，再补策略和验收，不能接受任意 kind。
+直接 `user/retry` 消息沿用 DSH 的所有者语义；带 `principal` 的非所有者消息被拒绝。MBot 信封核对 Bot、身份、格式及内容指纹。原生 runtime/time/tmux context、agent-instructions、user-question-reply、user-approval（`@deepseek-ai/dsh-user-approval` 的 `ApprovalService.setPolicy` / `/permission` 权限切换通知）、plan-mode、skill-catalog/invocation、session-reference、repeat-tool-reminder 保留；所有者私人主 Session 另单独准入精确形态的 `source: { kind: 'schedule' }`（`@deepseek-ai/dsh-schedule` 定时投递与 `[SCHEDULE CHANGE]` 变更通知，拒绝携带额外字段的伪造来源）；未接生命周期的 goal、jobs、peer 等来源继续暂停准入。隔离域（`domainScope`）与 Worker 均继续严格拒绝 `schedule`。新增来源需核实实际生产者，再补策略和验收，不能接受任意 kind。
 
-flush/来源/租约准入失败且未执行的输入返回唯一原生 Inbox，等待检查/后续唤醒；其中私人会话与 Worker 的原生运行通知（如 `user-approval`、`user-question-reply`）归还至 `next-step` 而非 `next-turn`，避免被展示为独立待发送用户消息或在唤醒后被单独拆成额外模型回合。Runtime 卸载会保留尚未模型可见的 claim；用户 stop 取消捕获的活动输入，保留其他待办。已模型可见的输入不会重新投递，工具/审计仍按原事务收尾。
+flush/来源/租约准入失败且未执行的输入返回唯一原生 Inbox，等待检查/后续唤醒；其中私人会话的原生运行通知（如 `user-approval`、`user-question-reply`）与 `[SCHEDULE CHANGE]` 外部调度变更通知归还至 `next-step`，而定时触发投递（`[SCHEDULE REMINDER]`）与普通用户输入一样归还至 `next-turn`，避免把定时唤醒误放入 `next-step` 或把通知拆成独立模型回合。Worker 仅将 `operationalSource` 归还至 `next-step`。Runtime 卸载会保留尚未模型可见的 claim；用户 stop 取消捕获的活动输入，保留其他待办。已模型可见的输入不会重新投递，工具/审计仍按原事务收尾。
+
+所有者私人主 Session 的受管前台工具同时涵盖 DSH 原生定时工具（`schedule_create`、`schedule_list`、`schedule_view`、`schedule_edit`），并在 `tools/pre-execute`、单调 `guard` 与 `tools/post-execute` 施加硬约束：（1）仅限所有者私人主 Session（`agent.id === bot.mainSessionId`），隔离域与 Worker 不可调用；（2）`schedule_create` 与 `schedule_edit` 仅允许 `target: 'this_session'`，硬拒绝 `new` / `new_once`，防止在 `bot.workspacePath` 创建绕过 MBot Runtime 闸门/锁/guard 的裸 Session；（3）`schedule_list`、`schedule_view`、`schedule_edit` 严格隔离为仅访问目标为当前主 Session 的任务，跨 Bot/全局任务不可读不可改，且分页基于本 Session 过滤结果精确计算；（4）`schedule_create` 与 `schedule_edit` 在非 `danger-full-access` 模式下触发原生用户审批（`ask`）。`/mbot remove` 注销 Bot 后保留退役 Session 的拒绝闸门且不擅自删除 Host 级定时任务，所有者可在 DSH 自动化面板停用或删除对应任务。
 
 ## 收据语义与故障
 

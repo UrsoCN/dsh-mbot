@@ -14,7 +14,7 @@ import { restoreContext } from './context-checkpoint.js'
 import { ensureNativeCompaction } from './compaction-backend.js'
 import { foregroundTools, installGates, createGateCell } from './gate-driver.js'
 import { ConversationSession, runtimeRecordType, validReceipt } from './conversation-session.js'
-import { operationalSource } from './messages.js'
+import { nextStepSource } from './messages.js'
 import { BotCoordinator } from './bot-coordinator.js'
 import { createOwnerMailbox, createConversationMailbox } from './mailbox-facade.js'
 import { createReplyOutbox } from './outbox.js'
@@ -387,7 +387,7 @@ export class MBotRuntime extends Service {
     const onlyHeldAdmission = state?.retiring && !state.current?.lease && !state.current?.admission
     if (state && !onlyHeldAdmission && (agent.status !== 'idle' || state.current && !state.current.settled)) throw new Error('Bot is busy; wait for its managed turn/audit before removal')
     if (onlyHeldAdmission) {
-      restoreAgentClaims(agent, state.current?.messages ?? [], undefined, { isNextStep: state.domainScope ? undefined : operationalSource })
+      restoreAgentClaims(agent, state.current?.messages ?? [], undefined, { isNextStep: state.domainScope ? undefined : nextStepSource })
     }
     if (state) {
       state.closing = true

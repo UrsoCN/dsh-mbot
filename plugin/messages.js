@@ -6,6 +6,17 @@ const operationalSources = new Set(['runtime-context', 'time-context', 'user-que
   'tmux-context', 'repeat-tool-reminder', 'plan-mode', 'skill-catalog', 'skill-invocation', 'session-reference',
   'user-approval'])
 export const operationalSource = message => operationalSources.has(message.source.kind)
+export function scheduleSource(message) {
+  const source = message?.source
+  return Boolean(source && source.kind === 'schedule' && Object.keys(source).length === 1)
+}
+export function scheduleNotice(message) {
+  if (!scheduleSource(message)) return false
+  return message.content?.length === 1 && message.content[0]?.type === 'text'
+    && typeof message.content[0].text === 'string'
+    && message.content[0].text.startsWith('[SCHEDULE CHANGE]\n')
+}
+export const nextStepSource = message => operationalSource(message) || scheduleNotice(message)
 const identifier = (value, name) => {
   if (typeof value !== 'string' || !value || value.length > 1024 || /[\0\r\n]/u.test(value)) throw new Error(`Invalid ${name}`)
   return value
@@ -145,9 +156,11 @@ export function validateSource(message, botId) {
     }
     return
   }
-  // Native operational producers retain their own source and authority. Jobs,
-  // goals and peer relays need their own lifecycle/permission integration.
-  if (operationalSource(message)) return
+  // Native operational producers retain their own source and authority.
+  // Owner-private main Sessions also admit exact DSH schedule deliveries and
+  // change notices (isolated domains and Workers never call validateSource).
+  // Jobs, goals and peer relays still need their own lifecycle integration.
+  if (operationalSource(message) || scheduleSource(message)) return
   throw new Error(`Message producer ${String(source.kind)} is not admitted to this managed conversation`)
 }
 

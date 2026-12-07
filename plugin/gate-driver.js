@@ -3,7 +3,7 @@ import { parkAgentMessages } from './dsh-adapter/agents.js'
 // Agent-owned gate driver. Code/ABI upgrades require drain + Host restart.
 // Gates outlive Runtime module reloads via the shared Agent-keyed cell registry.
 import { botSections, reconcileContext, turnContext, domainPresentation, maskForeignDomainContexts, validateDomainStep, validateDomainSurface } from './dsh-adapter/prompt.js'
-import { operationalSource } from './messages.js'
+import { operationalSource, nextStepSource } from './messages.js'
 import { nativeModelSelectionNotice } from './configuration.js'
 import { managedCompaction, verifyManagedCompactions } from './compaction.js'
 import { runtimeCells as cells, gateSchemaVersion } from './runtime-cells.js'
@@ -12,8 +12,81 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { domainMaintenanceOwner } from './domain-maintenance.js'
 
+const scheduleTools = new Set(['schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit'])
+
 export const foregroundTools = ['botctl', 'bash', 'read', 'read_image', 'write', 'edit', 'apply_patch', 'glob', 'grep',
-  'web_search', 'web_fetch', 'ask_user_question', 'session_search', 'session_event_search', 'session_trace', 'session_event_trace', 'session_event_read']
+  'web_search', 'web_fetch', 'ask_user_question', 'session_search', 'session_event_search', 'session_trace', 'session_event_trace', 'session_event_read',
+  'schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit']
+
+function ownsScheduleTask(task, sessionId) {
+  return Boolean(task && typeof task === 'object'
+    && task.target?.kind === 'session' && task.target?.sessionId === sessionId)
+}
+
+function scheduleToolDenial(state, agent, exec) {
+  if (state.worker || state.domainScope) return 'Scheduled task tools are only available on an owner-private main Session'
+  const bot = state.runtime.ctx.mbot.bot({ botId: state.botId })
+  if (!bot || agent.id !== bot.mainSessionId) return 'Scheduled task tools are only available on a managed Bot main Session'
+  if (exec.name === 'schedule_create' && exec.arguments?.target !== 'this_session') {
+    return 'Managed Bots can only create scheduled tasks targeting this_session'
+  }
+  if (exec.name === 'schedule_edit' && exec.arguments?.target !== undefined && exec.arguments?.target !== 'this_session') {
+    return 'Managed Bots can only target this_session for scheduled tasks'
+  }
+  return undefined
+}
+
+function formatScheduleLocalIso(task) {
+  let timeZone = 'UTC'
+  if (task.kind === 'rrule' && typeof task.rrule === 'string') {
+    const match = /^DTSTART;TZID=([^:\r\n;]+):/mu.exec(task.rrule)
+    if (match?.[1]) timeZone = match[1]
+  } else if (typeof task.timeZone === 'string' && task.timeZone) {
+    timeZone = task.timeZone
+  }
+  try {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+      timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    }).formatToParts(new Date(task.scheduledAt)).map(part => [part.type, part.value]))
+    return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`
+  } catch {
+    return String(task.scheduledAt ?? '').replace(/\.\d+Z$/u, '').replace(/Z$/u, '')
+  }
+}
+
+function projectScheduleTask(task, existing) {
+  if (existing) return existing
+  const { involvedSessionIds: _involved, createdAt: _created, executionActive: _execution, deliveryFloorEndsAt: _floor, lastDelivery, ...record } = task
+  return {
+    ...record,
+    scheduledAtLocal: formatScheduleLocalIso(task),
+    ...(lastDelivery === undefined ? {} : {
+      lastDelivery: {
+        scheduledAt: lastDelivery.scheduledAt,
+        deliveredAt: lastDelivery.deliveredAt,
+        targetSessionId: lastDelivery.targetSessionId,
+      },
+    }),
+  }
+}
+
+async function scopeScheduleListResult(state, agent, args, value) {
+  const existingById = new Map(value.items.filter(item => ownsScheduleTask(item, agent.id)).map(item => [item.id, item]))
+  const schedule = state.runtime.ctx.get('schedule')
+  const limit = Number.isSafeInteger(value.limit) && value.limit >= 1 ? value.limit : 100
+  const offset = Number.isSafeInteger(value.offset) && value.offset >= 0 ? value.offset : 0
+  if (schedule && typeof schedule.catalog === 'function') {
+    const active = typeof args?.active === 'boolean' ? args.active : undefined
+    const all = await schedule.catalog()
+    const owned = all.filter(task => ownsScheduleTask(task, agent.id)
+      && (active === undefined || (active ? task.status === 'active' : task.status !== 'active')))
+    const items = owned.slice(offset, offset + limit).map(task => projectScheduleTask(task, existingById.get(task.id)))
+    return { items, shown: items.length, total: owned.length, limit, offset }
+  }
+  const items = [...existingById.values()]
+  return { ...value, items, shown: items.length, total: items.length }
+}
 
 export function createGateCell() {
   return { schemaVersion: gateSchemaVersion }
@@ -108,7 +181,7 @@ export function installGates(agent, cell) {
     catch (error) {
       const messages = cell.state?.current?.messages ?? cell.parked ?? []
       if (input.signal && !input.signal.aborted && messages.length) {
-        parkAgentMessages(agent, messages, { isNextStep: cell.state?.domainScope ? undefined : operationalSource })
+        parkAgentMessages(agent, messages, { isNextStep: cell.state?.domainScope ? undefined : nextStepSource })
         if (cell.state?.current) cell.state.current.messages = []
         cell.parked = []
       }
@@ -189,6 +262,50 @@ export function installGates(agent, cell) {
     if (state.domainScope) validateDomainSurface(await state.runtime.ctx.sessionQuery.readSurface(agent.id), state, record, turnContext(record))
     return next()
   }, { prepend: true })
+  on('tools/pre-execute', async (exec, next) => {
+    if (!scheduleTools.has(exec.name)) return next()
+    let state
+    try { state = requireState(cell) }
+    catch (error) { return { kind: 'deny', reason: error.message } }
+    if (exec.agent !== agent || !state.current?.lease || state.current.ended) {
+      return { kind: 'deny', reason: 'No active MBot turn owns this tool call' }
+    }
+    const denial = scheduleToolDenial(state, agent, exec)
+    if (denial) return { kind: 'deny', reason: denial }
+    if (exec.name === 'schedule_view' || exec.name === 'schedule_edit') {
+      const schedule = state.runtime.ctx.get('schedule')
+      if (!schedule || typeof schedule.view !== 'function') {
+        return { kind: 'deny', reason: 'Schedule service is unavailable for managed ownership verification' }
+      }
+      const id = typeof exec.arguments?.id === 'string' ? exec.arguments.id.trim() : ''
+      if (!id) {
+        if (exec.name === 'schedule_edit') return { kind: 'deny', reason: 'Scheduled task id is required' }
+      } else {
+        let existing
+        try { existing = await schedule.view({ id }) }
+        catch { return { kind: 'deny', reason: 'Scheduled task ownership could not be verified' } }
+        if (existing && typeof existing === 'object' && 'target' in existing) {
+          if (!ownsScheduleTask(existing, agent.id)) {
+            return { kind: 'deny', reason: 'Managed Bots can only view or modify scheduled tasks targeting their own main Session' }
+          }
+        } else if (exec.name === 'schedule_edit') {
+          return { kind: 'deny', reason: 'Scheduled task not found in this managed Bot main Session' }
+        }
+      }
+    }
+    if (exec.name === 'schedule_create' || exec.name === 'schedule_edit') {
+      const mode = state.runtime.ctx.get('sandboxPolicy')?.resolve({ session: agent.session })?.mode
+      if (mode !== 'danger-full-access') {
+        const action = exec.name === 'schedule_create' ? 'Create'
+          : exec.arguments?.action === 'delete' ? 'Delete' : 'Update'
+        return {
+          kind: 'ask',
+          reason: `${action} a scheduled task targeting this managed Bot main Session (${state.botId}).`,
+        }
+      }
+    }
+    return next()
+  }, { prepend: true })
   guard(exec => {
     try {
       const state = requireState(cell)
@@ -197,6 +314,10 @@ export function installGates(agent, cell) {
       if (['spawn_agent', 'send_message'].includes(exec.name)) return 'Use botctl Worker operations bound to this audited turn'
       if (!state.runtime.foreground.has(exec.name)) return 'This tool has no managed foreground lifetime contract'
       if (state.current.lease.runtimeOwnership && !state.current.lease.runtimeOwnership.tools.includes(exec.name)) return 'This tool was not in the captured turn ownership contract'
+      if (scheduleTools.has(exec.name)) {
+        const denial = scheduleToolDenial(state, agent, exec)
+        if (denial) return denial
+      }
       if (exec.name === 'bash' && (cell.bashFiber?.state !== 2
         || ctx.tools.get('bash', agent, exec.toolSet) !== ctx.tools.get('bash', agent))) {
         // Cordis const enum FiberState.ACTIVE is 2. Reject a tool admission
@@ -215,8 +336,16 @@ export function installGates(agent, cell) {
     finally { record.calls.delete(operation) }
   })
   on('tools/post-execute', async (exec, result, next) => {
-    const decision = await next()
-    const lease = cell.state?.current?.lease
+    let decision = await next()
+    const state = cell.state
+    if (exec.name === 'schedule_list' && state && !state.worker && !state.domainScope
+      && !result.isError && decision.kind === 'accept'
+      && result.value && typeof result.value === 'object' && Array.isArray(result.value.items)) {
+      const scoped = await scopeScheduleListResult(state, agent, exec.arguments, result.value)
+      decision = { ...decision, value: scoped }
+      delete decision.content
+    }
+    const lease = state?.current?.lease
     return lease ? lease.redactResult(decision) : decision
   })
   if (!installed) {

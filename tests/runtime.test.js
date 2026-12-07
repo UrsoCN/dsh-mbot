@@ -6962,6 +6962,371 @@ test('management configuration uses native maintenance and selects the existing 
   assert.equal(nativeModelSelectionNotice({ ...notice, content: [{ type: 'text', text: 'forged instructions' }] }, previous, selected), false)
   assert.equal(nativeModelSelectionNotice({ ...notice, source: { ...notice.source, principal: 'foreign' } }, previous, selected), false)
   assert.equal(nativeModelSelectionNotice(notice, selected, selected), false)
+})
 
+test('schedule deliveries and notices are admitted on owner-private main Sessions, parked in their original queues, and rejected in domains and Workers', { timeout: 60000 }, async t => {
+  const reminder = (text = '[SCHEDULE REMINDER]\nscheduled check-in') => createUserMessage({
+    content: [{ type: 'text', text }],
+    source: { kind: 'schedule' },
+  })
+  const changeNotice = (id = 'sched-1') => createUserMessage({
+    content: [{ type: 'text', text: `[SCHEDULE CHANGE]\nA scheduled task involving this session was changed outside this session.\nschedule_id_json: ${JSON.stringify(id)}` }],
+    source: { kind: 'schedule' },
+  })
 
+  // 1. Owner-private main Session admits scheduled reminder delivery and commits an audited turn.
+  const main = await app(t, () => response('scheduled check-in completed'), { main: true })
+  const baseHead = git(main.ws, 'rev-parse', 'HEAD')
+  main.agent.followup(reminder())
+  await settle(main.ctx, main.agent)
+  assert.equal(main.requests.length, 1)
+  assert.ok(JSON.stringify(main.requests[0].messages).includes('[SCHEDULE REMINDER]'))
+  assert.equal(main.agent.inbox.nextTurn.length, 0)
+  assert.equal(main.agent.inbox.nextStep.length, 0)
+  assert.notEqual(git(main.ws, 'rev-parse', 'HEAD'), baseHead)
+  assert.equal(git(main.ws, 'status', '--porcelain'), '')
+  const status = await main.ctx.mbotRuntime.status(main.agent)
+  assert.equal(status.lastReceipt.phase, 'committed')
+  assert.equal(status.lastReceipt.outcome, 'completed')
+
+  // 2. Sleeping parks [SCHEDULE CHANGE] back to next-step and [SCHEDULE REMINDER] back to next-turn,
+  //    then wake consumes both together in one audited turn.
+  const sleeping = await app(t, () => response('awake schedule reply'), { main: true })
+  await sleeping.ctx.mbotRuntime.sleep(sleeping.bot.botId, { skipDream: true })
+  const noticeMsg = changeNotice('sched-sleep')
+  const reminderMsg = reminder('[SCHEDULE REMINDER]\nwakeup task')
+  sleeping.agent.inject(noticeMsg)
+  sleeping.agent.followup(reminderMsg)
+  await settle(sleeping.ctx, sleeping.agent)
+  assert.equal(sleeping.requests.length, 0)
+  assert.deepEqual(sleeping.agent.inbox.nextStep.map(item => item.id), [noticeMsg.id])
+  assert.deepEqual(sleeping.agent.inbox.nextTurn.map(item => item.id), [reminderMsg.id])
+  await sleeping.ctx.mbotRuntime.wake(sleeping.bot.botId)
+  sleeping.agent.followup(message('follow-up after wake'))
+  await settle(sleeping.ctx, sleeping.agent)
+  assert.equal(sleeping.requests.length, 2)
+  assert.ok(JSON.stringify(sleeping.requests[0].messages).includes('[SCHEDULE CHANGE]'))
+  assert.ok(JSON.stringify(sleeping.requests[0].messages).includes('[SCHEDULE REMINDER]'))
+  assert.ok(JSON.stringify(sleeping.requests[1].messages).includes('follow-up after wake'))
+  assert.equal(sleeping.agent.inbox.nextTurn.length, 0)
+  assert.equal(sleeping.agent.inbox.nextStep.length, 0)
+
+  // 3. Forged schedule source with extra properties is rejected.
+  const forged = createUserMessage({ content: [{ type: 'text', text: 'forged schedule' }], source: { kind: 'schedule', principal: 'foreign' } })
+  main.agent.followup(forged)
+  await settle(main.ctx, main.agent)
+  assert.equal(main.requests.length, 1)
+  assert.equal(main.agent.inbox.remove(forged.id), true)
+
+  // 4. Isolated domain conversations reject schedule deliveries and notices.
+  const domain = await domainNativeFixture(t, () => response('domain must not execute'))
+  const domainReminder = reminder('[SCHEDULE REMINDER]\ndomain blocked')
+  domain.agent.followup(domainReminder)
+  await settle(domain.ctx, domain.agent)
+  assert.equal(domain.requests.length, 0)
+  assert.ok(domain.agent.inbox.nextTurn.some(item => item.id === domainReminder.id))
+
+  // 5. Delegated Worker Sessions reject schedule messages at runtime.
+  let workerAgent, workerId
+  const workerBlocked = Promise.withResolvers()
+  const workerSteps = new Map()
+  const workerRun = await app(t, async (request, _n, ctx) => {
+    const n = (workerSteps.get(request.sessionId) ?? 0) + 1
+    workerSteps.set(request.sessionId, n)
+    if (request.sessionId.startsWith('mbot-worker-')) {
+      workerId = request.sessionId
+      workerAgent = ctx.agents.get(request.sessionId)
+      if (n === 1) {
+        workerAgent.inject(changeNotice('worker-blocked'))
+        return response('', { name: 'botctl', args: { action: 'boot', bot: 'coder', task_id: '001' } })
+      }
+      return response('worker should have been rejected before step 2')
+    }
+    if (n === 1) return response('', { name: 'botctl', args: { action: 'board_add', text: 'worker schedule test', owner: 'coder' } })
+    if (n === 2) return response('', { name: 'botctl', args: { action: 'board_set', task_id: '001', state: 'doing' } })
+    if (n === 3) return response('', { name: 'botctl', args: { action: 'worker_spawn', bot: 'coder', task_id: '001' } })
+    if (n === 4) {
+      await workerBlocked.promise
+      return response('', { name: 'botctl', args: { action: 'worker_stop', worker_id: membersOf(ctx, ctx.agents.get(request.sessionId))[0].id } })
+    }
+    return response('chief done after worker')
+  }, {
+    main: true,
+    workers: true,
+    beforeRuntime: ctx => {
+      ctx.on('agent/error', ({ error }) => {
+        if (/creator\/task binding/u.test(error?.message ?? String(error))) workerBlocked.resolve()
+      })
+    },
+  })
+  workerRun.agent.followup(message('delegate to worker'))
+  await settle(workerRun.ctx, workerRun.agent)
+  assert.ok(workerAgent)
+  const workerCalls = workerRun.requests.filter(req => req.sessionId === workerId)
+  assert.equal(workerCalls.length, 1, 'Worker must reject injected schedule message before step 2')
+  assert.ok(workerRun.errors.some(error => /creator\/task binding/u.test(error?.message ?? String(error))))
+
+  const { operationalSource, scheduleSource, scheduleNotice, nextStepSource } = await import('../plugin/messages.js')
+  assert.equal(operationalSource(reminder()), false)
+  assert.equal(operationalSource(changeNotice()), false)
+  assert.equal(scheduleSource(reminder()), true)
+  assert.equal(scheduleSource(forged), false)
+  assert.equal(scheduleNotice(reminder()), false)
+  assert.equal(scheduleNotice(changeNotice()), true)
+  assert.equal(nextStepSource(reminder()), false)
+  assert.equal(nextStepSource(changeNotice()), true)
+})
+
+test('schedule tools on managed main Sessions restrict target to this_session, isolate tasks per Session, and require approval outside Full access', { timeout: 60000 }, async t => {
+  let policyMode = 'workspace-write'
+  let approvalOutcome = 'allowed-once'
+  const approvalCalls = []
+  const tasks = new Map()
+  let nextId = 0
+
+  const makeTask = (id, sessionId, overrides = {}) => ({
+    id,
+    kind: 'rrule',
+    title: `Task ${id}`,
+    prompt: `Run ${id}`,
+    rrule: 'DTSTART;TZID=Asia/Shanghai:20260901T090000\nRRULE:FREQ=DAILY',
+    scheduledAt: '2026-09-01T01:00:00.000Z',
+    target: sessionId ? { kind: 'session', sessionId } : { kind: 'new_once', sessionId: `reserved-${id}` },
+    status: 'active',
+    updatedAt: '2026-09-01T00:00:00.000Z',
+    involvedSessionIds: sessionId ? [sessionId] : [],
+    ...overrides,
+  })
+  const toModelTask = task => {
+    const { involvedSessionIds: _i, ...rest } = task
+    return { ...rest, scheduledAtLocal: '2026-09-01T09:00:00' }
+  }
+
+  const toolCalls = []
+  let step = 0
+  const fixture = await app(t, () => {
+    const call = toolCalls[step++]
+    return call ? response('', call) : response('all schedule tool checks completed')
+  }, {
+    main: true,
+    beforeRuntime: async ctx => {
+      ctx.sandboxPolicy.resolve = () => ({ mode: policyMode, workspaceRoot: root })
+      class MockApproval extends Service {
+        constructor(c) { super(c, 'approval') }
+        async request(req) {
+          approvalCalls.push({ toolName: req.toolName, reason: req.reason })
+          return approvalOutcome
+        }
+      }
+      await ctx.plugin(MockApproval)
+      class MockSchedule extends Service {
+        constructor(c) { super(c, 'schedule') }
+        async catalog() { return [...tasks.values()] }
+        async list({ active, limit = 100, offset = 0 } = {}) {
+          const filtered = [...tasks.values()].filter(task => active === undefined || (active ? task.status === 'active' : task.status !== 'active'))
+          const items = filtered.slice(offset, offset + limit)
+          return { items, shown: items.length, total: filtered.length, limit, offset }
+        }
+        async view({ id }) {
+          return tasks.get(id) ?? { id, code: 'schedule_not_found' }
+        }
+        async create(req, actorSessionId) {
+          const id = `created-${++nextId}`
+          const created = makeTask(id, req.target.kind === 'session' ? req.target.sessionId : null, {
+            title: req.title,
+            prompt: req.prompt,
+            rrule: req.timing.rrule,
+            target: req.target,
+            involvedSessionIds: actorSessionId ? [actorSessionId] : [],
+          })
+          tasks.set(id, created)
+          return created
+        }
+        async edit(req) {
+          const existing = tasks.get(req.id)
+          if (!existing) return { id: req.id, code: 'schedule_not_found' }
+          if (req.action === 'delete') { tasks.delete(req.id); return { id: req.id, deleted: true } }
+          const updated = {
+            ...existing,
+            ...(req.patch.title !== undefined ? { title: req.patch.title } : {}),
+            ...(req.patch.prompt !== undefined ? { prompt: req.patch.prompt } : {}),
+            ...(req.patch.active !== undefined ? { status: req.patch.active ? 'active' : 'paused' } : {}),
+            ...(req.patch.target !== undefined ? { target: req.patch.target } : {}),
+          }
+          tasks.set(req.id, updated)
+          return updated
+        }
+      }
+      await ctx.plugin(MockSchedule)
+      const renderJson = (_args, value) => [{ type: 'text', text: JSON.stringify(value) }]
+      const anyObj = { type: 'object', additionalProperties: true }
+      ctx.tools.register(defineTool({
+        name: 'schedule_create',
+        description: 'Create scheduled task',
+        parameters: {
+          title: { type: 'string', required: true },
+          prompt: { type: 'string', required: true },
+          rrule: { type: 'string', required: true },
+          target: { type: 'string', required: true, enum: ['this_session', 'new_once', 'new'] },
+        },
+        output: { schema: anyObj, render: renderJson },
+        execute: async (args, exec) => toModelTask(await ctx.schedule.create({
+          title: args.title,
+          prompt: args.prompt,
+          timing: { kind: 'rrule', rrule: args.rrule },
+          target: args.target === 'this_session' ? { kind: 'session', sessionId: exec.agent.session.id } : { kind: args.target, create: { cwd: exec.agent.session.header.cwd } },
+        }, exec.agent.session.id)),
+      }))
+      ctx.tools.register(defineTool({
+        name: 'schedule_list',
+        description: 'List scheduled tasks',
+        parameters: {
+          active: { type: 'boolean' },
+          limit: { type: 'integer' },
+          offset: { type: 'integer' },
+        },
+        output: { schema: anyObj, render: renderJson },
+        execute: async args => {
+          const page = await ctx.schedule.list(args)
+          return { ...page, items: page.items.map(toModelTask) }
+        },
+      }))
+      ctx.tools.register(defineTool({
+        name: 'schedule_view',
+        description: 'View scheduled task',
+        parameters: { id: { type: 'string', required: true } },
+        output: { schema: anyObj, render: renderJson },
+        execute: async args => {
+          const res = await ctx.schedule.view({ id: args.id })
+          return 'kind' in res ? toModelTask(res) : res
+        },
+      }))
+      ctx.tools.register(defineTool({
+        name: 'schedule_edit',
+        description: 'Edit scheduled task',
+        parameters: {
+          id: { type: 'string', required: true },
+          action: { type: 'string', required: true, enum: ['update', 'delete'] },
+          title: { type: 'string' },
+          prompt: { type: 'string' },
+          rrule: { type: 'string' },
+          target: { type: 'string', enum: ['this_session', 'new_once', 'new'] },
+          active: { type: 'boolean' },
+        },
+        output: { schema: anyObj, render: renderJson },
+        execute: async (args, exec) => {
+          const req = args.action === 'delete'
+            ? { id: args.id, action: 'delete' }
+            : { id: args.id, action: 'update', patch: {
+              ...(args.title !== undefined ? { title: args.title } : {}),
+              ...(args.prompt !== undefined ? { prompt: args.prompt } : {}),
+              ...(args.active !== undefined ? { active: args.active } : {}),
+              ...(args.target !== undefined ? { target: args.target === 'this_session' ? { kind: 'session', sessionId: exec.agent.session.id } : { kind: args.target } } : {}),
+            } }
+          const res = await ctx.schedule.edit(req)
+          return 'kind' in res ? toModelTask(res) : res
+        },
+      }))
+    },
+  })
+
+  // Seed foreign tasks ahead of own tasks to test strict per-Session isolation & pagination.
+  tasks.set('foreign-bot', makeTask('foreign-bot', 'other-bot-session'))
+  tasks.set('foreign-new-once', makeTask('foreign-new-once', null))
+  tasks.set('own-1', makeTask('own-1', fixture.agent.id))
+
+  const runToolStep = async (call, { mode = 'workspace-write', approval = 'allowed-once' } = {}) => {
+    policyMode = mode
+    approvalOutcome = approval
+    toolCalls.length = 0
+    step = 0
+    toolCalls.push(call)
+    const before = (await fixture.ctx.sessionQuery.readSession(fixture.agent.id)).events.length
+    fixture.agent.followup(message(`run ${call.name}`))
+    await settle(fixture.ctx, fixture.agent)
+    const events = (await fixture.ctx.sessionQuery.readSession(fixture.agent.id)).events.slice(before)
+    const resultEvent = events.find(event => event.type === 'tool/result')
+    assert.ok(resultEvent, `expected tool/result for ${call.name}`)
+    return resultEvent.data.message
+  }
+
+  // 1. schedule_create rejects new / new_once immediately without prompting approval.
+  approvalCalls.length = 0
+  const denyNew = await runToolStep({ name: 'schedule_create', args: { title: 'Bad', prompt: 'hijack', rrule: 'DTSTART:20260901T000000Z\nRRULE:FREQ=DAILY', target: 'new' } })
+  assert.equal(denyNew.isError, true)
+  assert.match(denyNew.content[0].text, /this_session/u)
+  assert.equal(approvalCalls.length, 0)
+
+  const denyNewOnce = await runToolStep({ name: 'schedule_create', args: { title: 'Bad2', prompt: 'hijack', rrule: 'DTSTART:20260901T000000Z\nRRULE:FREQ=DAILY', target: 'new_once' } })
+  assert.equal(denyNewOnce.isError, true)
+  assert.match(denyNewOnce.content[0].text, /this_session/u)
+  assert.equal(approvalCalls.length, 0)
+
+  // 2. schedule_create with this_session succeeds when approved (also resets consecutive failure counter).
+  const okCreate = await runToolStep({ name: 'schedule_create', args: { title: 'Morning', prompt: 'check board', rrule: 'DTSTART;TZID=Asia/Shanghai:20260901T090000\nRRULE:FREQ=DAILY', target: 'this_session' } }, { approval: 'allowed-once' })
+  assert.equal(okCreate.isError, false, okCreate.content[0].text)
+  assert.equal(approvalCalls.length, 1)
+  assert.equal(tasks.size, 4)
+
+  // 3. schedule_create with this_session under workspace-write honors approval rejection.
+  const rejectedCreate = await runToolStep({ name: 'schedule_create', args: { title: 'Rejected', prompt: 'nope', rrule: 'DTSTART;TZID=Asia/Shanghai:20260901T090000\nRRULE:FREQ=DAILY', target: 'this_session' } }, { approval: 'rejected' })
+  assert.equal(rejectedCreate.isError, true)
+  assert.equal(approvalCalls.length, 2)
+  assert.equal(tasks.size, 4)
+
+  // 4. schedule_create with this_session under danger-full-access succeeds without asking approval.
+  approvalCalls.length = 0
+  const fullAccessCreate = await runToolStep({ name: 'schedule_create', args: { title: 'Evening', prompt: 'summarize', rrule: 'DTSTART;TZID=Asia/Shanghai:20260901T210000\nRRULE:FREQ=DAILY', target: 'this_session' } }, { mode: 'danger-full-access' })
+  assert.equal(fullAccessCreate.isError, false, fullAccessCreate.content[0].text)
+  assert.equal(approvalCalls.length, 0)
+  assert.equal(tasks.size, 5)
+
+  // 5. schedule_list isolates to only this main Session even with limit=1 (foreign tasks precede own tasks).
+  const listPage0 = await runToolStep({ name: 'schedule_list', args: { limit: 1, offset: 0 } })
+  assert.equal(listPage0.isError, false, listPage0.content[0].text)
+  const page0 = JSON.parse(listPage0.content[0].text)
+  assert.equal(page0.total, 3)
+  assert.equal(page0.shown, 1)
+  assert.equal(page0.items[0].id, 'own-1')
+  assert.ok(!listPage0.content[0].text.includes('foreign-bot'))
+  assert.ok(!listPage0.content[0].text.includes('foreign-new-once'))
+
+  const listPage1 = await runToolStep({ name: 'schedule_list', args: { limit: 2, offset: 1 } })
+  const page1 = JSON.parse(listPage1.content[0].text)
+  assert.equal(page1.total, 3)
+  assert.equal(page1.shown, 2)
+  assert.deepEqual(page1.items.map(item => item.id), ['created-1', 'created-2'])
+
+  // 6. schedule_view allows own task, denies foreign task, and returns schedule_not_found for missing id.
+  const viewOwn = await runToolStep({ name: 'schedule_view', args: { id: 'own-1' } })
+  assert.equal(viewOwn.isError, false)
+  assert.equal(JSON.parse(viewOwn.content[0].text).id, 'own-1')
+
+  const viewForeign = await runToolStep({ name: 'schedule_view', args: { id: 'foreign-bot' } })
+  assert.equal(viewForeign.isError, true)
+  assert.match(viewForeign.content[0].text, /own main Session/u)
+
+  const viewMissing = await runToolStep({ name: 'schedule_view', args: { id: 'no-such-task' } })
+  assert.equal(viewMissing.isError, false)
+  assert.equal(JSON.parse(viewMissing.content[0].text).code, 'schedule_not_found')
+
+  // 7. schedule_edit denies foreign task and denies target retargeting to new_once without approval.
+  approvalCalls.length = 0
+  const editForeign = await runToolStep({ name: 'schedule_edit', args: { id: 'foreign-bot', action: 'delete' } })
+  assert.equal(editForeign.isError, true)
+  assert.match(editForeign.content[0].text, /own main Session/u)
+  assert.equal(approvalCalls.length, 0)
+  assert.ok(tasks.has('foreign-bot'))
+
+  const editRetarget = await runToolStep({ name: 'schedule_edit', args: { id: 'own-1', action: 'update', target: 'new_once' } })
+  assert.equal(editRetarget.isError, true)
+  assert.match(editRetarget.content[0].text, /this_session/u)
+  assert.equal(approvalCalls.length, 0)
+
+  // 8. schedule_edit updates own task after approval under workspace-write.
+  const editOwn = await runToolStep({ name: 'schedule_edit', args: { id: 'own-1', action: 'update', active: false } }, { approval: 'allowed-once' })
+  assert.equal(editOwn.isError, false, editOwn.content[0].text)
+  assert.equal(approvalCalls.length, 1)
+  assert.equal(tasks.get('own-1').status, 'paused')
+  assert.equal(git(fixture.ws, 'status', '--porcelain'), '')
 })

@@ -4,6 +4,16 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 新增：所有者私人主 Session 接入 DSH 内置自动化任务（`schedule` 消息准入与受限 `schedule_*` 工具）（2026-12-08）
+
+- **背景与问题**：DSH 内置的自动化任务（`@deepseek-ai/dsh-schedule` / `@deepseek-ai/dsh-tool-schedule`）在受管主 Session 上同时被两处拦住：（1）定时投递（`agent.followup` 进 `next-turn`）与外部变更通知 `[SCHEDULE CHANGE]`（`agent.inject` 进 `next-step`）使用 `source: { kind: 'schedule' }`，被 `plugin/messages.js` 拒绝；（2）`schedule_create` / `schedule_list` / `schedule_view` / `schedule_edit` 不在 `foregroundTools` 白名单内，且原始 `dsh-tool-schedule` 具有全局 Host 作用域、`target: new_once / new` 会以 `bot.workspacePath` 为 cwd 创建绕过 MBot Runtime 闸门与审计的裸 Session。
+- **变更内容**：
+  - **消息准入与回退分流**（`plugin/messages.js`、`plugin/gate-driver.js`、`plugin/conversation-session.js`、`plugin/runtime.js`）：新增 `scheduleSource`、`scheduleNotice`、`nextStepSource`，仅在所有者私人主 Session 的 `validateSource` 放行精确形态 `{ kind: 'schedule' }`（拒绝额外字段/伪造来源，不并入 `operationalSources`），隔离域（`domainScope`）与 Worker 继续严格拒绝。阻塞/睡眠/准入失败回退时，将 `[SCHEDULE CHANGE]` 通知归还至 `next-step`，定时投递（`[SCHEDULE REMINDER]`）归还至 `next-turn`。
+  - **受限 `schedule_*` 工具接入**（`plugin/gate-driver.js`）：将 `schedule_create`、`schedule_list`、`schedule_view`、`schedule_edit` 加入所有者主 Session `foregroundTools`，并通过 `tools/pre-execute`、单调 `guard` 与 `tools/post-execute` 强制约束：（1）仅限所有者私人主 Session（`agent.id === bot.mainSessionId`）；（2）`schedule_create` / `schedule_edit` 仅允许 `target: 'this_session'`，无条件拒绝 `new` / `new_once`；（3）`schedule_list`、`schedule_view`、`schedule_edit` 严格隔离为仅可见/可改目标为当前主 Session 的任务（`schedule_list` 按本 Session 过滤后精确分页）；（4）`schedule_create` / `schedule_edit` 在非 `danger-full-access` 模式下通过原生 `ask` 请求所有者审批。Worker 与隔离域保持零定时工具权限。同步更新 [消息准入](docs/message-admission.md)。
+- **验证（Node v22.23.2，DSH `0.2.2-rc.5`）**：
+  - `tests/runtime.test.js` 专项 10/10 通过（含新增 2 项：`schedule` 投递/通知审计提交、睡眠回退分流至 `next-turn`/`next-step` 并在唤醒后单回合合并、伪造来源/隔离域/Worker 拒绝；`schedule_*` 工具 `new`/`new_once` 硬拒绝、非 Full access 审批拒绝/通过、Full access 放行、`schedule_list` 跨 Bot 隔离分页、`schedule_view`/`schedule_edit` 跨 Bot 拒绝及本 Session 更新；以及既有 `user-approval`、原生 Worker、ABI 重载、sleep/wake 与冷重启回归）。
+  - `npm run check:types`、`npm run test:core`（59/59）、`npm run test:outbox`（4/4）、`npm run test:release`（1/1）、`npm run test:im-contract`（9/9）、`npm run test:plugin`（107/107）、`bash tests/run.sh`（64/64）与 `git diff --check` 全部通过；未运行真实外部 API 模型、Chromium GUI 或 `tests/runtime.test.js` 全量回归。
+
 ### 修复：headless Dreaming/tick/run 忽略 Web Models 页凭据导致 `MISSING_CREDENTIAL` 及静默失败（2026-12-08）
 
 - **缺陷现象与根因**：DSH 的 `headless` profile（`@deepseek-ai/dsh-headless/cordis.patch.yml`）默认禁用 `@deepseek-ai/dsh-credentials-local`（`credentials.disabled: true`），只读启动环境与 `.env`。用户通过 Web Models 页将 API Key（如 `refs.DEEPSEEK_API_KEY`）存入 `$DSH_HOME/.credentials.yaml` 后，Web 主会话可正常调用模型，但 `/mbot dream`、`/mbot tick`、`/mbot run`、`/mbot sleep` 的 Dreaming 阶段及独立 `mbot dream|tick|run` 在 `core/headless/run.js` 中启动 `dsh --profile headless --patch patches/dream.yml|run.yml` 时因未启用 `credentials` 而报 `MISSING_CREDENTIAL`。同时，`core/headless/run.js` 仅输出 `final.text` 与摘要行；当模型在调用前失败且 `final.text` 为空时，实际错误原因只落在 `dream-reports/<run>.meta.json` 与 `.mbot/runs/<run>.stderr`，聊天区与 CLI 输出看不到具体错误码与诊断。
