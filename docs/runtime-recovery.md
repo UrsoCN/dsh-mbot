@@ -90,3 +90,61 @@ Runtime 的前台 turn 保存 runtimeOwnership v1：foreground-only、workerDept
 浏览器使用实际 tarball：主 Session 提交失败后 /mbot recover；模型正在运行时 SIGKILL Host，重启后 DSH 原生 closers 与 botctl recover 结算，receipt 查回同一请求的失败结果，PAUSED 保留，显式 resume 后新对话成功。完整回归与安装证据见 RELEASE_NOTE。
 
 只读旧契约的 cold Host recover 与独立 migrate-readonly 共用原生/核心工具/Git 证明；独立工具只读原生日志，保留运行中旧 Host 的内存状态，需加载新 Runtime 后继续业务。
+
+### `/proc` 拒绝证据与联合验收
+
+扫描器对新启动且环境不可读的同 UID 进程继续拒绝；诊断附带扫描时捕获的 `pid/start/boot_id`。生产恢复不自动重试。测试辅助模块 `tests/recovery-proc.mjs` 只在原 boot 中准确 PID 已消失，或相同出生身份已成为 kernel zombie 时重新调用公开 `mbot.recoverTurn`。PID 已复用、boot 变化、出生身份缺失、持续存活或读取状态未知均不能作为退出证明。
+
+每次拒绝在工作树外 `/tmp/mbot-proc-refusal.*` 的 0700 目录保存 0600 `evidence.jsonl` 并 fsync。记录调用前、拒绝后、退出后 Git HEAD 及其绑定/index/diff/refs/config、Git 与锁 inode、全部工作树文件（含 dirty/untracked/ignored 字节、权限和链接目标）及 journal 的指纹；三处现场必须一致。原始数据内容、环境和 permit 不写入此记录。单纯相同 `git status` 不够：同一脏文件和 ignored 文件的字节变化也禁止重试。只替换测试夹具不能证明原现场恢复。
+
+2026-12-07，Node 24.9.0 初轮 `/proc` 专项 10/10（`/tmp/mbot-recovery-proc-scope.log`）通过：真实 Linux `PR_SET_DUMPABLE=0` 的不可读活进程拒绝，准确退出及 kernel zombie 后公开恢复单次提交，dirty/untracked/ignored/journal 字节变化不重试，缺失/错误出生身份和错误 boot 拒绝。包含 cancelled commit 与 captured legacy header 原有回归；测试使用真实原生 Agent/持久 Session、Git 与隔离数据。恢复测试的许可子进程及五处真实 Host 子进程清理等待退出/stdio close，不把 `kill()` 返回当作静止证明。
+
+独立联合验收入口为 `npm run test:recovery-combined`，需要 Linux、Python 3 和既有 DSH/安装依赖；脚本按 Git common directory 取得 `.issueq/validation.lock`（可用 `MBOT_VALIDATION_LOCK` 显式指定），串行运行恢复、Actor/代理、两 Host IPC、并发配置、Inbox 与真实进程重启专项，再运行 `tests/recovery-entities.mjs` 的实际 rc.5 Web Controller 隔离安装夹具。无需浏览器、真实 DSH profile、凭据或外部消息。安装及 GUI 回归的自动恢复重试也复用同一证据模块。
+
+最终联合入口通过 52/52 项 Node 专项及 12 项真实 Web 检查（`/tmp/mbot-recovery-proc-combined-final.log`，实际隔离安装 `/tmp/mbot-recovery-entities.YbEKk9`）。补充用例切换到指向同一提交的其他 Git 引用：即使 HEAD commit 和 porcelain 都相同，也因 Git 绑定/refs 指纹变化拒绝重试。后者直接核验官方 Controller 的 `session/writer-held` 与 `session/not-found`；原 Host 存活时第二 Host 不取得原生写者或 IPC 端点，真实 SIGKILL 后准确 PID 已消失才交接。数据/Session 暂时缺失、归档与返回均保留 Bot 和原主 Session ID；重启逐字恢复 Inbox 并核对原生日志前缀，零模型重放。报告保存在私有夹具目录，绑定 Node/SDK 版本、SDK 源码 hash、PID 出生身份/boot 和 Git/原生/Inbox 指纹。
+
+配置/Inbox 并发专项固定真实 `Agent.runMaintenance` 范围，保留原生消息 ID 和正文，拒绝过期配置写入。原版 rc.5 在维护后保留队列，需要新输入驱动；验收通过同一 Session 的真实新输入继续，不把维护收尾当作已交付无消息 wake。首轮等待 Session flush 的夹具假设和随后自动续跑假设分别导致超时/失败，已修正；失败证据保留 `/tmp/mbot-recovery-proc-config.log`、`/tmp/mbot-recovery-proc-combined.log`、`/tmp/mbot-recovery-proc-full.log`。没有放宽未知/活写者、日志、锁、Git 或恢复契约，也没有扩展 R5 或 Bash SDK 暂缓范围。
+
+同一证据策略的 source/tarball/Git/Web tarball 四类实际安装全部通过（`/tmp/mbot-recovery-proc-install2.log`、`/tmp/mbot-plugin-install.Rf8E8h`）；真实 tarball Chromium Runtime 流程通过 CLI/Host/Worker 崩溃恢复、原主 Session/Inbox、审计/回复、退役和多窗口（`/tmp/mbot-recovery-proc-gui.log`、`/tmp/mbot-gui-runtime.e8n84b`）。原先 GUI 的盲目时间重试已删除。安装 probe 的测试模块 URL 在生成时固定，schema/dump 阶段也能读取，不依赖只传给运行命令的临时环境变量；该夹具错误的失败证据保留 `/tmp/mbot-recovery-proc-install.log`。Web 夹具留存日志自动掩码临时访问令牌。
+
+2026-12-07 本次本地结算（Node 24.9.0、DSH/Controller/Agent/JSONL SDK 0.2.2-rc.5）：
+
+| 检查 | 结果 | 证据 |
+|---|---|---|
+| 最终完整 `npm test` | 427 项 Node：426 通过、1 真实模型跳过、0 失败；Bash 64/64 | `/tmp/mbot-recovery-proc-full3.log` |
+| 独立联合入口 | Node 52/52、真实 Web 12 项检查全部通过 | `/tmp/mbot-recovery-proc-combined-final.log`、`/tmp/mbot-recovery-entities.YbEKk9/acceptance.json` |
+| 公开类型 | 通过 | `/tmp/mbot-recovery-proc-types-settlement.log` |
+| 实际安装矩阵 | source/tarball/Git/Web tarball 全部通过 | `/tmp/mbot-recovery-proc-install2.log` |
+| 真实 Runtime GUI | 通过；本地 scripted adapter，未调用外部模型 | `/tmp/mbot-recovery-proc-gui.log` |
+
+所有 Host/Runtime、`/proc`、安装和浏览器验证均经同一 `.issueq/validation.lock` 串行执行；语法、模块链接和 `git diff --check` 通过。只修改本任务 worktree 与模块文档；本次没有远端 CI、Polaris 部署、真实账户消息或发布操作，不能将此本地恢复验收作为这些交付的证明。
+
+### recovery-proc 固定输入重合并（2026-12-07）
+
+本次 Run `RUN-59b25419` 的有效 Action 输入固定为 root/target `b0e388e914d1f79e79473e9c9c6814cd2c1d8528`，依赖 unified-journal source `6254bf1f0f72320e0701cc48047568481efb960b` 与 core-handoff source `1fb87582802b7bdf6a3782b9f8808810f3eba47d`。原 recovery source `1b9ad308a286ceb3b6cbe31e02b557fb119a50ef` 的 QA `QA-3f3abe42` 保留；原 Integration `INT-11d2aa39-5e05-4b01-b9bf-a1dc1f2b95a7` 因两个测试文件的内容冲突失败，没有候选或 CI，本次不提升原结果。
+
+已在分配 worktree 合并原 source，并逐块保留两侧 imports、统一 journal 的完整 lifecycle/proof/冻结历史 reader 与真实维护 publisher 退出检查，同时接入准确 PID/start/boot 退出和完整数据现场指纹的公开恢复重试。安装 probe 保留当前 journal schema 与域 context proof 检查，再复用同一个 recovery helper。下文将另记本次合并源码的实际类型、完整回归、联合入口、四安装与 Runtime GUI 证据；前述原 source 日志不作为新输入的验收结果。R5、Bash SDK 缺口及生产扫描器清理继续暂缓。
+
+新重试现场还包含原 journal 指向的工作树外私有快照目录身份、权限与全部常规文件/链接指纹，覆盖当前 `journal-contract.json`、ledger/header、原生事件、Worker 和恢复派生证明；不打印原文或 token。真实不可读 writer 退出期间修改私有 contract 的用例确认只调用公开恢复一次，拒绝重试。新专项 11/11 已通过（`/tmp/mbot-recovery-59b25419-focus.log`）；两次公开类型检查通过（`/tmp/mbot-recovery-59b25419-types.log`、`/tmp/mbot-recovery-59b25419-types-final.log`）。
+
+联合入口另串行运行当前 journal 的完整阶段 publication/clear SIGKILL、proof 防降级、冻结历史 reader、context capture failure、原生 compact/sleep 恢复用例，保留原 recovery/Host/Inbox/config/实体矩阵。Runtime GUI 改为等待 Chromium 关闭后通过已安装 `botctl recover`，再以原 Session 重开浏览器检查审计与回复；当前 Worker 用 `format/schemaVersion/lifecycle/policy/journalProof` 核验，不沿用旧 v3 断言。GUI 的子进程清理等待 stdio close。完整回归、联合与 GUI/安装结果仍按实际运行另行结算。
+
+本次固定输入的完整 `npm test` 已退出 0：Node 440 项（439 通过、1 真实模型跳过、0 失败），Bash 64/64；日志 `/tmp/mbot-recovery-59b25419-full.log`。独立联合入口退出 0：恢复/Host/Worker 53/53（新增私有 contract 字节变化负例），统一 journal/历史 reader 19/19，真实 Web 12 项全部通过；日志 `/tmp/mbot-recovery-59b25419-combined.log`，原生报告 `/tmp/mbot-recovery-entities.7R9iD0/acceptance.json`。报告保存实际 rc.5 Controller/Agent/JSONL SDK 版本/源码 hash、原/新 Host 的 PID/start/boot、Git/原生前缀/Inbox 指纹；原 PID 消失后才交接。两 Host 活写者和端点争用、实体缺失/归档/返回、过期 Worker 与并发 Inbox/配置均走实际公开路径。安装和真实 Runtime GUI 尚在串行队列，未结算为通过。
+
+### 固定输入重合并最终结算
+
+2026-12-07，Node 24.9.0 / 官方 DSH、Controller、Agent、JSONL SDK 0.2.2-rc.5，必要命令均退出 0：
+
+| 检查 | 本次结果 | 本次证据 |
+|---|---|---|
+| 完整串行 `npm test` | Node 440 项：439 通过、1 真实模型跳过；Bash 64/64，0 失败 | `/tmp/mbot-recovery-59b25419-full.log` |
+| 独立联合入口 | 恢复/Host/Worker 53/53，统一 journal/历史 reader 19/19，真实 Web 12 项 | `/tmp/mbot-recovery-59b25419-combined.log`、`/tmp/mbot-recovery-entities.7R9iD0/acceptance.json` |
+| 公开类型 | 通过 | `/tmp/mbot-recovery-59b25419-types-settlement.log` |
+| 四类实际安装 | tarball/source/Git/Web tarball 全部通过，恢复前核验当前 data lifecycle/完整 proofs/私有 anchor | `/tmp/mbot-recovery-59b25419-install.log`、`/tmp/mbot-plugin-install.eeTh6U` |
+| 真实 Runtime GUI | tarball、Playwright 1.65.2 / Chromium 159.0.8154.6；原生停止/晚到写者/多窗口、CLI、Host/Worker 崩溃与单次恢复通过 | `/tmp/mbot-recovery-59b25419-gui.log`、`/tmp/mbot-gui-runtime.EKLbq7` |
+
+安装 pack 对应源码 `02972433cde705f3e029a93dd8695d10389918e7`，SHA-256 `04bb2dce7937302ca7cd354af39e3e38b05412f570683b63999bc352d886f870`；166 个 core/plugin/bin/lib 运行资源与该源码逐字节一致。生成 probe 固定的 recovery helper SHA-256 为 `bc01c084ec39f06ffe520ca7c0c528681eab96995909c9383237a545fbd689df`，并实际核验新 journal。此段为实测后的文档补录，不宣称上述包已包含此段。
+
+全部日志 hash、固定 Action key/依赖、当前修改文件 hash、包核验及真实 Web/GUI 报告位置见 `/tmp/mbot-recovery-59b25419-evidence/manifest.json` 与 `installed-package.json`。已检查提交失败重放、Host 恢复后继续和 Worker 恢复截图。所有原生/Host、`/proc`、安装及浏览器命令共用 validation.lock 串行；三次 GUI 恢复均等待浏览器关闭，通过已安装的公开 botctl 完成，再重开原 Session 验证，没有浏览器与恢复扫描并行。私有 snapshot/当前 proof、原生日志、双锁、Git 与活/未知 writer 的拒绝检查保持；本次生产变更仅为不可检查 PID 的诊断增加扫描时 start/boot 身份。
+
+只修改分配 worktree 和本模块文档，根 README/TODO/DESIGN/RELEASE_NOTE 未修改。没有真实 profile/service、外部模型/账户消息、tag、push、publish、R5、Bash SDK 或生产扫描器清理操作。本次 Worker 实现和本地验收完成，剩余是 root 对最终 source 的独立 QA 与确切 Integration；不将原失败 Integration 或本地提交提升为交付。
