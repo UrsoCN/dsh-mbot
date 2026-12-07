@@ -4724,6 +4724,110 @@ test('native context producers and prepared text survive, while pre-step busines
   assert.equal(rejected.agent.inbox.nextTurn[0].id, input.id)
 })
 
+test('user-approval switch notices are admitted idle/mid-turn, stay in next-step when parked, and stay blocked in domains', { timeout: 60000 }, async t => {
+  const approvalNotice = (from = 'ask the user for approval', to = 'never ask the user for approval') => createUserMessage({
+    content: [{ type: 'text', text: `The user changed the approval policy from "${from}" to "${to}".` }],
+    source: { kind: 'user-approval' },
+  })
+  // 1. Idle policy switch followed by owner prompt runs in one audited turn.
+  const idle = await app(t, () => response('approval admitted'), { main: true })
+  const mailbox = mainMailbox(idle.ctx, idle.agent)
+  const idleNotice = approvalNotice()
+  idle.agent.session.append('approval/policy', { policy: 'never' })
+  idle.agent.inject(idleNotice)
+  assert.equal(idle.requests.length, 0)
+  assert.equal(idle.agent.inbox.nextStep[0].id, idleNotice.id)
+  assert.equal(idle.agent.inbox.nextTurn.length, 0)
+  await mailbox.send({ requestId: 'after-full-access', text: 'read report once' })
+  await settle(idle.ctx, idle.agent)
+  assert.equal(idle.requests.length, 1)
+  assert.ok(JSON.stringify(idle.requests[0].messages).includes('never ask the user for approval'))
+  assert.ok(JSON.stringify(idle.requests[0].messages).includes('read report once'))
+  assert.equal(idle.agent.inbox.nextTurn.length, 0)
+  assert.equal(idle.agent.inbox.nextStep.length, 0)
+  const receipt = await mailbox.receipt('after-full-access')
+  assert.equal(receipt.result.final, true)
+  assert.equal(receipt.result.status, 'completed')
+  assert.equal(receipt.result.reply.text, 'approval admitted')
+  await idle.owner.dispose()
+  await idle.ctx.plugin(runtime)
+  await idle.ctx.mbotRuntime.attach(idle.agent, { botId: idle.bot.botId })
+  assert.equal((await mainMailbox(idle.ctx, idle.agent).receipt('after-full-access')).result.reply.text, 'approval admitted')
+
+  // 2. Mid-turn policy switch between step 1 and step 2 is admitted without aborting the turn.
+  const midNotice = approvalNotice('never ask the user for approval', 'ask the user for approval')
+  let injectedMidTurn = false
+  const mid = await app(t, (_options, count) => {
+    if (count === 1) {
+      if (!injectedMidTurn) {
+        injectedMidTurn = true
+        mid.agent.session.append('approval/policy', { policy: 'ask' })
+        mid.agent.inject(midNotice)
+      }
+      return response('checking status', { name: 'botctl', args: { action: 'status' } })
+    }
+    return response('mid-turn switch handled')
+  }, { main: true })
+  const midMailbox = mainMailbox(mid.ctx, mid.agent)
+  await midMailbox.send({ requestId: 'mid-turn-switch', text: 'check status while switching approval' })
+  await settle(mid.ctx, mid.agent)
+  assert.equal(mid.requests.length, 2)
+  assert.ok(JSON.stringify(mid.requests[1].messages).includes('ask the user for approval'))
+  assert.equal(mid.agent.inbox.nextTurn.length, 0)
+  assert.equal(mid.agent.inbox.nextStep.length, 0)
+  const midReceipt = await midMailbox.receipt('mid-turn-switch')
+  assert.equal(midReceipt.result.status, 'completed')
+  assert.equal(midReceipt.result.reply.text, 'mid-turn switch handled')
+
+  // 3. Blocked admission (sleeping) parks user-approval back to next-step and user prompt to next-turn,
+  //    so waking never turns the approval notice into a standalone queued user turn.
+  const sleeping = await app(t, () => response('awake reply'), { main: true })
+  await sleeping.ctx.mbotRuntime.sleep(sleeping.bot.botId, { skipDream: true })
+  const sleepNotice = approvalNotice()
+  const sleepPrompt = message('prompt while sleeping')
+  sleeping.agent.inject(sleepNotice)
+  sleeping.agent.followup(sleepPrompt)
+  await settle(sleeping.ctx, sleeping.agent)
+  assert.equal(sleeping.requests.length, 0)
+  assert.deepEqual(sleeping.agent.inbox.nextStep.map(item => item.id), [sleepNotice.id])
+  assert.deepEqual(sleeping.agent.inbox.nextTurn.map(item => item.id), [sleepPrompt.id])
+  await sleeping.ctx.mbotRuntime.wake(sleeping.bot.botId)
+  sleeping.agent.followup(message('second prompt after wake'))
+  await settle(sleeping.ctx, sleeping.agent)
+  assert.equal(sleeping.requests.length, 2)
+  assert.ok(JSON.stringify(sleeping.requests[0].messages).includes('never ask the user for approval'))
+  assert.ok(JSON.stringify(sleeping.requests[0].messages).includes('prompt while sleeping'))
+  assert.ok(JSON.stringify(sleeping.requests[1].messages).includes('second prompt after wake'))
+  assert.equal(sleeping.agent.inbox.nextTurn.length, 0)
+  assert.equal(sleeping.agent.inbox.nextStep.length, 0)
+
+  // 4. Admission failure (unadmitted producer) also restores user-approval to next-step via ConversationSession.parkInput.
+  const admitFail = await app(t, () => response('after rejected peer'), { main: true })
+  const admitNotice = approvalNotice()
+  const foreign = createUserMessage({ content: [{ type: 'text', text: 'unadmitted peer' }], source: { kind: 'peer-bot' } })
+  admitFail.agent.inject(admitNotice)
+  admitFail.agent.followup(foreign)
+  await settle(admitFail.ctx, admitFail.agent)
+  assert.equal(admitFail.requests.length, 0)
+  assert.deepEqual(admitFail.agent.inbox.nextStep.map(item => item.id), [admitNotice.id])
+  assert.deepEqual(admitFail.agent.inbox.nextTurn.map(item => item.id), [foreign.id])
+  assert.equal(admitFail.agent.inbox.remove(foreign.id), true)
+  admitFail.agent.followup(message('valid follow-up'))
+  await settle(admitFail.ctx, admitFail.agent)
+  assert.equal(admitFail.requests.length, 1)
+  assert.ok(JSON.stringify(admitFail.requests[0].messages).includes('never ask the user for approval'))
+  assert.ok(JSON.stringify(admitFail.requests[0].messages).includes('valid follow-up'))
+
+  // 5. Isolated domain conversations still reject user-approval notices.
+  const domain = await domainNativeFixture(t, () => response('domain must not execute'))
+  const domainNotice = approvalNotice()
+  domain.agent.inject(domainNotice)
+  await domain.mailbox().send({ requestId: 'domain-with-approval', text: 'domain prompt' })
+  await settle(domain.ctx, domain.agent)
+  assert.equal(domain.requests.length, 0)
+  assert.ok(domain.agent.inbox.nextTurn.some(item => item.id === domainNotice.id))
+})
+
 test('tampered owner envelope versions and fingerprints cannot dispatch business input', { timeout: 30000 }, async t => {
   const entered = Promise.withResolvers()
   const release = Promise.withResolvers()

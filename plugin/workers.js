@@ -106,7 +106,7 @@ export class WorkerSession {
     if (['worker_spawn', 'worker_wait', 'worker_message', 'worker_stop'].includes(args.action)) return 'Workers cannot delegate or control other Agents'
   }
   parkInput(record) {
-    restoreAgentClaims(this.agent, record.messages, record.dispatched)
+    restoreAgentClaims(this.agent, record.messages, record.dispatched, { isNextStep: operationalSource })
   }
   async close() {
     if (this.shutdown) return this.shutdown

@@ -6,7 +6,7 @@ import { createConversationProfile } from '../core/conversation/profile.js'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session'
 import { workerTools } from './workers.js'
 import { redact } from './redact.js'
-import { MessageIndex, requestIdentity, validateSource } from './messages.js'
+import { MessageIndex, operationalSource, requestIdentity, validateSource } from './messages.js'
 import { captureContext, restoreContext } from './context-checkpoint.js'
 import { verifyManagedCompactions } from './compaction.js'
 import { conversationViewScope } from './conversation-view.js'
@@ -175,7 +175,7 @@ export class ConversationSession {
     // Teardown preserves unexecuted claims. A user stop cancels its captured
     // input, while model-visible input is never requeued.
     if (signal.aborted && !this.closing && !this.runtime.closed) return
-    restoreAgentClaims(this.agent, record.messages, record.dispatched)
+    restoreAgentClaims(this.agent, record.messages, record.dispatched, { isNextStep: this.domainScope ? undefined : operationalSource })
   }
 
   async expire(record) {

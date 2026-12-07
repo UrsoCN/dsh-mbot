@@ -3,7 +3,8 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const operationalSources = new Set(['runtime-context', 'time-context', 'user-question-reply', 'agent-instructions',
-  'tmux-context', 'repeat-tool-reminder', 'plan-mode', 'skill-catalog', 'skill-invocation', 'session-reference'])
+  'tmux-context', 'repeat-tool-reminder', 'plan-mode', 'skill-catalog', 'skill-invocation', 'session-reference',
+  'user-approval'])
 export const operationalSource = message => operationalSources.has(message.source.kind)
 const identifier = (value, name) => {
   if (typeof value !== 'string' || !value || value.length > 1024 || /[\0\r\n]/u.test(value)) throw new Error(`Invalid ${name}`)

@@ -40,9 +40,9 @@ Runtime 重载/关闭、Agent 退出、主 Session 绑定改变或显式 dispose
 
 组装系统提示前，Runtime 验证所有本次 claim 的来源，await Session flush，再取得数据 lease。之后每个新 claim 的 steer/inject 也经过来源与持久化闸门，不能借已有 lease 绕过。最终 pre-step 结果允许原 claim 的消息和已核实的原生上下文来源，新增业务消息必须先进入准入路径。
 
-直接 `user/retry` 消息沿用 DSH 的所有者语义；带 `principal` 的非所有者消息被拒绝。MBot 信封核对 Bot、身份、格式及内容指纹。原生 runtime/time/tmux context、agent-instructions、user-question-reply、plan-mode、skill-catalog/invocation、session-reference、repeat-tool-reminder 保留；未接生命周期的 goal、jobs、peer 等来源暂停准入。新增来源需核实实际生产者，再补策略和验收，不能接受任意 kind。
+直接 `user/retry` 消息沿用 DSH 的所有者语义；带 `principal` 的非所有者消息被拒绝。MBot 信封核对 Bot、身份、格式及内容指纹。原生 runtime/time/tmux context、agent-instructions、user-question-reply、user-approval（`@deepseek-ai/dsh-user-approval` 的 `ApprovalService.setPolicy` / `/permission` 权限切换通知）、plan-mode、skill-catalog/invocation、session-reference、repeat-tool-reminder 保留；未接生命周期的 goal、jobs、peer 等来源暂停准入。新增来源需核实实际生产者，再补策略和验收，不能接受任意 kind。
 
-flush/来源/租约准入失败且未执行的输入返回唯一原生 Inbox，等待检查/后续唤醒。Runtime 卸载会保留尚未模型可见的 claim；用户 stop 取消捕获的活动输入，保留其他待办。已模型可见的输入不会重新投递，工具/审计仍按原事务收尾。
+flush/来源/租约准入失败且未执行的输入返回唯一原生 Inbox，等待检查/后续唤醒；其中私人会话与 Worker 的原生运行通知（如 `user-approval`、`user-question-reply`）归还至 `next-step` 而非 `next-turn`，避免被展示为独立待发送用户消息或在唤醒后被单独拆成额外模型回合。Runtime 卸载会保留尚未模型可见的 claim；用户 stop 取消捕获的活动输入，保留其他待办。已模型可见的输入不会重新投递，工具/审计仍按原事务收尾。
 
 ## 收据语义与故障
 

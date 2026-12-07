@@ -4,6 +4,17 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 修复：DSH 权限预设切换（`user-approval`）导致回合拒绝与重复排队执行（2026-12-07）
+
+- **缺陷现象与根因**：在 DSH 中切换权限预设（如授予 Full access 执行 `/permission danger-full-access`）时，`@deepseek-ai/dsh-user-approval` 的 `ApprovalService.setPolicy(agent, policy)` 会通过 `agent.inject()` 向原生 `next-step` 队列注入一条 `source: { kind: 'user-approval' }` 策略切换通知（不立即唤醒回合）。当用户发送下一条 prompt（进入 `next-turn`）并触发回合时，DSH 同时 claim `next-step` 的 `user-approval` 与 `next-turn` 的用户输入；由于 `plugin/messages.js` 的 `operationalSources` 缺少 `user-approval`，准入阶段报错 `Message producer user-approval is not admitted to this managed conversation`，回合在 `step/start` 前失败且界面无回复。同时，`restoreAgentClaims` / `parkAgentMessages` 将全部未派发 claim 一并归还至 `next-turn`，导致原本属于 `next-step` 的 `user-approval` 通知与用户原 prompt 一同出现在待发送队列中；用户关闭第 1 条待发送通知后，原 prompt 仍留在 `next-turn`，再次发送同一 prompt 时触发连续两个回合重复执行。
+- **修复内容**：
+  - 将已核实原生生产者 `user-approval` 加入 `plugin/messages.js` 的 `operationalSources`（私人主 Session 与 Worker 准入，`domainScope` 隔离域保持严格拒绝），同步更新 [消息准入](docs/message-admission.md)。
+  - 扩展 `plugin/dsh-adapter/agents.js` 的 `restoreAgentClaims` / `parkAgentMessages`，支持通过 `isNextStep` 区分归还目标；私人会话与 Worker 在阻塞/准入失败回退时将 `operationalSource` 通知归还至 `next-step`、其余输入归还至 `next-turn`，避免阻塞唤醒后把运行通知误展示为待发送用户消息或拆分为独立模型回合（非运行态未准入来源与隔离域行为不变）。
+- **验证（Node 24.22.3）**：
+  - 专项准入与回退测试 12/12 通过（覆盖空闲切换 Full access 后单回合执行与重载回执、回合中途切换、睡眠阻塞后回退至 `next-step`/`next-turn` 并在唤醒后单回合合并、非准入来源回退及隔离域继续拒绝 `user-approval`）。
+  - `npm run check:types`、核心/outbox/发布包/IM 契约测试 71/71、Bash 回归 64/64 及 `git diff --check` 通过。
+  - 注：同机全量 `npm test` 日志 `/tmp/mbot-user-approval-full.log` 中 `tests/runtime.test.js` 新旧准入等 371 项通过，另遇 4 项与本次改动无关的本地环境失败/超时（`tests/plugin.test.js` 3 项冻结 v1 `historicalJournalBridge` 的 `openTurn` 失败；`tests/runtime.test.js` 1 项 `outbox actual maintained Telegram Controller` 因本地未预置 `/tmp/mbot-im-repair-eb9e-final-artifact/result.json` 首次现编超过 30s 触发超时并滞留代理句柄）。未执行真实 GUI/安装矩阵或发布。
+
 ### IssueQ 当前事务、消息、配置和恢复交付（2026-12-07）
 
 部署评估：polaris-debian 当前服务运行 Node 22.23.4，低于本包要求的 Node 24.9。已准备的 ARM64 组合 Host 在 RUN-81083562 的 HTTP 阶段达到 800 秒期限（exit 124，未产生 HTTP 完成报告）；新源/u转换 RUN-ba00139a 的 source apply 被 SQLITE_VIRTUAL_TABLE_UNSUPPORTED 拒绝。两者没有完整验收/交付证明，生产服务、原备份和现有 profile 保留，不部署失败或未完成的产物。设备上旁置的 Node 24 与安装准备不代表生产已升级。Worker 摘要与私有评测工具各自通过独立 QA，但尚未通过新候选 CI/交付；真实记忆模型质量评测、IM/peer 与公开域仍未完成。R5 继续暂缓。

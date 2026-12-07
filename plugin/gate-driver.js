@@ -108,7 +108,7 @@ export function installGates(agent, cell) {
     catch (error) {
       const messages = cell.state?.current?.messages ?? cell.parked ?? []
       if (input.signal && !input.signal.aborted && messages.length) {
-        parkAgentMessages(agent, messages)
+        parkAgentMessages(agent, messages, { isNextStep: cell.state?.domainScope ? undefined : operationalSource })
         if (cell.state?.current) cell.state.current.messages = []
         cell.parked = []
       }

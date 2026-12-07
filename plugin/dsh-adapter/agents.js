@@ -6,15 +6,23 @@ export function readAgentInboxCounts(agent) {
 }
 
 /** Put back original undispatched claims, preserving order and native identities. */
-export function restoreAgentClaims(agent, messages, dispatched = new Set()) {
+export function restoreAgentClaims(agent, messages, dispatched = new Set(), { isNextStep } = {}) {
   const queued = new Set([...agent.inbox.nextTurn, ...agent.inbox.nextStep].map(message => message.id))
   const fresh = messages.filter(message => !dispatched.has(message.id) && !queued.has(message.id))
-  if (fresh.length) agent.inbox.splice('next-turn', 0, 0, fresh)
+  if (!fresh.length) return
+  if (!isNextStep) {
+    agent.inbox.splice('next-turn', 0, 0, fresh)
+    return
+  }
+  const nextStep = [], nextTurn = []
+  for (const message of fresh) (isNextStep(message) ? nextStep : nextTurn).push(message)
+  if (nextStep.length) agent.inbox.splice('next-step', 0, 0, nextStep)
+  if (nextTurn.length) agent.inbox.splice('next-turn', 0, 0, nextTurn)
 }
 
 /** Pre-assembly gate failures have not dispatched their captured claims. */
-export function parkAgentMessages(agent, messages) {
-  if (messages.length) agent.inbox.splice('next-turn', 0, 0, messages)
+export function parkAgentMessages(agent, messages, options) {
+  restoreAgentClaims(agent, messages, new Set(), options)
 }
 
 // This is an explicitly maintained local Host extension, never inferred from
