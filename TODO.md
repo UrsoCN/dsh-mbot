@@ -12,6 +12,13 @@
 - [ ] 在 Node 事务核稳定后评估缩锁和纯对话审计分层，验证写集/回滚隔离与单次结算，见 [性能规划](DESIGN.md#性能与事务演进)。
 - [ ] 设计版本化 Markdown 结构标记与记忆/看板分级归档，验证旧模板导入、格式变化和预算临界值。
 
+## 上下文预算化与卡片化（主 Session，见 [Issue #3](https://github.com/UrsoCN/dsh-mbot/issues/3)）
+
+- [ ] **阶段 0 · 读数与原生 `surfaceOp` 契约核验**：在 `runtime.overview()` / 诊断探针补齐主 Session 的五桶 surface token 分解（`cards` / `task-state` / `recent-full` / `recent-qa` / `folded`）及折叠前后 `cache_read` 命中读数；核验通过 DSH `surfaceOp: { op: 'replace' }` 剥离旧回合 `reasoning` 与折叠完整工具调用区间时，满足 `deriveEventMessage` 工具配对、`dsh-llm-deepseek` replay/signature、checkpoint 及冷恢复等价性，见 [预算化主 Session 上下文](docs/context-budgeting.md)。
+- [ ] **阶段 1 · opt-in 窄原型（高低水位批量折叠 + 回滚开关）**：在 `core/conversation/reconcile.js` 与 `plugin/dsh-adapter/prompt.js` 实现默认关闭、可一键回滚的高低水位批量折叠策略（保留最近 1–2 轮完整窗；到高水位一次性将最老已完成回合折回低水位以保前缀 KV Cache；优先去旧回合 `reasoning`、再将旧工具 IO 折为带路径/`seq` 的单行注记，保留薄 Q&A 层），确保 Web UI 原始日志、审计提交、回执与隔离域/Worker 边界不变。
+- [ ] **阶段 2 · 工作集任务状态卡 + 工具入站治理 + Dream 游标对齐**：增加与长期 Dreaming 分离的回合末 `task-state` 薄卡（沉淀目标、改动文件、已定决策及依据、未决问题、最近错误与证据锚点，避免剥离旧 `reasoning` 丢失判断依据）；实现超长 `tool_result` 入站限长落盘返回摘要与路径；高龄薄 Q&A 裁剪优先对齐已 Dream checkpoint 游标，未 Dream 溢出先压成随 `knowledge.version` 退役的 `compact-checkpoint`。
+- [ ] **阶段 3 · 声明式卡片层与深回忆接线**：扩展 `core/conversation/context.js` 支持 prefix-stable 声明式卡片组（角色卡、协议、记忆、活跃 `BOARD.md` 摘要及可选世界观/关系卡/事件卡，统一纳入 `knowledge.version` 与预算 `lint`、Dreaming 分类沉淀）；评估并接通原生深回忆工具（如 `dsh-experimental-session-search` 或只读 Session/Git 历史召回），并与 P1 原生 Worker 写工具协同将重型事务移出主 Session。
+
 ## P1：对话域、消息与写者扩展
 
 - [ ] 在 [原生域上下文](docs/conversations.md#原生提示读工具与历史隔离) 基础上接通域信封的公开回合准入及实体激活；复用 conversationMailbox 和域回复证明，为实际 DSH profile 的 agent-instructions 等前置贡献者提供每域隔离配置（当前内部安装夹具显式关闭该全局贡献者），将当前内部模型夹具改为公开完整流程，覆盖不同用户/群/线程、跨域拒绝、重载与中断；与域维护一起验收后才开放 reserved 闸门。

@@ -42,6 +42,7 @@
 | [turn 事务](turn-transactions.md) | 基准/锁、lease/permit、guard 与数据恢复范围 |
 | [反馈与停止](runtime-feedback.md)、[outcome](turn-outcomes.md) | 控制/审计卡片、捕获回合停止、故障计数 |
 | [context checkpoint](context-checkpoints.md) | 知识版本/epoch、来源 cut、封存和发布 |
+| [预算化主 Session 上下文](context-budgeting.md) | 规划：五桶预算、prefix-stable 卡片层、任务状态卡、高低水位批量折叠（去旧 reasoning/工具 IO）与深回忆 |
 | [自动与手动摘要](managed-compaction.md) | 私人原生 compaction、活动域回合摘要、旧摘要退役与维护恢复 |
 | [sleep/wake 与最小面板](sleep-wake.md) | cutoff/Dreaming/睡眠、同 Session 唤醒、overview/effectiveConfig |
 

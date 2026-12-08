@@ -154,6 +154,17 @@ Node 核心与 Host 写代理按上文核心重构推进；缩短模型等待期
 
 Markdown 固定中文标题依赖、MEMORY/BOARD 硬预算和配置分散需逐步治理：评估版本化结构标记/frontmatter、MEMORY 索引到 wiki 的分级归档，以及 Host 统一来源视图。保留旧模板导入与人类编辑兼容。
 
+### 预算化主 Session 上下文
+
+2026-12-08 实际运行实测（[Issue #3](https://github.com/UrsoCN/dsh-mbot/issues/3)）表明：仅依赖 DSH `dsh-compaction-basic` 的被动 0.8×窗口阈值时，主 Session 在 20 轮即可膨胀至 256k–473k tokens，其中历史 `assistant reasoning`（51.7%，由 `dsh-llm-deepseek` 按 `surface` 上行重放）与工具 IO（43.9%）合计占约 95.6%，而 `SOUL`/`AGENTS`/`MEMORY` 等设定卡片合计不足 0.3%，导致成本上升与模型注意力偏离人格与长期目标。
+
+规划在 MBot 层（复用 DSH 原生 `surfaceOp: { op: 'replace', startSeq, endSeq }`，不改写原始 append-only 日志或 LLM 中间件，保留 `dsh-compaction-basic` 兜底）引入 **opt-in 预算化 surface 构造**，详细设计见 [预算化主 Session 上下文](docs/context-budgeting.md)：
+
+1. **五桶软预算与可观测性**：按 `cards` / `task-state` / `recent-full` / `recent-qa` / `folded` 分解 surface tokens 并记录折叠前后 `cache_read` 命中率，先有读数再演进默认策略。
+2. **稳定卡片层 + 独立工作集任务状态卡**：将常驻注意力锚定在 prefix-stable 的卡片层（角色卡、协议、记忆、活跃看板摘要及后续可选世界观/关系/事件卡，仅在 turn 边界且 `knowledge.version` 变化时刷新）；用回合末薄 `task-state` 卡（目标、改动文件、已定决策及依据、未决问题、最近错误、证据 `seq`/路径）承接工作集，与长期 `Dreaming` 分离。
+3. **高低水位批量折叠与入站工具治理**：保留最近 1–2 轮完整工作窗；超长 `tool_result` 入站限长落盘回摘要；超过高水位时一次性按批次折叠最老已完成回合回落至低水位（保护前缀 KV Cache），按优先级先剥离已完成旧回合的 `reasoning`、再折叠旧工具调用链为一行动作注记，保留薄 Q&A 对并优先对齐已 Dream 游标淘汰（未 Dream 溢出先压为可随知识版本更新退役的 `compact-checkpoint`）。
+4. **深回忆与 Worker 外置协同**：优先复用已放行的 `session_search` / `session_event_search` / `session_event_read` 接通按需深回忆；并与 P1 的原生 Worker Bash/文件/PTC 写工具协同，从源头把重型事务移出主 Session。
+
 ### 验收与配套工程
 
 仓库 CI 使用 Node 24.9.0 / 24 两档，执行类型、串行 Host/Runtime、Bash 与 source/tarball/Git/Web tarball 安装矩阵；R5 规模基准仍由人类按阶段运行，真实 API/GUI 单独验收。对齐 engines、固定 peers 与实测版本，不把声明范围当兼容证明；可选 Release Action 与 npm 发布按独立授权执行。
