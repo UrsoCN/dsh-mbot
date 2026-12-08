@@ -5,6 +5,7 @@ import { contextHash } from './hash.js'
 import { applyRedactions } from '../transaction/reply-proof.js'
 import { validateDomainScope } from './profile.js'
 import { validateDomainMessage } from './message.js'
+import { extractDecisions, isFoldedTurnEvent } from './surface-budget.js'
 
 export const compactInputType = 'plugin:mbot/compact-input'
 export const compactOutputType = 'plugin:mbot/compact-output'
@@ -70,22 +71,66 @@ export function summarySources(events, shadowedSeqs, trusted, knowledgeVersion, 
   const ref = seq => {
     const event = bySeq.get(seq)
     if (!event) throw new Error('Compaction source event is missing')
+    if (!refs.has(seq) && refs.size >= 10000) throw new Error('Invalid or excessive compaction ancestry')
     refs.set(seq, { seq, hash: contextHash(event) })
     return event
   }
   const authority = event => {
     if (conversation && authorized?.get(event.seq) !== contextHash(event)) throw new Error('Domain compaction source has no audited turn authority')
   }
+  // Native replacements must cite every shadowed surface node, including prior
+  // rollups. Expand those chains iteratively while retaining every audit hash;
+  // repeated budget maintenance must not consume the summary ancestry depth.
+  const foldedSources = root => {
+    const stack = [{ seq: root.seq }], expanded = new Set(), leaves = new Set()
+    while (stack.length) {
+      const { seq, exit } = stack.pop()
+      if (exit) { visiting.delete(seq); expanded.add(seq); continue }
+      if (visiting.has(seq)) throw new Error('Invalid or excessive compaction ancestry')
+      if (expanded.has(seq)) continue
+      const event = ref(seq)
+      if (isFoldedTurnEvent(event) && Array.isArray(event.sourceEventSeqs)) {
+        visiting.add(seq)
+        stack.push({ seq, exit: true })
+        for (let i = event.sourceEventSeqs.length - 1; i >= 0; i--) stack.push({ seq: event.sourceEventSeqs[i] })
+      } else {
+        leaves.add(seq)
+      }
+    }
+    return [...leaves]
+  }
   const walk = (seq, depth = 0) => {
     if (depth > 32 || visiting.has(seq) || refs.size > 10000) throw new Error('Invalid or excessive compaction ancestry')
     const event = ref(seq), message = eventMessage(event)
     if (['system/message', 'developer/message'].includes(event.type) || !message) return
     if (event.type === 'user/message' && message.source?.kind === 'runtime-context') {
-      if ((message.source.form === 'mbot-folded-turn' || message.source.form === 'mbot-dream-folded')
-        && Array.isArray(event.sourceEventSeqs)) {
+      if (isFoldedTurnEvent(event) && Array.isArray(event.sourceEventSeqs)) {
+        const beforeCount = sources.length
+        const rawSeqs = foldedSources(event)
         visiting.add(seq)
-        for (const sourceSeq of event.sourceEventSeqs) walk(sourceSeq, depth + 1)
+        for (const sourceSeq of rawSeqs) walk(sourceSeq, depth + 1)
         visiting.delete(seq)
+        // Preserve reasoning-only decision rationales from expanded raw assistant/message events
+        // as provenance-backed summary sources (attributed to exact raw assistant seqs).
+        const rawAssistants = rawSeqs.map(s => bySeq.get(s)).filter(ev => ev.type === 'assistant/message')
+        const existingText = sources.slice(beforeCount).map(item => item.text).join('\n')
+        for (const rawEv of rawAssistants) {
+          const reasoningBlocks = (rawEv.data?.message?.content ?? []).filter(b => b.type === 'reasoning' && typeof b.text === 'string' && b.text.trim())
+          if (!reasoningBlocks.length) continue
+          const synthetic = [{ seq: rawEv.seq, type: 'assistant/message', data: { message: { content: reasoningBlocks } } }]
+          const decision = extractDecisions(synthetic, 320)
+          if (!decision || decision.startsWith('Completed turn actions')) continue
+          const coreClaim = decision.replace(/\s*\[seq \d+\]$/u, '').trim()
+          if (coreClaim && !existingText.includes(coreClaim)) {
+            authority(rawEv)
+            sources.push({
+              sourceEventSeqs: [rawEv.seq],
+              sourceKinds: [sourceKind(rawEv)],
+              text: `decision: ${decision}`,
+              source: 'model',
+            })
+          }
+        }
       }
       return
     }

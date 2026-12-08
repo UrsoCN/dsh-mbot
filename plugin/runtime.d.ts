@@ -26,10 +26,10 @@ export interface ContextBudgetStatus {
   totalTokens: number
   buckets: { cards: number; taskState: number; recentFull: number; recentQa: number; folded: number }
   breakdown: { system: number; reasoning: number; toolCall: number; toolResult: number; user: number; assistantText: number; other: number }
-  turns: { totalClosed: number; unfoldedClosed: number; foldedClosed: number; eligibleForFold: number; keepRecentFullTurns: number }
-  cacheMetrics: { recentCacheReadTokens: number; recentInputTokens: number; cacheHitRatio: number | null; avgStepsPerTurn: number }
+  turns: { totalClosed: number; unfoldedClosed: number; foldedClosed: number; eligibleForFold: number; eligibleForRollup: number; keepRecentFullTurns: number }
+  cacheMetrics: { recentCacheReadTokens: number; recentCacheWriteTokens: number; recentInputTokens: number; cacheHitRatio: number | null; avgStepsPerTurn: number }
   economics: { triggered: boolean; overTokenWatermark: boolean; overTurnWatermark: boolean; plannedFoldCount: number; plannedSavedTokens: number; projectedTokens: number; oneTimeReprefillTokens: number; estimatedPaybackTurns: number | null; minSavedTokens: number; meetsMinSavings: boolean }
-  dreamedBeforeSeq: number; taskState: Record<string, unknown> | null; lastReport: Record<string, unknown> | null
+  dreamConsumedTurns: number[]; dreamedBeforeSeq: number; taskState: Record<string, unknown> | null; lastReport: Record<string, unknown> | null
 }
 export interface Config { /** Task-scoped native Workers; default true. False keeps foreground-only turns. */ workers?: boolean; compactMaxBytes?: number; contextBudget?: ContextBudgetConfig }
 export declare const Config: z<Config>

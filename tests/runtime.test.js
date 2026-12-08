@@ -63,6 +63,7 @@ import { domainDreamRequest, validateDomainDreamPlan } from '../core/maintenance
 import { readMaintenanceJournal, writeMaintenanceJournal, registerActiveMaintenance, maintenanceLocation } from '../core/maintenance/journal.js'
 import { domainCompactResultType, compactReportPath } from '../core/maintenance/domain-compact-audit.js'
 import { restoreDreamCheckpoint } from '../plugin/dsh-adapter/maintenance-evidence.js'
+import { normalizeContextBudgetConfig, planSurfaceBudget } from '../core/conversation/surface-budget.js'
 import { dreamCheckpointPath, dreamReportPath, dreamResultType } from '../core/maintenance/domain-dream-audit.js'
 import { CapturedInboundStore, normalizeTelegramExternal } from '../patches/dsh-im-mbot-v1/external-consumer.mjs'
 
@@ -7543,10 +7544,44 @@ test('budgeted main Session: shadow/active folding, 8 continuity probes, spill, 
   assert.ok(shadowStatus.economics.plannedSavedTokens > 0)
   assert.ok(shadowStatus.economics.oneTimeReprefillTokens > 0)
   assert.ok(shadowStatus.economics.estimatedPaybackTurns > 0)
+  // Fix 1 verification: real SDK assistant/message.data.usage populates cache metrics & hit ratio.
+  assert.equal(shadowStatus.cacheMetrics.recentCacheReadTokens, 8800 * 4)
+  assert.equal(shadowStatus.cacheMetrics.recentInputTokens, 1200 * 4)
+  assert.equal(shadowStatus.cacheMetrics.cacheHitRatio, 0.88)
+  // Fix 5 verification: keepRecentFullTurns: 0 is valid and never throws TypeError.
+  const zeroKeepStatus = await shadowApp.ctx.mbotRuntime.contextBudgetStatus(shadowApp.agent, { config: { keepRecentFullTurns: 0 } })
+  assert.equal(zeroKeepStatus.turns.keepRecentFullTurns, 0)
+  assert.equal(zeroKeepStatus.turns.eligibleForFold, 4)
   const shadowOverview = await shadowApp.ctx.mbotRuntime.overview()
   const shadowBotView = shadowOverview.bots.find(b => b.botId === shadowApp.bot.botId)
   assert.ok(shadowBotView.contextBudget)
   assert.equal(shadowBotView.contextBudget.configuredMode, 'shadow')
+
+  // A pending earlier transcript breaks the Dream prefix. The read-only probe
+  // and the next real turn must select the same fully consumed turn (turn 2).
+  const transcriptMetas = git(shadowApp.ws, 'ls-tree', '-r', '--name-only', 'HEAD', '--', 'transcripts').split('\n').filter(p => p.endsWith('.meta.json'))
+  const pending = []
+  for (const path of transcriptMetas) {
+    const meta = JSON.parse(git(shadowApp.ws, 'show', `HEAD:${path}`))
+    if (meta.runtime?.turn !== 2) pending.push({ path: path.replace(/\.meta\.json$/u, '.md'), offset: 0, size: 1 })
+  }
+  await mkdir(join(shadowApp.ws, 'dream-reports'), { recursive: true })
+  await writeFile(join(shadowApp.ws, 'dream-reports/budget-exact-set.meta.json'), JSON.stringify({ success: true, checkpoint: { pending } }))
+  git(shadowApp.ws, 'add', 'dream-reports/budget-exact-set.meta.json')
+  git(shadowApp.ws, 'commit', '-m', 'dream: non-contiguous budget fixture')
+  const exactConfig = normalizeContextBudgetConfig({ mode: 'active', highTokens: 1000000, lowTokens: 999999, highTurns: 4, lowTurns: 3, keepRecentFullTurns: 0, minSavedTokens: 1 })
+  const exactStatus = await shadowApp.ctx.mbotRuntime.contextBudgetStatus(shadowApp.agent, { config: exactConfig })
+  assert.deepEqual(exactStatus.dreamConsumedTurns, [2])
+  const exactRaw = await shadowApp.ctx.sessionQuery.readSession(shadowApp.agent.id)
+  const exactSurface = await shadowApp.ctx.sessionQuery.readSurface(shadowApp.agent.id)
+  const exactPlan = planSurfaceBudget({ surfaceEvents: exactSurface.events, rawEvents: exactRaw.events, config: exactConfig, dreamConsumedTurns: new Set([2]) })
+  assert.deepEqual(exactStatus.economics, exactPlan.economics, 'probe planning must match execution with the exact Dream set')
+  assert.deepEqual(exactPlan.replacements.map(item => item.turn), [2])
+  shadowApp.ctx.mbotRuntime.contextBudget = exactConfig
+  shadowApp.agent.followup(message('Verify exact Dream consumption'))
+  await settle(shadowApp.ctx, shadowApp.agent)
+  const exactFolded = (await shadowApp.ctx.sessionQuery.readSurface(shadowApp.agent.id)).events.filter(e => e.data?.source?.form === 'mbot-folded-turn')
+  assert.deepEqual(exactFolded.map(e => [e.data.source.turn, e.data.source.dreamConsumed]), [[2, true]])
 
   // 2. Active mode: 5 multi-step turns with reasoning, tool outputs (verified verbatim mid-turn),
   //    spilled artifacts on cross-turn fold, tail task-state + activeBoard, 8 objective probes,
@@ -7561,10 +7596,12 @@ test('budgeted main Session: shadow/active folding, 8 continuity probes, spill, 
 
   let turnNum = 0, stepInTurn = 0
   let step2SawFullOutput = false
+  let compactionSourcesSeen = []
   const activeApp = await app(t, options => {
     if (options.purpose === summaryPurpose) {
       const parsed = JSON.parse(options.messages[1].content[0].text)
       const list = Array.isArray(parsed) ? parsed : parsed.sources
+      compactionSourcesSeen = list
       assert.ok(Array.isArray(list) && list.length > 0, 'compaction over folded turns must expand original raw sources')
       return response(JSON.stringify({ items: [{ text: 'Compacted folded history.', sourceEventSeqs: list[0].sourceEventSeqs }] }))
     }
@@ -7586,8 +7623,10 @@ test('budgeted main Session: shadow/active folding, 8 continuity probes, spill, 
       return reasoningReply('任务已创建思考：'.repeat(80), '已在看板添加任务 001。')
     }
     if (turnNum === 3) {
-      if (stepInTurn === 1) return reasoningReply('检查日志思考：'.repeat(150), '', { name: 'probe_tool', args: { file_path: 'src/cache.js', cmd: 'probe_cmd_turn_3' } })
-      return reasoningReply('分析完成思考：'.repeat(80), '决定：采用高低水位批量折叠，避免逐轮失效。')
+      // Reasoning-only decision rationale: final text is intentionally terse ("Implemented.")
+      // to verify Finding 3 (compaction preserves reasoning-only decisions with raw seq provenance).
+      if (stepInTurn === 1) return reasoningReply('检查日志思考：'.repeat(150) + '\n决定：采用高低水位批量折叠，原因：避免逐轮失效。\n', '', { name: 'probe_tool', args: { file_path: 'src/cache.js', cmd: 'probe_cmd_turn_3' } })
+      return reasoningReply('收尾思考：'.repeat(80), 'Implemented.')
     }
     if (turnNum === 4) {
       if (stepInTurn === 1) return reasoningReply('调试错误思考：'.repeat(100), '', { name: 'probe_tool', args: { file_path: 'src/server.js', cmd: 'probe_cmd_turn_4', includeError: true } })
@@ -7717,9 +7756,13 @@ test('budgeted main Session: shadow/active folding, 8 continuity probes, spill, 
     assert.ok(surfaceAfterReload.some(e => e.seq === existingSeq), 'already-folded turn nodes must never be re-folded on replay')
   }
 
-  // 4. Native compaction over a surface containing folded turns expands sourceEventSeqs cleanly.
+  // 4. Native compaction over a surface containing folded turns expands sourceEventSeqs cleanly
+  //    AND preserves Turn 3's reasoning-only decision rationale even when text was only "Implemented.".
   const compacted = await activeApp.ctx.mbotRuntime.compact(activeApp.agent)
   assert.equal(compacted.kind, 'compacted')
+  assert.ok(compactionSourcesSeen.some(item => item.text === 'Implemented.'), 'compaction retains raw text')
+  assert.ok(compactionSourcesSeen.some(item => item.text.includes('采用高低水位批量折叠')),
+    'compaction retains reasoning-only decision rationale from folded turns with raw provenance')
 
   // 5. Phase 3 declarative optional cards: committing WORLD.md & EVENTS.md updates knowledge.version,
   //    injects <mbot-card> into prefix-stable system prompt, and retires prior compaction summary.
@@ -7737,4 +7780,115 @@ test('budgeted main Session: shadow/active folding, 8 continuity probes, spill, 
   // 6. Domain isolation: contextBudgetStatus rejects isolated domain conversations.
   const domain = await domainNativeFixture(t, () => response('domain isolated'))
   await assert.rejects(domain.ctx.mbotRuntime.contextBudgetStatus(domain.agent), /owner-private main Session/u)
+})
+
+test('budgeted surfaceOp flushed before checkpoint/Git commit survives real OS SIGKILL and stays idempotent on replay', { timeout: 60000 }, async t => {
+  const sessionRoot = join(root, `budget-sigkill-sessions-${++sequence}`)
+  const ws = join(root, `budget-sigkill-ws-${sequence}`)
+  const sessionId = `budget-sigkill-main-${sequence}`
+  const hostScript = fileURLToPath(new URL('./budget-sigkill-host.mjs', import.meta.url))
+  const budgetCfg = { mode: 'active', highTurns: 4, lowTurns: 2, highTokens: 200, lowTokens: 100, keepRecentFullTurns: 1, minSavedTokens: 10 }
+
+  const child = spawn(process.execPath, [hostScript, ws, sessionRoot, sessionId, JSON.stringify(budgetCfg)], {
+    env: { ...process.env },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let stdout = '', stderr = ''
+  let readyPayload = null
+  const ready = Promise.withResolvers()
+  const timer = setTimeout(() => { child.kill('SIGKILL'); ready.reject(new Error(`SIGKILL host timed out: ${stderr}`)) }, 20000)
+  const exited = new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal })))
+  t.after(async () => { clearTimeout(timer); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); await exited })
+  child.stderr.on('data', chunk => { stderr += chunk.toString('utf8') })
+  child.stdout.on('data', chunk => {
+    stdout += chunk.toString('utf8')
+    const line = stdout.split('\n').find(l => l.includes('"ready":true'))
+    if (line && !readyPayload) { readyPayload = JSON.parse(line); ready.resolve(readyPayload) }
+  })
+  await ready.promise
+  clearTimeout(timer)
+  assert.ok(readyPayload.foldedSeqs.length >= 2, 'Turn 5 pre-step must have flushed folded surfaceOp before SIGKILL')
+  const headBeforeCrash = git(ws, 'rev-parse', 'HEAD')
+  // Real OS SIGKILL while Turn 5 is open, surfaceOp is flushed, and Git checkpoint has NOT landed!
+  child.kill('SIGKILL')
+  const exit = await exited
+  assert.equal(exit.signal, 'SIGKILL', stderr)
+  assert.equal(git(ws, 'rev-parse', 'HEAD'), headBeforeCrash, 'Turn 5 must not have committed Git checkpoint before SIGKILL')
+  // Pending active-turn journal must exist on disk.
+  await lstat(join(ws, '.mbot/runs/active-turn.json'))
+
+  // Fresh Host / Runtime starts on the exact same persisted Session & workspace.
+  const ctx2 = new Context()
+  t.after(() => ctx2.fiber.dispose())
+  await ctx2.plugin(Sessions)
+  await ctx2.plugin(SessionPersistence, { root: sessionRoot, compression: 'none' })
+  await ctx2.plugin(Projections)
+  await ctx2.plugin(Agents)
+  await ctx2.plugin(Llm)
+  await ctx2.plugin(SystemPrompt)
+  await ctx2.plugin(Tools)
+  await ctx2.plugin(executor)
+  await ctx2.plugin(LocalSubprocess)
+  class Policy2 extends Service {
+    constructor(c) { super(c, 'sandboxPolicy') }
+    resolve() { return { mode: 'danger-full-access', workspaceRoot: ws } }
+  }
+  await ctx2.plugin(Policy2)
+  class Reads2 extends Query {}
+  await ctx2.plugin(Reads2)
+  class Controller2 extends Service {
+    constructor(c) { super(c, 'sessionController') }
+    async resolveAgent(id) {
+      const existing = ctx2.agents.get(id)
+      if (existing) return { agent: existing }
+      return { agent: (await ctx2.agents.resume({ resumeSessionId: id, agentOptions: { provider: 'runtime-test', model: 'scripted' } })).agent }
+    }
+  }
+  await ctx2.plugin(Controller2)
+  class MemoryLoader2 extends Loader { commit() {} }
+  await ctx2.plugin(MemoryLoader2)
+  ctx2.loader.builtins.mbot = mbot
+  const id2 = await ctx2.loader.create({ name: 'cordis:mbot', config: { workspace: ws, registry: readyPayload.registry } })
+  await ctx2.loader.await()
+  const entry2 = ctx2.loader.resolve(id2)
+  let cfg2 = { workspace: ws, registry: readyPayload.registry }
+  class Editor2 extends Service {
+    constructor(c) { super(c, 'configEditor') }
+    entries() { return [entry2] }
+    configuration() { return [{ entry: entry2, inherited: {}, override: structuredClone(cfg2) }] }
+    async edit(target, update) { cfg2 = update(cfg2, {}); await ctx2.loader.update(id2, { config: cfg2 }) }
+  }
+  await ctx2.plugin(Editor2)
+  await ctx2.plugin(botTools)
+  await ctx2.plugin(AgentLoop, { agents: [] })
+  await ctx2.plugin(runtime, { workers: false, contextBudget: budgetCfg })
+  class Scripted2 extends LlmAdapter {
+    async resolveModel(provider, model) { return { provider, id: model, name: model, context: { contextWindow: 16384 } } }
+    async *stream() { return yield* response('Turn 6 post-SIGKILL reply') }
+  }
+  ctx2.llm.registerAdapter(['runtime-test'], new Scripted2())
+
+  // Recover the SIGKILL-interrupted Turn 5 through public recovery API (notifying PAUSED).
+  const recovered = await recoverNativeTurn(ctx2, { botId: readyPayload.botId })
+  assert.equal(recovered.needed, true)
+  assert.notEqual(git(ws, 'rev-parse', 'HEAD'), headBeforeCrash)
+  assert.equal((await ctx2.mbot.execute('mbot', ['resume'], { workspace: ws })).exitCode, 0)
+
+  // Resume the original persisted Session and verify pre-crash folded nodes survived + Turn 6 is idempotent!
+  const agent2 = ctx2.agents.get(sessionId) ?? (await ctx2.agents.resume({ resumeSessionId: sessionId, agentOptions: { provider: 'runtime-test', model: 'scripted' } })).agent
+  const surfaceBeforeTurn6 = (await ctx2.sessionQuery.readSurface(sessionId)).events
+  for (const seq of readyPayload.foldedSeqs) {
+    assert.ok(surfaceBeforeTurn6.some(e => e.seq === seq && e.data?.source?.form === 'mbot-folded-turn'),
+      `pre-SIGKILL folded node seq ${seq} must survive recovery`)
+  }
+  agent2.followup(message('Turn 6 after SIGKILL recovery'))
+  await settle(ctx2, agent2)
+  const surfaceAfterTurn6 = (await ctx2.sessionQuery.readSurface(sessionId)).events
+  for (const seq of readyPayload.foldedSeqs) {
+    assert.ok(surfaceAfterTurn6.some(e => e.seq === seq && e.data?.source?.form === 'mbot-folded-turn'),
+      `pre-SIGKILL folded node seq ${seq} must NEVER be double-folded on post-crash replay`)
+  }
+  const status2 = await ctx2.mbotRuntime.contextBudgetStatus(agent2)
+  assert.ok(status2.cacheMetrics.recentCacheReadTokens > 0)
+  assert.equal(git(ws, 'status', '--porcelain'), '')
 })

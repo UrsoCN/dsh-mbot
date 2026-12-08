@@ -2,7 +2,8 @@
 // alignment for budgeted main Session context construction (Phase 2).
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { safeRepoPathSync } from '../repo/index.js'
+import { gitSync, safeRepoPathSync } from '../repo/index.js'
+import { resolveTranscriptPath } from '../maintenance/transcript-source.js'
 import { resolveStateRoot, workspaceKey } from '../transaction/state.js'
 import { parseBoardRows } from '../workspace/lint.js'
 import { scrubText } from '../transaction/render.js'
@@ -183,24 +184,98 @@ export function spillToolArtifact(workspace, { runId = 'turn', turn = 0, seq = 0
   return target
 }
 
+const GIT_HASH_RE = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u
+
 /**
- * Determine the highest closed-turn endSeq already consumed by a committed Dreaming run.
- * Matches committed dream-reports/*.meta.json timestamps against native turn/end timestamps.
+ * Determine the exact set of turns for `sessionId` that have been fully consumed by
+ * the latest reachable committed `dream:` checkpoint in Git (excluding any transcript
+ * still present in `checkpoint.pending` with `offset < size`).
  */
-export function readDreamConsumedBeforeSeq(workspace, rawEvents = []) {
+export function readDreamConsumedTurns(workspace, sessionId) {
+  const consumed = new Set()
+  if (!workspace || typeof sessionId !== 'string' || !sessionId) return consumed
+  const git = (...args) => gitSync(workspace, args, { safe: true }).trim()
+  let head
+  try { head = git('rev-parse', 'HEAD') } catch { return consumed }
+  if (!GIT_HASH_RE.test(head)) return consumed
+  let dreamCommit = '', metaPath = ''
+  try {
+    const commits = git('log', head, '--format=%H', '--grep=^dream:').split('\n').filter(Boolean)
+    for (const commit of commits) {
+      const path = git('diff-tree', '--no-commit-id', '--name-only', '-r', commit, '--', 'dream-reports/*.meta.json')
+      if (path && !path.includes('\n')) {
+        try {
+          const oid = git('rev-parse', `${head}:${path}`)
+          if (GIT_HASH_RE.test(oid)) { dreamCommit = commit; metaPath = path; break }
+        } catch {}
+      }
+    }
+  } catch {
+    return consumed
+  }
+  if (!dreamCommit || !metaPath) return consumed
+  let saved
+  try { saved = JSON.parse(git('show', `${dreamCommit}:${metaPath}`)) } catch { return consumed }
+  if (saved?.success !== true || !Array.isArray(saved.checkpoint?.pending)) return consumed
+  const pendingPaths = new Set()
+  for (const entry of saved.checkpoint.pending) {
+    if (!entry || typeof entry.path !== 'string') continue
+    if (Number.isSafeInteger(entry.offset) && Number.isSafeInteger(entry.size) && entry.offset >= entry.size) continue
+    pendingPaths.add(entry.path)
+    if (entry.path.startsWith('transcripts/')) {
+      try { pendingPaths.add(resolveTranscriptPath(workspace, dreamCommit, entry.path)) } catch {}
+    }
+  }
+  let files = []
+  try {
+    files = git('ls-tree', '-r', '--name-only', dreamCommit, '--', 'transcripts').split('\n').filter(p => p.endsWith('.meta.json'))
+  } catch {
+    return consumed
+  }
+  for (const metaRel of files) {
+    const mdRel = `${metaRel.slice(0, -'.meta.json'.length)}.md`
+    if (pendingPaths.has(mdRel)) continue
+    let meta
+    try { meta = JSON.parse(git('show', `${dreamCommit}:${metaRel}`)) } catch { continue }
+    const origMd = typeof meta?.runtime?.transcript === 'string' ? meta.runtime.transcript : null
+    if (origMd && pendingPaths.has(origMd)) continue
+    if (meta?.runtime?.session_id === sessionId && Number.isSafeInteger(meta.runtime.turn)) {
+      consumed.add(meta.runtime.turn)
+    }
+  }
+  return consumed
+}
+
+/**
+ * Determine the highest closed-turn endSeq already consumed by a committed Dreaming checkpoint.
+ * Uses Git-verified `readDreamConsumedTurns` when `sessionId` is supplied, and reads native `event.time`.
+ */
+export function readDreamConsumedBeforeSeq(workspace, rawEvents = [], sessionId = '') {
   if (!workspace || !Array.isArray(rawEvents) || !rawEvents.length) return -1
-  let dir
-  try { dir = safeRepoPathSync(workspace, 'dream-reports') } catch { return -1 }
-  if (!existsSync(dir)) return -1
+  if (sessionId) {
+    const consumedTurns = readDreamConsumedTurns(workspace, sessionId)
+    let consumedSeq = -1
+    for (const event of rawEvents) {
+      if (event?.type === 'turn/end' && Number.isSafeInteger(event.seq) && consumedTurns.has(event.data?.turn) && event.seq > consumedSeq) {
+        consumedSeq = event.seq
+      }
+    }
+    return consumedSeq
+  }
+  // Fallback when caller does not supply sessionId: verify committed dream checkpoint has no pending transcripts
+  // and compare against native `event.time` (with `event.timestamp` fallback for synthetic tests).
+  const git = (...args) => gitSync(workspace, args, { safe: true }).trim()
   let latestDreamMs = -1
   try {
-    for (const name of readdirSync(dir).sort()) {
-      if (!name.endsWith('.meta.json')) continue
-      let meta
-      try { meta = JSON.parse(readFileSync(join(dir, name), 'utf8')) } catch { continue }
+    const head = git('rev-parse', 'HEAD')
+    for (const commit of git('log', head, '--format=%H', '--grep=^dream:').split('\n').filter(Boolean)) {
+      const path = git('diff-tree', '--no-commit-id', '--name-only', '-r', commit, '--', 'dream-reports/*.meta.json')
+      if (!path || path.includes('\n')) continue
+      const meta = JSON.parse(git('show', `${commit}:${path}`))
       if (meta?.success !== true || typeof meta.started_at !== 'string') continue
+      if (Array.isArray(meta.checkpoint?.pending) && meta.checkpoint.pending.some(e => e.offset < e.size)) continue
       const ms = Date.parse(meta.started_at)
-      if (Number.isFinite(ms) && ms > latestDreamMs) latestDreamMs = ms
+      if (Number.isFinite(ms) && ms > latestDreamMs) { latestDreamMs = ms; break }
     }
   } catch {
     return -1
@@ -209,9 +284,8 @@ export function readDreamConsumedBeforeSeq(workspace, rawEvents = []) {
   let consumedSeq = -1
   for (const event of rawEvents) {
     if (event?.type !== 'turn/end' || !Number.isSafeInteger(event.seq)) continue
-    const ts = typeof event.timestamp === 'number'
-      ? event.timestamp
-      : typeof event.timestamp === 'string' ? Date.parse(event.timestamp) : NaN
+    const rawTime = event.time ?? event.timestamp
+    const ts = typeof rawTime === 'number' ? rawTime : typeof rawTime === 'string' ? Date.parse(rawTime) : NaN
     if (Number.isFinite(ts) && ts <= latestDreamMs && event.seq > consumedSeq) {
       consumedSeq = event.seq
     }

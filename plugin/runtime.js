@@ -28,7 +28,7 @@ import { runDomainCompact, recoverDomainCompact } from './domain-compact.js'
 import { botSessionIds, conversationForSession } from './conversations.js'
 import { selectMainModel } from './configuration.js'
 import { normalizeContextBudgetConfig, planSurfaceBudget } from '../core/conversation/surface-budget.js'
-import { readDreamConsumedBeforeSeq, readTaskState } from '../core/conversation/task-state.js'
+import { readDreamConsumedBeforeSeq, readDreamConsumedTurns, readTaskState } from '../core/conversation/task-state.js'
 
 export const name = 'mbot-runtime'
 export const inject = ['mbot', 'agents', 'sessions', 'sessionQuery', 'tools', 'systemPrompt', 'subprocess', 'llm']
@@ -401,7 +401,8 @@ export class MBotRuntime extends Service {
     const surface = await this.ctx.sessionQuery.readSurface(agent.id)
     const log = await this.ctx.sessionQuery.readSession(agent.id)
     const taskState = workspace ? readTaskState(workspace) : null
-    const dreamedBeforeSeq = workspace ? readDreamConsumedBeforeSeq(workspace, log.events) : -1
+    const dreamConsumedTurns = workspace ? readDreamConsumedTurns(workspace, agent.id) : new Set()
+    const dreamedBeforeSeq = workspace ? readDreamConsumedBeforeSeq(workspace, log.events, agent.id) : -1
     const meter = this.ctx.get('tokenMeter')
     const estimateMessage = meter && typeof meter.estimateMessage === 'function' ? msg => meter.estimateMessage(msg) : undefined
     const config = options.config ? normalizeContextBudgetConfig({ ...this.contextBudget, ...options.config }) : this.contextBudget
@@ -411,7 +412,7 @@ export class MBotRuntime extends Service {
       currentTurn: state.current && !state.current.ended ? state.current.turn : null,
       config: { ...config, mode: config.mode === 'off' ? 'shadow' : config.mode },
       openTurns: taskState?.openTurns ?? [],
-      dreamedBeforeSeq,
+      dreamConsumedTurns,
       estimateMessage,
     })
     return {
@@ -420,6 +421,7 @@ export class MBotRuntime extends Service {
       configuredMode: this.contextBudget.mode,
       ...plan.analysis,
       economics: plan.economics,
+      dreamConsumedTurns: [...dreamConsumedTurns].sort((a, b) => a - b),
       dreamedBeforeSeq,
       taskState,
       lastReport: state.lastBudgetReport ?? null,

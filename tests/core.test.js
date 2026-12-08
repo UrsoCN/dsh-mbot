@@ -29,8 +29,10 @@ import { guardParent, snapshotIgnoredFiles, runGuard, recordViolation } from '..
 import { captureSecrets, scrubText, scrubValue, renderAudit, parseRawEvents } from '../core/transaction/render.js'
 import { extractCredentialYamlSecrets, redact } from '../core/workspace/redact.js'
 import { runHeadless } from '../core/headless/run.js'
-import { analyzeSurfaceBudget, planSurfaceBudget, extractDecisions, isFoldedTurnEvent } from '../core/conversation/surface-budget.js'
-import { extractTaskStateUpdate, formatTailWorkingContext, readDreamConsumedBeforeSeq, readTaskState, spillToolArtifact, writeTaskState } from '../core/conversation/task-state.js'
+import { analyzeSurfaceBudget, planSurfaceBudget, extractDecisions, isFoldedTurnEvent, isRollupEvent } from '../core/conversation/surface-budget.js'
+import { extractTaskStateUpdate, formatTailWorkingContext, readDreamConsumedBeforeSeq, readDreamConsumedTurns, readTaskState, spillToolArtifact, writeTaskState } from '../core/conversation/task-state.js'
+import { summarySources } from '../core/conversation/compaction.js'
+import { foldSurface } from '@deepseek-ai/dsh-session'
 import { readOptionalCardsAtCommit } from '../core/conversation/cards.js'
 import { conversationSections } from '../core/conversation/context.js'
 import { readKnowledgeAtScope, createConversationKnowledgeReader } from '../core/conversation/knowledge.js'
@@ -1776,12 +1778,244 @@ test('working-set task-state, spilled tool artifacts, Dream cursor alignment, an
   assert.equal(tail.activeBoard.length, 1)
   assert.equal(tail.taskState.goal, 'Fix parser with [REDACTED]')
 
-  // 4. Dream cursor alignment reads latest successful dream report timestamp.
+  // 4. Dream cursor alignment reads Git-verified dream: commit & excludes checkpoint.pending transcripts.
+  await mkdir(join(ws, 'transcripts/2026-12-08'), { recursive: true })
   await mkdir(join(ws, 'dream-reports'), { recursive: true })
-  await writeFile(join(ws, 'dream-reports/20261208T120000Z-dream-0001.meta.json'), JSON.stringify({ success: true, started_at: '2026-12-08T12:00:00Z' }))
+  await writeFile(join(ws, 'transcripts/2026-12-08/r1.md'), '# turn 1\n')
+  await writeFile(join(ws, 'transcripts/2026-12-08/r1.meta.json'), JSON.stringify({ run_id: 'r1', runtime: { session_id: 'sess-dream', turn: 1 } }))
+  await writeFile(join(ws, 'transcripts/2026-12-08/r2.md'), '# turn 2 pending\n')
+  await writeFile(join(ws, 'transcripts/2026-12-08/r2.meta.json'), JSON.stringify({ run_id: 'r2', runtime: { session_id: 'sess-dream', turn: 2 } }))
+  gitSync(ws, ['add', 'transcripts'], { env })
+  gitSync(ws, ['commit', '-qm', 'run(chief): turns 1 and 2'], { env })
+  const r2Blob = gitSync(ws, ['rev-parse', 'HEAD:transcripts/2026-12-08/r2.md']).trim()
+  await writeFile(join(ws, 'dream-reports/20261208T120000Z-dream-0001.md'), '# Dream report\n')
+  await writeFile(join(ws, 'dream-reports/20261208T120000Z-dream-0001.meta.json'), JSON.stringify({
+    success: true,
+    started_at: '2026-12-08T12:00:00Z',
+    checkpoint: {
+      processed: [{ path: 'transcripts/2026-12-08/r1.md', offset: 0, bytes: 9 }],
+      pending: [{ path: 'transcripts/2026-12-08/r2.md', blob: r2Blob, offset: 0, size: 17 }],
+    },
+  }))
+  gitSync(ws, ['add', 'dream-reports'], { env })
+  gitSync(ws, ['commit', '-qm', 'dream: 20261208T120000Z-dream-0001 partial'], { env })
+  const consumedTurns = readDreamConsumedTurns(ws, 'sess-dream')
+  assert.deepEqual([...consumedTurns], [1], 'pending transcript turn 2 must NOT be treated as Dream-consumed')
+  // Native DSH events use `time` (not `timestamp`).
   const consumedSeq = readDreamConsumedBeforeSeq(ws, [
-    { seq: 5, type: 'turn/end', data: { turn: 1 }, timestamp: Date.parse('2026-12-08T11:00:00Z') },
-    { seq: 12, type: 'turn/end', data: { turn: 2 }, timestamp: Date.parse('2026-12-08T13:00:00Z') },
-  ])
+    { seq: 5, type: 'turn/end', data: { turn: 1 }, time: '2026-12-08T11:00:00Z' },
+    { seq: 12, type: 'turn/end', data: { turn: 2 }, time: '2026-12-08T11:30:00Z' },
+  ], 'sess-dream')
   assert.equal(consumedSeq, 5)
+})
+
+test('context budget fixes: assistant/message usage, keepRecentFullTurns=0, reasoning-only compaction decisions, and 500-turn high-age rollup', () => {
+  // 1. Real SDK assistant/message.data.usage (with zero step/end events) + keepRecentFullTurns: 0 never throws.
+  const raw = [
+    { seq: 0, type: 'system/message', data: { message: { role: 'system', content: [{ type: 'text', text: 'cards' }] } } },
+    { seq: 1, type: 'turn/start', data: { turn: 1 }, time: '2026-12-09T00:00:00Z' },
+    { seq: 2, type: 'user/message', data: { id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'implement feature A' }] } },
+    {
+      seq: 3,
+      type: 'assistant/message',
+      data: {
+        turn: 1,
+        step: 1,
+        usage: { inputTokens: 800, cacheReadTokens: 9000, cacheWriteTokens: 200, outputTokens: 150 },
+        message: {
+          role: 'assistant',
+          source: { kind: 'model' },
+          content: [
+            { type: 'reasoning', text: '分析：' + '详细思考'.repeat(200) + '\n决定：选择方案 A 而非方案 B，原因：零写放大。\n' },
+            { type: 'text', text: 'Implemented.' },
+          ],
+        },
+      },
+    },
+    { seq: 4, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } }, time: '2026-12-09T00:00:05Z' },
+  ]
+  const surface = [raw[0], raw[2], raw[3]]
+  const planZero = planSurfaceBudget({
+    surfaceEvents: surface,
+    rawEvents: raw,
+    currentTurn: 2,
+    config: { mode: 'active', keepRecentFullTurns: 0, highTurns: 1, lowTurns: 0, highTokens: 50, lowTokens: 20, minSavedTokens: 1 },
+  })
+  assert.equal(planZero.analysis.cacheMetrics.recentCacheReadTokens, 9000)
+  assert.equal(planZero.analysis.cacheMetrics.recentCacheWriteTokens, 200)
+  assert.equal(planZero.analysis.cacheMetrics.recentInputTokens, 800)
+  assert.equal(planZero.analysis.cacheMetrics.cacheHitRatio, 0.9)
+  assert.equal(planZero.applied, true)
+  assert.equal(planZero.replacements.length, 1)
+  assert.match(planZero.replacements[0].text, /decision: .*选择方案 A 而非方案 B.*\[seq 3\]/u)
+
+  // 2. Subsequent compaction over a folded node preserves reasoning-only decision rationale as provenance-backed source.
+  const foldedEvent = {
+    seq: 5,
+    type: 'user/message',
+    data: { id: 'fold-1', role: 'user', source: planZero.replacements[0].source, content: [{ type: 'text', text: planZero.replacements[0].text }] },
+    sourceEventSeqs: planZero.replacements[0].sourceEventSeqs,
+  }
+  const fullEvents = [...raw, foldedEvent]
+  const extracted = summarySources(fullEvents, [raw[2].seq, foldedEvent.seq], new Map(), 'k'.repeat(64))
+  assert.ok(extracted.sources.some(s => s.text === 'Implemented.' && s.sourceEventSeqs[0] === 3))
+  assert.ok(extracted.sources.some(s => s.text.includes('选择方案 A 而非方案 B') && s.sourceEventSeqs[0] === 3),
+    'compaction expansion must preserve reasoning-only decision rationale with exact raw assistant seq')
+
+  // 3. 500 already-folded turns (~160k+ tokens) trigger Stage 2 high-age rollup and reduce below lowTokens.
+  const hugeRaw = [{ seq: 0, type: 'system/message', data: { message: { role: 'system', content: [{ type: 'text', text: 'cards' }] } } }]
+  const hugeSurface = [hugeRaw[0]]
+  let s = 1
+  const foldedBody = 'decision: 采用固定方案处理批任务 ' + 'detail-payload-'.repeat(70)
+  for (let t = 1; t <= 500; t++) {
+    hugeRaw.push({ seq: s++, type: 'turn/start', data: { turn: t }, time: `2026-12-09T00:00:00Z` })
+    const u = { seq: s++, type: 'user/message', data: { id: `u-${t}`, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: `User turn #${t}` }] } }
+    const origA = { seq: s++, type: 'assistant/message', data: { turn: t, step: 1, message: { role: 'assistant', source: { kind: 'model' }, content: [{ type: 'text', text: `Done #${t}` }] } } }
+    const f = {
+      seq: s++,
+      type: 'user/message',
+      data: {
+        id: `fold-${t}`,
+        role: 'user',
+        source: { kind: 'runtime-context', form: 'mbot-folded-turn', version: 1, turn: t, seqRange: [origA.seq, origA.seq] },
+        content: [{ type: 'text', text: `[MBOT FOLDED TURN #${t} | seq ${origA.seq}..${origA.seq}]\ntools: bash(cmd-${t}):ok[seq ${origA.seq}]\n${foldedBody}\nassistant: Done #${t}` }],
+      },
+      sourceEventSeqs: [origA.seq],
+    }
+    hugeRaw.push(u, origA, f, { seq: s++, type: 'turn/end', data: { turn: t, reason: { kind: 'completed' } }, time: `2026-12-09T00:00:05Z` })
+    hugeSurface.push(u, f)
+  }
+  const dreamTurns = new Set(Array.from({ length: 200 }, (_, i) => i + 1))
+  const rollupPlan = planSurfaceBudget({
+    surfaceEvents: hugeSurface,
+    rawEvents: hugeRaw,
+    currentTurn: 501,
+    dreamConsumedTurns: dreamTurns,
+    config: { mode: 'active', highTokens: 120000, lowTokens: 80000, highTurns: 36, lowTurns: 20, keepRecentFullTurns: 2, minSavedTokens: 4000 },
+  })
+  assert.ok(rollupPlan.analysis.totalTokens > 120000, `expected >120k tokens, got ${rollupPlan.analysis.totalTokens}`)
+  assert.equal(rollupPlan.applied, true, '500 folded turns over highTokens must trigger Stage 2 rollup')
+  assert.ok(rollupPlan.replacements.length >= 1)
+  assert.equal(rollupPlan.replacements[0].source.form, 'mbot-dream-folded', 'Dream-consumed high-age turns roll up first')
+  assert.ok(rollupPlan.economics.projectedTokens <= 80000, `projected tokens ${rollupPlan.economics.projectedTokens} should drop <= lowTokens 80000`)
+  // Apply rollup replacements and verify replay is idempotent (no secondary rollup when below highTokens).
+  let rolledSurface = [...hugeSurface]
+  let rSeq = s
+  for (let i = rollupPlan.replacements.length - 1; i >= 0; i--) {
+    const rep = rollupPlan.replacements[i]
+    const ev = {
+      seq: rSeq++,
+      type: 'user/message',
+      data: { id: `rollup-${i}`, role: 'user', source: rep.source, content: [{ type: 'text', text: rep.text }] },
+      sourceEventSeqs: rep.sourceEventSeqs,
+    }
+    assert.equal(isRollupEvent(ev), true)
+    rolledSurface.splice(rep.startIdx, rep.endIdx - rep.startIdx + 1, ev)
+  }
+  const afterRollup = planSurfaceBudget({
+    surfaceEvents: rolledSurface,
+    rawEvents: hugeRaw,
+    currentTurn: 501,
+    dreamConsumedTurns: dreamTurns,
+    config: { mode: 'active', highTokens: 120000, lowTokens: 80000, highTurns: 36, lowTurns: 20, keepRecentFullTurns: 2, minSavedTokens: 4000 },
+  })
+  assert.ok(afterRollup.analysis.totalTokens <= 80000)
+  assert.equal(afterRollup.replacements.length, 0)
+})
+
+test('context budget repeated rollups bound 200 growing turns and preserve ranges, decisions, native attribution and compact ancestry', () => {
+  const rawEvents = [], assistants = new Map(), users = new Map()
+  let surfaceEvents = [], repeatedRollups = 0
+  const config = { mode: 'active', highTokens: 1200, lowTokens: 800, highTurns: 36, lowTurns: 2, keepRecentFullTurns: 0, minSavedTokens: 1 }
+  const append = (type, data, opts = {}) => {
+    const event = { seq: rawEvents.length, type, data, time: '2026-12-09T00:00:00Z', ...opts }
+    rawEvents.push(event)
+    return event
+  }
+  for (let turn = 1; turn <= 200; turn++) {
+    append('turn/start', { turn })
+    const user = append('user/message', { id: `u-${turn}`, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: `Question ${turn}` }] }, { surfaceOp: 'append' })
+    const assistant = append('assistant/message', { turn, message: { role: 'assistant', content: [
+      { type: 'reasoning', text: `Decision: Decision ${turn}: ${'evidence '.repeat(25)}` },
+      { type: 'text', text: 'output '.repeat(100) },
+    ] } }, { surfaceOp: 'append' })
+    assistants.set(turn, assistant)
+    users.set(turn, user)
+    append('turn/end', { turn, reason: { kind: 'completed' } })
+    // Seed the same thin nodes produced by stage 1; stage 2 must repeatedly
+    // include its own previous replacements as more completed turns arrive.
+    const folded = append('user/message', { role: 'user', source: { kind: 'runtime-context', form: 'mbot-folded-turn', turn, seqRange: [assistant.seq, assistant.seq] }, content: [{ type: 'text', text:
+      `decision: Decision ${turn}: ${'evidence '.repeat(25)} [seq ${assistant.seq}]\ntools: bash(command-${turn}):ok\nassistant: ${'output '.repeat(100)}`,
+    }] }, { surfaceOp: { op: 'replace', startSeq: assistant.seq, endSeq: assistant.seq }, sourceEventSeqs: [assistant.seq] })
+    surfaceEvents.push(user, folded)
+    const plan = planSurfaceBudget({ surfaceEvents, rawEvents, currentTurn: turn + 1, config })
+    for (const rep of plan.replacements) {
+      const start = surfaceEvents.findIndex(e => e.seq === rep.startSeq)
+      const end = surfaceEvents.findIndex(e => e.seq === rep.endSeq)
+      const shadowed = surfaceEvents.slice(start, end + 1)
+      assert.deepEqual(rep.sourceEventSeqs, shadowed.map(e => e.seq), 'native provenance includes every replaced surface node')
+      if (shadowed.some(isRollupEvent)) {
+        repeatedRollups++
+        assert.match(rep.text, /decisions: Decision 1:/u, 'plural decisions from the oldest rollup survive repeated merging')
+      }
+      const replacement = append('user/message', { role: 'user', source: rep.source, content: [{ type: 'text', text: rep.text }] }, {
+        surfaceOp: { op: 'replace', startSeq: rep.startSeq, endSeq: rep.endSeq }, sourceEventSeqs: rep.sourceEventSeqs,
+      })
+      surfaceEvents.splice(start, end - start + 1, replacement)
+    }
+    assert.ok(analyzeSurfaceBudget({ surfaceEvents, rawEvents, config }).totalTokens < config.highTokens, `surface must remain bounded after turn ${turn}`)
+  }
+  assert.ok(repeatedRollups > 32, 'exercise a provenance chain beyond the compact summary depth limit')
+  assert.equal(surfaceEvents.filter(isRollupEvent).length, 1)
+  assert.ok(surfaceEvents.some(e => e.seq === users.get(199).seq))
+  assert.ok(surfaceEvents.some(e => e.seq === users.get(200).seq))
+  assert.deepEqual(foldSurface(rawEvents).nodes, surfaceEvents.map(e => e.seq), 'official native replay validates repeated surface replacements')
+  const rollup = surfaceEvents.find(isRollupEvent)
+  const lastTurn = rollup.data.source.turns[1]
+  assert.deepEqual(rollup.data.source.turns, [1, lastTurn])
+  assert.deepEqual(rollup.data.source.seqRange, [users.get(1).seq, assistants.get(lastTurn).seq])
+  assert.match(rollup.data.content[0].text, new RegExp(`TURNS #1\\.\\.#${lastTurn} \\(${lastTurn} turns, pending Dream\\)`))
+  const expanded = summarySources(rawEvents, [rollup.seq], new Map(), 'knowledge-v1')
+  for (let turn = 1; turn <= lastTurn; turn++) {
+    assert.ok(expanded.sources.some(item => item.sourceEventSeqs.includes(users.get(turn).seq)), `user ${turn} remains recoverable`)
+    assert.ok(expanded.sources.some(item => item.sourceEventSeqs.includes(assistants.get(turn).seq) && item.text.includes(`Decision ${turn}:`)), `reasoning decision ${turn} remains attributable`)
+  }
+  assert.ok(expanded.refs.filter(ref => isRollupEvent(rawEvents[ref.seq])).length > 32, 'all intermediate rollups remain hashed audit references')
+  assert.throws(() => summarySources(rawEvents.map(e => e.seq === rollup.seq ? { ...e, sourceEventSeqs: [e.seq] } : e), [rollup.seq], new Map(), 'knowledge-v1'), /ancestry/u)
+  assert.throws(() => summarySources(rawEvents.filter(e => e.seq !== assistants.get(1).seq), [rollup.seq], new Map(), 'knowledge-v1'), /missing/u)
+  // A pin/recent window inside a represented range protects the whole rollup.
+  assert.ok(!analyzeSurfaceBudget({ surfaceEvents, rawEvents, config, openTurns: [2] }).rollupEligible.some(item => item.turn === 1))
+  assert.ok(!analyzeSurfaceBudget({ surfaceEvents, rawEvents, config: { ...config, keepRecentFullTurns: 199 } }).rollupEligible.some(item => item.turn === 1))
+  // A context node interleaved with a thin Q&A must never be swallowed.
+  const blocked = [...surfaceEvents]
+  blocked.splice(blocked.findIndex(e => e.seq === users.get(200).seq) + 1, 0, {
+    seq: rawEvents.length, type: 'user/message', data: { source: { kind: 'runtime-context', form: 'snapshot' }, content: [{ type: 'text', text: 'unrelated context' }] },
+  })
+  assert.ok(!analyzeSurfaceBudget({ surfaceEvents: blocked, rawEvents, config }).rollupEligible.some(item => item.turn === 200))
+})
+
+test('context budget exact non-contiguous Dream set overrides legacy prefix for raw turns and repeated rollups', () => {
+  const rawEvents = []
+  for (let turn = 1; turn <= 3; turn++) {
+    rawEvents.push({ seq: rawEvents.length, type: 'turn/start', data: { turn } })
+    rawEvents.push({ seq: rawEvents.length, type: 'assistant/message', data: { turn, message: { content: [{ type: 'text', text: 'Decision: use strict validation. '.repeat(50) }] } } })
+    rawEvents.push({ seq: rawEvents.length, type: 'turn/end', data: { turn } })
+  }
+  const surfaceEvents = rawEvents.filter(e => e.type === 'assistant/message')
+  const config = { mode: 'active', keepRecentFullTurns: 0, highTokens: 100, lowTokens: 50, minSavedTokens: 1 }
+  const input = { surfaceEvents, rawEvents, config, dreamConsumedTurns: new Set([2]) }
+  const executor = planSurfaceBudget(input)
+  const probe = planSurfaceBudget({ ...input, dreamedBeforeSeq: 8 })
+  assert.deepEqual(probe.plannedReplacements, executor.plannedReplacements)
+  assert.deepEqual(analyzeSurfaceBudget({ ...input, dreamedBeforeSeq: 8 }).eligible.map(e => [e.turn, e.dreamConsumed]), [[1, false], [2, true], [3, false]])
+  assert.ok(analyzeSurfaceBudget({ ...input, dreamConsumedTurns: new Set(), dreamedBeforeSeq: 8 }).eligible.every(e => !e.dreamConsumed), 'empty exact set cannot fall back to a prefix')
+  assert.ok(analyzeSurfaceBudget({ surfaceEvents, rawEvents, config, dreamedBeforeSeq: 8 }).eligible.every(e => e.dreamConsumed), 'legacy callers retain cutoff compatibility')
+  const folded = surfaceEvents.map(e => ({ seq: 10 + e.seq, type: 'user/message', sourceEventSeqs: [e.seq], data: {
+    source: { kind: 'runtime-context', form: 'mbot-folded-turn', turn: e.data.turn, seqRange: [e.seq, e.seq] }, content: [{ type: 'text', text: 'decision: strict validation' }],
+  } }))
+  assert.deepEqual(analyzeSurfaceBudget({ ...input, surfaceEvents: folded, dreamedBeforeSeq: 8 }).rollupEligible.map(e => [e.turn, e.dreamConsumed]), [[1, false], [2, true], [3, false]])
+  const rollup = { ...folded[0], sourceEventSeqs: folded.slice(0, 2).map(e => e.seq), data: { ...folded[0].data,
+    source: { kind: 'runtime-context', form: 'mbot-overflow-rollup', turns: [1, 2], seqRange: [1, 4] },
+  } }
+  assert.equal(analyzeSurfaceBudget({ ...input, surfaceEvents: [rollup, folded[2]], dreamedBeforeSeq: 8 }).rollupEligible[0].dreamConsumed, false, 'a partially consumed rollup remains pending Dream')
 })

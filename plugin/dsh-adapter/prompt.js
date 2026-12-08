@@ -5,7 +5,7 @@ import { createSystemMessage, createUserMessage, isAgentLoopRequest } from '@dee
 import { deriveEventMessage } from '@deepseek-ai/dsh-session'
 import { planContextReplacements } from '../../core/conversation/reconcile.js'
 import { planSurfaceBudget } from '../../core/conversation/surface-budget.js'
-import { readDreamConsumedBeforeSeq, readTaskState, spillToolArtifact } from '../../core/conversation/task-state.js'
+import { readDreamConsumedTurns, readTaskState, spillToolArtifact } from '../../core/conversation/task-state.js'
 import { captureSecrets } from '../../core/transaction/render.js'
 import { conversationSections as botSections, turnContext, domainSections } from '../../core/conversation/context.js'
 export { conversationSections as botSections, turnContext, domainSections } from '../../core/conversation/context.js'
@@ -148,7 +148,7 @@ export async function reconcileContext(ctx, agent, assembly, record, signal, { d
       const log = await ctx.sessionQuery.readSession(agent.id)
       if ((surface.capturedThroughSeq ?? -1) !== agent.session.seq - 1) continue
       const taskState = workspace ? readTaskState(workspace) : null
-      const dreamedBeforeSeq = workspace ? readDreamConsumedBeforeSeq(workspace, log.events) : -1
+      const dreamConsumedTurns = workspace ? readDreamConsumedTurns(workspace, agent.id) : new Set()
       const secrets = workspace ? captureSecrets(workspace, process.env) : []
       const plan = planSurfaceBudget({
         surfaceEvents: surface.events,
@@ -156,7 +156,7 @@ export async function reconcileContext(ctx, agent, assembly, record, signal, { d
         currentTurn: record.turn,
         config: budgetConfig,
         openTurns: taskState?.openTurns ?? [],
-        dreamedBeforeSeq,
+        dreamConsumedTurns,
         estimateMessage,
         spillToolResult: workspace
           ? ({ turn, seq, text }) => spillToolArtifact(workspace, { runId: record.lease.identity.runId, turn, seq, text, secrets })

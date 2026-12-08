@@ -4,10 +4,10 @@
 
 ## 已交付模块与配置
 
-- `core/conversation/surface-budget.js`：五桶 `surface` 分析器（`analyzeSurfaceBudget`）、高低水位批量折叠规划器（`planSurfaceBudget`）、`decision:` 依据提取（`extractDecisions`）与缓存回本经济学计算（`plannedSavedTokens`、`oneTimeReprefillTokens`、`estimatedPaybackTurns`）。
-- `core/conversation/task-state.js`：工作集 `task-state` 薄卡持久化（位于 Bot 工作树外 `<stateRoot>/working-set/<workspaceHash>/task-state.json`，`0700`/`0600` 脱敏原子写）、活跃 `BOARD.md` 尾部摘要（`formatTailWorkingContext`）、跨回合超长工具输出脱敏落盘（`spillToolArtifact`）与已提交 `Dreaming` 游标对齐（`readDreamConsumedBeforeSeq`）。
+- `core/conversation/surface-budget.js`：五桶 `surface` 分析器（`analyzeSurfaceBudget`，从原生 `assistant/message.data.usage` 采集缓存用量）、一阶段单回合折叠与二阶段高龄历史收束规划器（`planSurfaceBudget`，超出 `lowTurns` 薄 Q&A 窗口的高龄已折叠回合按连续区间收束为 `mbot-dream-folded` / `mbot-overflow-rollup`，旧 rollup 可再次合并）、`decision:` 依据提取（`extractDecisions`）与缓存回本经济学计算（`plannedSavedTokens`、`oneTimeReprefillTokens`、`estimatedPaybackTurns`）。
+- `core/conversation/task-state.js`：工作集 `task-state` 薄卡持久化（位于 Bot 工作树外 `<stateRoot>/working-set/<workspaceHash>/task-state.json`，`0700`/`0600` 脱敏原子写）、活跃 `BOARD.md` 尾部摘要（`formatTailWorkingContext`）、跨回合超长工具输出脱敏落盘（`spillToolArtifact`）与基于可达 Git `dream:` 提交并严格排除 `checkpoint.pending` 的 Dream 消费游标核验（`readDreamConsumedTurns` / `readDreamConsumedBeforeSeq`，原生事件读取 `event.time`）。
 - `core/conversation/cards.js` + `core/conversation/knowledge.js` + `core/conversation/context.js` + `core/workspace/lint.js`：可选声明式前缀稳定卡片组（`WORLD.md`、`RELATIONS.md`、`EVENTS.md` 及角色同名卡），纳入 `knowledge.version` 哈希、`mbot:memory` 内 `<mbot-card>` 渲染与预算 `lint`；仓库未配置时保持原有 4 文档哈希与提示完全不变。
-- `core/conversation/compaction.js`：`summarySources` 沿 `mbot-folded-turn` / `mbot-dream-folded` 的 `sourceEventSeqs` 展开原始原生事件，兼容后续原生摘要压缩。
+- `core/conversation/compaction.js`：`summarySources` 迭代展开 `mbot-folded-turn` / `mbot-dream-folded` / `mbot-overflow-rollup` 的 `sourceEventSeqs`，保留所有中间节点的审计 hash、环路/缺失来源拒绝与 10000 条引用上限；反复收束不占用 compact 摘要的递归深度预算。仅存在于原始 `reasoning` 块中的决策依据以对应 `assistant/message` `seq` 溯源保留进摘要输入。
 - `plugin/runtime.js` + `plugin/dsh-adapter/prompt.js` + `plugin/gate-driver.js` + `plugin/conversation-session.js` + `plugin/sleep.js` + `plugin/commands.js`：提供 `MBotRuntime.Config.contextBudget`（`mode: 'off' | 'shadow' | 'active'`、`highTokens`/`lowTokens`、`highTurns`/`lowTurns`、`keepRecentFullTurns`、`minSavedTokens`、`missHitRatio`、`maxSpillToolResultChars`）、只读探针 `runtime.contextBudgetStatus(agent)` 及 `/mbot overview` 读数输出。
 
 ## 问题背景与实测基线
@@ -50,8 +50,8 @@
 | `cards`（稳定卡片层） | `SOUL.md`（角色卡）、`AGENTS.md`（协议边界）、`MEMORY.md` + `bots/<role>/MEMORY.md`（长期记忆）、可选声明式扩展卡（`WORLD.md` 世界观、`RELATIONS.md` 关系卡、`EVENTS.md` 事件卡） | 位于 prefix-stable 的 System Prompt，仅在 turn 边界且 `knowledge.version` 变化时刷新；**易变字段（时间、turn、requestId、活跃看板、task-state）绝不进入前缀**，确保 KV Cache 字节稳定 |
 | `task-state`（工作集任务状态卡 + 活跃看板尾部） | 当前目标、改动文件、已定决策及依据、未决问题、最近错误、关键证据路径与原生 `seq` 锚点，以及活跃 `BOARD.md`（doing/todo）精简摘要 | 置于 surface 尾部的 `runtime-context`（不污染静态前缀），与长期记忆 `Dreaming` 严格分离；在裁掉旧 `reasoning` 前先沉淀工作集依据 |
 | `recent-full`（近端完整工作窗） | 当前活动回合 + 最近 1–2 个已闭合完整回合（保留完整工具调用与结果） | 保障连续追问与多步调试（例如追问上一轮报错细节）不“瞬间失忆”；**同一回合内的 `tool_result` 不做入站截断/落盘** |
-| `recent-qa`（薄对话层） | 窗口内**逐字保留 `user` 原话**（仅占 ~0.2%、信息密度最高，永不压缩），搭配精简后的 assistant 结论 | 剥离 51.7% 旧 `reasoning` 与 43.9% 旧工具原始 IO 后，20–30 对薄 Q&A 仅占极小比例，既保留语感与人设连续性又不抢注意力 |
-| `folded`（已折叠历史层） | 已折叠旧回合的动作注记（`[tools: ...]`）、**必带决策依据（`decision:`）**与原始 `seq`/落盘路径锚点；高龄已 Dream 区段进一步收束，未 Dream 溢出先压为 1 条 `compact-checkpoint` | `task-state` 会被新任务覆盖，折叠层是历史决策的常驻位置；保留精确 `seq` 供 `session_event_read` 按需回查；下次 Dreaming 更新 `knowledge.version` 后自动退役旧 `compact-checkpoint` |
+| `recent-qa`（薄对话层） | 窗口内**逐字保留 `user` 原话**（仅占 ~0.2%、信息密度最高），搭配精简后的 assistant 结论 | 保留最新 `lowTurns` 个已折叠回合的薄 Q&A；更旧的原话可进入二阶段 rollup，原始事件始终保留供回查 |
+| `folded`（已折叠历史层） | 已折叠旧回合的动作注记（`tools:`）、决策依据（单回合 `decision:` / 合并 `decisions:`）与原始 `seq`/落盘路径锚点；高龄已 Dream 区段收束为 `mbot-dream-folded`，未 Dream 溢出收束为 `mbot-overflow-rollup` | 保留原始回合/seq 范围、全部替换来源与有限长度的决策/工具注记；旧 rollup 可随新历史再次合并，完整事实通过 `session_event_read` 按需回查 |
 
 ## 核心机制与硬约束
 
@@ -62,9 +62,10 @@
 
 ### 2. 已闭合边界、幂等性与工具 IO 治理
 1. **只折叠严格已闭合回合**：必须已记录 `turn/end`（严格 `< currentTurn`）、工具调用与结果完整配对、无未完成 Worker 或 `ask_user_question`、且不在当前 `task-state` 的 open items 中。跨步工具区间只在完整 `[first_assistant ... last_tool_or_assistant]` 边界替换，绝不破坏 DSH `deriveEventMessage` 与 `dsh-llm-deepseek` 工具配对。
-2. **崩溃重放幂等**：折叠节点携带唯一结构化标识（`source: { kind: 'runtime-context', form: 'mbot-folded-turn', version: 1, turn, seqRange }`）；即使 `surfaceOp` 已 flush 但 checkpoint/Git 提交前进程崩溃，重启重放时绝不二次折叠已折叠区间。
-3. **同一回合内不做入站截断/落盘**：多步调试过程中保留本轮完整 `tool_result`；仅在跨回合后对超过 `recent-full` 窗口的旧回合执行折叠，将超长旧工具输出脱敏落盘至 `.mbot/runs/tool-artifacts/` 并在折叠注记中保留精确文件路径与原始 `seq`。
-4. **分优先级裁剪与决策保留**：第一优先级剥离已完成旧回合的 `reasoning`（51.7%），但折叠注记固定保留 `decision:` 决策依据行与 `seq`；第二优先级将旧工具调用链（43.9%）折为 `[tools: ...]` 单行注记；逐字保留 `user` 原话；第三优先级按成功 Dreaming 游标收束高龄已消费回合，未 Dream 溢出压成 `compact-checkpoint`。
+2. **崩溃重放幂等**：折叠节点携带唯一结构化标识（`source: { kind: 'runtime-context', form: 'mbot-folded-turn', version: 1, turn, seqRange }`）；即使 `surfaceOp` 已 flush 但 checkpoint/Git 提交前进程崩溃，重启不会重复单回合折叠。后续再次超过高水位时，已有薄节点或 rollup 可进入二阶段合并。
+3. **同一回合内不做入站截断/落盘**：多步调试过程中保留本轮完整 `tool_result`；仅在跨回合后对超过 `recent-full` 窗口的旧回合执行折叠，将超长旧工具输出脱敏落盘至工作树外 `<stateRoot>/working-set/<workspaceHash>/tool-artifacts/` 并在折叠注记中保留精确文件路径与原始 `seq`。
+4. **分优先级裁剪与决策保留**：第一优先级剥离已完成旧回合的 `reasoning`（51.7%），但折叠注记固定保留 `decision:` 决策依据行与 `seq`；第二优先级将旧工具调用链（43.9%）折为 `tools:` 单行注记，一阶段逐字保留 `user` 原话；第三优先级按成功 Dreaming 消费集合收束高龄已消费回合，未 Dream 溢出压成 `mbot-overflow-rollup`。再次合并会保留旧 `decisions:` 注记和原始回合/seq 范围；范围内任意 pinned 回合或近期完整窗口都会保护整个节点，不跨越无关上下文或工具节点。保护窗口及碎片化区间可能使软预算暂时无法回落到低水位。
+5. **精确 Dream 消费集合**：执行与只读探针均以 `readDreamConsumedTurns` 返回的精确集合为准；只有合并范围内全部回合已消费才标记为已 Dream。`dreamedBeforeSeq` 仅展示最大已消费结束位置，不能推断前面所有回合均已消费；核心仅对未传精确集合的旧调用者保留 seq 截止兼容。
 
 ### 3. 深回忆按需召回
 - 主 Session 的 `foregroundTools` 已放行 `session_event_read`、`session_event_search`、`session_search`、`session_trace`（`plugin/gate-driver.js`）。

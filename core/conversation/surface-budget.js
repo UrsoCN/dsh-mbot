@@ -55,7 +55,15 @@ export function normalizeContextBudgetConfig(input = {}) {
 export function isFoldedTurnEvent(event) {
   return Boolean(event?.type === 'user/message'
     && event.data?.source?.kind === 'runtime-context'
-    && (event.data.source.form === 'mbot-folded-turn' || event.data.source.form === 'mbot-dream-folded'))
+    && (event.data.source.form === 'mbot-folded-turn'
+      || event.data.source.form === 'mbot-dream-folded'
+      || event.data.source.form === 'mbot-overflow-rollup'))
+}
+
+export function isRollupEvent(event) {
+  return Boolean(event?.type === 'user/message'
+    && event.data?.source?.kind === 'runtime-context'
+    && (event.data.source.form === 'mbot-dream-folded' || event.data.source.form === 'mbot-overflow-rollup'))
 }
 
 export function isTaskStateEvent(event) {
@@ -272,10 +280,23 @@ function buildTurnBoundaries(rawEvents = []) {
   const seqToTurn = new Map()
   const closedTurns = new Set()
   const turnRanges = new Map()
-  const stepsPerTurn = new Map()
+  const stepsByTurn = new Map()
+  const recordStep = (t, stepKey) => {
+    if (t === null) return
+    let set = stepsByTurn.get(t)
+    if (!set) { set = new Set(); stepsByTurn.set(t, set) }
+    set.add(stepKey)
+  }
   let activeTurn = null
   let recentCacheReadTokens = 0
+  let recentCacheWriteTokens = 0
   let recentInputTokens = 0
+  const recordUsage = usage => {
+    if (!usage || typeof usage !== 'object') return
+    if (typeof usage.cacheReadTokens === 'number') recentCacheReadTokens += usage.cacheReadTokens
+    if (typeof usage.cacheWriteTokens === 'number') recentCacheWriteTokens += usage.cacheWriteTokens
+    if (typeof usage.inputTokens === 'number') recentInputTokens += usage.inputTokens
+  }
   for (const event of rawEvents) {
     if (!event || typeof event !== 'object') continue
     if (event.type === 'turn/start' && Number.isSafeInteger(event.data?.turn)) {
@@ -285,14 +306,18 @@ function buildTurnBoundaries(rawEvents = []) {
     if (activeTurn !== null && Number.isSafeInteger(event.seq)) {
       seqToTurn.set(event.seq, activeTurn)
     }
-    if (event.type === 'step/end') {
+    // Real DSH SDK records LLM usage on `assistant/message` (and billed `assistant/attempt`);
+    // also honor `step/end.data.usage` for synthetic fixtures.
+    if (event.type === 'assistant/message' || event.type === 'assistant/attempt') {
       const t = Number.isSafeInteger(event.data?.turn) ? event.data.turn : activeTurn
-      if (t !== null) stepsPerTurn.set(t, (stepsPerTurn.get(t) ?? 0) + 1)
-      const usage = event.data?.usage
-      if (usage && typeof usage === 'object') {
-        if (typeof usage.cacheReadTokens === 'number') recentCacheReadTokens += usage.cacheReadTokens
-        if (typeof usage.inputTokens === 'number') recentInputTokens += usage.inputTokens
+      if (event.type === 'assistant/message') {
+        recordStep(t, Number.isSafeInteger(event.data?.step) ? event.data.step : `seq:${event.seq}`)
       }
+      recordUsage(event.data?.usage)
+    } else if (event.type === 'step/end') {
+      const t = Number.isSafeInteger(event.data?.turn) ? event.data.turn : activeTurn
+      recordStep(t, Number.isSafeInteger(event.data?.step) ? event.data.step : `seq:${event.seq}`)
+      recordUsage(event.data?.usage)
     }
     if (event.type === 'turn/end' && Number.isSafeInteger(event.data?.turn)) {
       closedTurns.add(event.data.turn)
@@ -301,11 +326,11 @@ function buildTurnBoundaries(rawEvents = []) {
       if (activeTurn === event.data.turn) activeTurn = null
     }
   }
-  const stepCounts = [...stepsPerTurn.values()].filter(n => n > 0)
+  const stepCounts = [...stepsByTurn.values()].map(s => s.size).filter(n => n > 0)
   const avgStepsPerTurn = stepCounts.length
     ? Number((stepCounts.reduce((a, b) => a + b, 0) / stepCounts.length).toFixed(2))
     : 3
-  return { seqToTurn, closedTurns, turnRanges, recentCacheReadTokens, recentInputTokens, avgStepsPerTurn }
+  return { seqToTurn, closedTurns, turnRanges, recentCacheReadTokens, recentCacheWriteTokens, recentInputTokens, avgStepsPerTurn }
 }
 
 /** Verify every tool-call inside a candidate span has its matching tool/result inside the same span and vice versa. */
@@ -347,6 +372,11 @@ function eventTurn(event, seqToTurn) {
   return null
 }
 
+function eventEndTurn(event, turn) {
+  const end = isRollupEvent(event) ? event.data?.source?.turns?.[1] : turn
+  return Number.isSafeInteger(end) && end >= turn ? end : turn
+}
+
 /**
  * Analyze the current model-visible surface into 5 budget buckets + detailed sub-breakdown.
  */
@@ -356,12 +386,22 @@ export function analyzeSurfaceBudget({
   currentTurn = null,
   config: rawConfig = {},
   openTurns = [],
+  dreamConsumedTurns,
   dreamedBeforeSeq = -1,
   estimateMessage,
 } = {}) {
   const config = normalizeContextBudgetConfig(rawConfig)
   const pinnedTurns = new Set(Array.isArray(openTurns) ? openTurns.filter(Number.isSafeInteger) : [])
-  const { seqToTurn, closedTurns, recentCacheReadTokens, recentInputTokens, avgStepsPerTurn } = buildTurnBoundaries(rawEvents)
+  const dreamTurns = new Set(dreamConsumedTurns instanceof Set ? dreamConsumedTurns : Array.isArray(dreamConsumedTurns) ? dreamConsumedTurns.filter(Number.isSafeInteger) : [])
+  // An explicit (even empty) exact set is authoritative; the legacy seq cutoff
+  // is only a fallback for callers that have not supplied one.
+  const hasExactDreamTurns = dreamConsumedTurns instanceof Set || Array.isArray(dreamConsumedTurns)
+  const isDreamConsumed = (turn, endTurn, maxSourceSeq) => {
+    if (!hasExactDreamTurns) return Number.isSafeInteger(dreamedBeforeSeq) && dreamedBeforeSeq >= 0 && maxSourceSeq <= dreamedBeforeSeq
+    for (let t = turn; t <= endTurn; t++) if (!dreamTurns.has(t)) return false
+    return true
+  }
+  const { seqToTurn, closedTurns, recentCacheReadTokens, recentCacheWriteTokens, recentInputTokens, avgStepsPerTurn } = buildTurnBoundaries(rawEvents)
 
   const breakdown = { system: 0, reasoning: 0, toolCall: 0, toolResult: 0, user: 0, assistantText: 0, other: 0 }
   const nodeTokens = new Map()
@@ -381,6 +421,7 @@ export function analyzeSurfaceBudget({
     if (!entry) {
       entry = {
         turn,
+        endTurn: turn,
         closed: closedTurns.has(turn) && (currentTurn === null || turn < currentTurn),
         pinned: pinnedTurns.has(turn),
         events: [],
@@ -393,6 +434,9 @@ export function analyzeSurfaceBudget({
       turnMap.set(turn, entry)
     }
     entry.events.push(event)
+    entry.endTurn = Math.max(entry.endTurn, eventEndTurn(event, turn))
+    entry.closed &&= closedTurns.has(entry.endTurn) && (currentTurn === null || entry.endTurn < currentTurn)
+    entry.pinned ||= [...pinnedTurns].some(t => t >= entry.turn && t <= entry.endTurn)
     entry.tokens += total
     addSubTokens(entry.subTokens, sub)
     if (isFoldedTurnEvent(event)) {
@@ -406,9 +450,12 @@ export function analyzeSurfaceBudget({
 
   const orderedTurns = [...turnMap.values()].sort((a, b) => a.turn - b.turn)
   const closedList = orderedTurns.filter(t => t.closed)
-  const recentFullCutoff = closedList.length > config.keepRecentFullTurns
-    ? closedList[closedList.length - config.keepRecentFullTurns].turn
-    : (closedList.length ? closedList[0].turn : Infinity)
+  const rawClosedTurns = [...closedTurns].filter(t => currentTurn === null || t < currentTurn).sort((a, b) => a - b)
+  const recentFullCutoff = config.keepRecentFullTurns === 0
+    ? Infinity
+    : rawClosedTurns.length > config.keepRecentFullTurns
+      ? rawClosedTurns[rawClosedTurns.length - config.keepRecentFullTurns]
+      : (rawClosedTurns[0] ?? Infinity)
   const recentFullTurns = new Set(orderedTurns.filter(t => !t.closed || t.turn >= recentFullCutoff).map(t => t.turn))
 
   // Compute exact 5 buckets across every surface event without double counting.
@@ -442,9 +489,41 @@ export function analyzeSurfaceBudget({
   // with a non-empty contiguous self-contained assistant+tool span on surface.
   const surfaceIndex = new Map(surfaceEvents.map((event, idx) => [event.seq, idx]))
   const eligible = []
+  const rollupEligible = []
   for (const entry of closedList) {
-    if (entry.turn >= recentFullCutoff) continue
-    if (entry.pinned || entry.alreadyFolded) continue
+    if (entry.endTurn >= recentFullCutoff) continue
+    if (entry.pinned) continue
+    if (entry.alreadyFolded) {
+      // Existing rollups must remain eligible so repeated maintenance can bound
+      // the surface. Never absorb unrelated user/context nodes inside the span.
+      const indices = entry.events.map(e => surfaceIndex.get(e.seq)).filter(i => i !== undefined).sort((a, b) => a - b)
+      if (indices.length) {
+        const firstIdx = indices[0], lastIdx = indices.at(-1)
+        const span = surfaceEvents.slice(firstIdx, lastIdx + 1)
+        if (span.every(e => e.type === 'user/message' && entry.events.includes(e)
+          && (isFoldedTurnEvent(e) || e.data?.source?.kind !== 'runtime-context'))) {
+          const spanTokens = span.reduce((sum, e) => sum + (nodeTokens.get(e.seq) ?? 0), 0)
+          const sourceSeqs = span.flatMap(e => (isFoldedTurnEvent(e) && Array.isArray(e.sourceEventSeqs) ? e.sourceEventSeqs : [e.seq]))
+          const maxSourceSeq = Math.max(...sourceSeqs)
+          const dreamConsumed = isDreamConsumed(entry.turn, entry.endTurn, maxSourceSeq)
+          const originalSeqs = span.flatMap(e => isFoldedTurnEvent(e) && Array.isArray(e.data?.source?.seqRange) ? e.data.source.seqRange : [e.seq])
+          rollupEligible.push({
+            turn: entry.turn,
+            endTurn: entry.endTurn,
+            startIdx: firstIdx,
+            endIdx: lastIdx,
+            startSeq: span[0].seq,
+            endSeq: span.at(-1).seq,
+            originalStartSeq: Math.min(...originalSeqs),
+            originalEndSeq: Math.max(...originalSeqs),
+            spanEvents: span,
+            spanTokens,
+            dreamConsumed,
+          })
+        }
+      }
+      continue
+    }
     if (!entry.assistantToolEvents.length) continue
     // Find contiguous slices of assistant/message + tool/result belonging to this turn
     // (never absorbing any user/message node!).
@@ -456,7 +535,7 @@ export function analyzeSurfaceBudget({
     if (!isSelfContainedToolSpan(span)) continue
     const spanTokens = span.reduce((sum, e) => sum + (nodeTokens.get(e.seq) ?? 0), 0)
     const maxSourceSeq = Math.max(...span.map(e => e.seq))
-    const dreamConsumed = Number.isSafeInteger(dreamedBeforeSeq) && dreamedBeforeSeq >= 0 && maxSourceSeq <= dreamedBeforeSeq
+    const dreamConsumed = isDreamConsumed(entry.turn, entry.endTurn, maxSourceSeq)
     eligible.push({
       turn: entry.turn,
       startIdx: firstIdx,
@@ -471,8 +550,8 @@ export function analyzeSurfaceBudget({
 
   const unfoldedClosed = closedList.filter(t => !t.alreadyFolded).length
   const foldedClosed = closedList.filter(t => t.alreadyFolded).length
-  const totalInputAndCache = recentInputTokens + recentCacheReadTokens
-  const cacheHitRatio = totalInputAndCache > 0 ? Number((recentCacheReadTokens / totalInputAndCache).toFixed(4)) : null
+  const totalPromptTokens = recentInputTokens + recentCacheReadTokens + recentCacheWriteTokens
+  const cacheHitRatio = totalPromptTokens > 0 ? Number((recentCacheReadTokens / totalPromptTokens).toFixed(4)) : null
 
   return {
     mode: config.mode,
@@ -485,18 +564,55 @@ export function analyzeSurfaceBudget({
       unfoldedClosed,
       foldedClosed,
       eligibleForFold: eligible.length,
+      eligibleForRollup: rollupEligible.length,
       keepRecentFullTurns: config.keepRecentFullTurns,
     },
     cacheMetrics: {
       recentCacheReadTokens,
+      recentCacheWriteTokens,
       recentInputTokens,
       cacheHitRatio,
       avgStepsPerTurn,
     },
     eligible,
+    rollupEligible,
     nodeTokens,
     orderedTurns,
   }
+}
+
+function formatRollupBatch(batch, dreamConsumed, maxDecisionChars = 800, maxToolChars = 600) {
+  const firstTurn = batch[0].turn
+  const lastTurn = batch.at(-1).endTurn
+  const turnCount = batch.reduce((sum, item) => sum + item.endTurn - item.turn + 1, 0)
+  const startSeq = Math.min(...batch.map(item => item.originalStartSeq))
+  const endSeq = Math.max(...batch.map(item => item.originalEndSeq))
+  const decisions = []
+  const tools = []
+  const seenDecisions = new Set()
+  const seenTools = new Set()
+  for (const item of batch) {
+    for (const ev of item.spanEvents) {
+      if (!isFoldedTurnEvent(ev)) continue
+      const text = (ev.data?.content ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n')
+      for (const line of text.split(/\r?\n/u)) {
+        if (/^decisions?: /u.test(line)) {
+          const val = line.replace(/^decisions?: /u, '').trim()
+          if (val && !seenDecisions.has(val)) { seenDecisions.add(val); decisions.push(val) }
+        } else if (line.startsWith('tools: ')) {
+          const val = line.slice('tools: '.length).trim()
+          if (val && !seenTools.has(val)) { seenTools.add(val); tools.push(val) }
+        }
+      }
+    }
+  }
+  const header = dreamConsumed
+    ? `[MBOT DREAM-ARCHIVED TURNS #${firstTurn}..#${lastTurn} (${turnCount} turns) | seq ${startSeq}..${endSeq} | consolidated into MEMORY; read raw via session_event_read]`
+    : `[MBOT OVERFLOW ROLLUP TURNS #${firstTurn}..#${lastTurn} (${turnCount} turns, pending Dream) | seq ${startSeq}..${endSeq} | read raw via session_event_read]`
+  const lines = [header]
+  if (decisions.length) lines.push(`decisions: ${truncateText(decisions.slice(0, 8).join(' | '), maxDecisionChars)}`)
+  if (tools.length) lines.push(`tools: ${truncateText(tools.slice(0, 8).join('; '), maxToolChars)}`)
+  return lines.join('\n')
 }
 
 /**
@@ -509,18 +625,19 @@ export function planSurfaceBudget({
   currentTurn = null,
   config: rawConfig = {},
   openTurns = [],
+  dreamConsumedTurns,
   dreamedBeforeSeq = -1,
   estimateMessage,
   spillToolResult,
 } = {}) {
   const analysis = analyzeSurfaceBudget({
-    surfaceEvents, rawEvents, currentTurn, config: rawConfig, openTurns, dreamedBeforeSeq, estimateMessage,
+    surfaceEvents, rawEvents, currentTurn, config: rawConfig, openTurns, dreamConsumedTurns, dreamedBeforeSeq, estimateMessage,
   })
-  const { config, totalTokens, turns, eligible, nodeTokens, cacheMetrics } = analysis
+  const { config, totalTokens, turns, eligible, rollupEligible, nodeTokens, cacheMetrics } = analysis
 
   const overTokenWatermark = totalTokens >= config.highTokens
   const overTurnWatermark = turns.unfoldedClosed >= config.highTurns
-  const triggered = (overTokenWatermark || overTurnWatermark) && eligible.length > 0
+  const triggered = (overTokenWatermark || overTurnWatermark) && (eligible.length > 0 || (overTokenWatermark && rollupEligible.length >= 2))
 
   const planned = []
   let projectedTokens = totalTokens
@@ -586,6 +703,100 @@ export function planSurfaceBudget({
       projectedTokens -= saved
       projectedUnfolded -= 1
       plannedSavedTokens += saved
+    }
+
+    // Stage 2 high-age rollup: if already-folded history still keeps surface above lowTokens,
+    // collapse contiguous runs of oldest already-folded turns (preferring Dream-consumed runs,
+    // falling back to un-dreamed overflow rollup) so folded history never grows unbounded.
+    if (overTokenWatermark && projectedTokens > config.lowTokens && rollupEligible.length >= 2) {
+      const occupiedIndices = new Set()
+      for (const item of planned) {
+        for (let i = item.startIdx; i <= item.endIdx; i++) occupiedIndices.add(i)
+      }
+      // Always retain the newest `lowTurns` folded turns as verbatim-user thin Q&A;
+      // only roll up excess high-age folded turns beyond `lowTurns`.
+      const sortedRollup = [...rollupEligible]
+        .filter(item => {
+          for (let i = item.startIdx; i <= item.endIdx; i++) if (occupiedIndices.has(i)) return false
+          return true
+        })
+        .sort((a, b) => a.startIdx - b.startIdx)
+      let retainedTurns = 0
+      let poolEnd = sortedRollup.length
+      while (poolEnd > 0 && retainedTurns < config.lowTurns) {
+        const item = sortedRollup[--poolEnd]
+        retainedTurns += item.endTurn - item.turn + 1
+      }
+      const rollupPool = sortedRollup.slice(0, poolEnd)
+      // Group into contiguous surface runs with matching dreamConsumed status (never crossing
+      // unrelated nodes or breaking tool pairing).
+      const runs = []
+      for (const item of rollupPool) {
+        const lastRun = runs.at(-1)
+        const prev = lastRun?.at(-1)
+        if (prev && prev.endIdx + 1 === item.startIdx && prev.dreamConsumed === item.dreamConsumed) {
+          lastRun.push(item)
+        } else {
+          runs.push([item])
+        }
+      }
+      // Prioritize Dream-consumed runs first, then oldest overflow runs.
+      runs.sort((a, b) => {
+        if (a[0].dreamConsumed !== b[0].dreamConsumed) return a[0].dreamConsumed ? -1 : 1
+        return a[0].startIdx - b[0].startIdx
+      })
+      for (const run of runs) {
+        if (projectedTokens <= config.lowTokens) break
+        if (run.length < 2) continue
+        // Pick the smallest prefix of this contiguous run (at least 2 turns) that brings projectedTokens <= lowTokens.
+        const selected = []
+        let runTokens = 0
+        let batchText = ''
+        let batchReplacementTokens = 0
+        const batchDreamConsumed = run[0].dreamConsumed
+        for (const item of run) {
+          selected.push(item)
+          runTokens += item.spanTokens
+          if (selected.length >= 2 && projectedTokens - runTokens <= config.lowTokens) {
+            batchText = formatRollupBatch(selected, batchDreamConsumed)
+            batchReplacementTokens = estimateTextTokens(batchText) + 4
+            if (projectedTokens - runTokens + batchReplacementTokens <= config.lowTokens) break
+          }
+        }
+        const dreamConsumed = selected.every(item => item.dreamConsumed)
+        const text = batchText || formatRollupBatch(selected, dreamConsumed)
+        const replacementTokens = batchReplacementTokens || (estimateTextTokens(text) + 4)
+        const saved = runTokens - replacementTokens
+        if (saved <= 0) continue
+        const sourceEventSeqs = selected.flatMap(item => item.spanEvents.map(e => e.seq))
+        const first = selected[0], last = selected.at(-1)
+        planned.push({
+          turn: first.turn,
+          turns: [first.turn, last.endTurn],
+          startIdx: first.startIdx,
+          endIdx: last.endIdx,
+          startSeq: first.startSeq,
+          endSeq: last.endSeq,
+          sourceEventSeqs,
+          originalTokens: runTokens,
+          replacementTokens,
+          savedTokens: saved,
+          dreamConsumed,
+          rollup: true,
+          type: 'user/message',
+          text,
+          source: {
+            kind: 'runtime-context',
+            form: dreamConsumed ? 'mbot-dream-folded' : 'mbot-overflow-rollup',
+            version: 1,
+            turns: [first.turn, last.endTurn],
+            seqRange: [Math.min(...selected.map(item => item.originalStartSeq)), Math.max(...selected.map(item => item.originalEndSeq))],
+            dreamConsumed,
+          },
+        })
+        projectedTokens -= saved
+        plannedSavedTokens += saved
+      }
     }
   }
 
