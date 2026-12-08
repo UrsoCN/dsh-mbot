@@ -4,6 +4,19 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 修复：手动 `compact` 失败残留陈旧维护 journal 且同进程 `/mbot recover` 误拒（Issue #2，2026-12-09）
+
+- **缺陷现象与根因**：
+  1. `plugin/compaction.js` 的 `runManualCompaction` 以 `failureSettlement: 'recover'` 调用 `runMaintenanceLifecycle` 且未提供 `abort` 端口：当 `compactNow` 执行失败（如摘要未缩小、模型返回非法 JSON、网络错误或用户取消）时，维护事务直接抛错退出，未进入 `plan` / `finish` 清理 `<stateRoot>/maintenance/<workspaceHash>/current.json`，导致磁盘留下 `kind: 'compact'`、`phase: 'running'` 且 `ownerPid` 为当前存活 Host（`dsh-web`）的陈旧 journal，阻塞后续 `/mbot dream`、`/mbot maintain` 等维护命令（`Bot transaction or maintenance needs recovery before repository maintenance`）。
+  2. `recoverMaintenanceCompaction`（以及 `plugin/sleep.js` 的 `recoverSleepMaintenance`）仅通过 `isMaintenanceOwnerLive(record)` 判断属主进程是否存活，未区分“其他存活进程 / 当前进程仍有该维护任务在跑”与“同进程维护任务已结束但残留陈旧 journal”，导致 `/mbot recover` 永远报 `owner is still alive; wait for it to finish`，必须重启 `dsh-web` 才能恢复。
+- **修复内容**：
+  - **进程内活动维护注册表**（`core/maintenance/journal.js`）：新增跨 ESM 重载保留的进程级注册表 `registerActiveMaintenance`、`isMaintenanceOwnerCurrentProcess` 与 `isMaintenanceActiveInProcess`，按 `maintenanceId` / `workspace` / `botId` 精确跟踪当前进程内真正执行中的维护任务，并在最外层 `finally`（`barrier.release()` 之后）注销。
+  - **手动 `compact` 失败/取消收口**（`plugin/compaction.js`）：移除 `runManualCompaction` 的 `failureSettlement: 'recover'` 并补充 `abort` 端口，使正常失败（模型错误、摘要未缩小、用户取消）在校验原生括号已闭合、刷新会话并完成来源审计后正常推进至 `flushed` 并清理维护 journal，同时继续向调用方抛出原错误；若原生 `compaction/start` 仍未闭合或 `flush` 失败则保留 journal 交由恢复。补充 `standaloneCompactionSlice` 过滤进入摘要前即报错的空 `start+end(error)` 对，与 `plugin/context-history.js` 一致。
+  - **陈旧同进程 journal 恢复与明确错误指引**（`plugin/compaction.js`、`plugin/sleep.js`）：`recoverMaintenanceCompaction` 与 `recoverSleepMaintenance` 在 `isMaintenanceOwnerLive(record)` 为真时区分三类情形：（1）属主为其他存活进程 → 拒绝并提示对应 `PID` 与等待/重启该进程指引；（2）属主为当前进程且活动注册表 / `coordinator.maintenance` / `cell.activeMaintenanceCompaction` 仍在运行 → 继续拒绝；（3）属主为当前进程且已无活动维护任务 → 获取屏障、数据锁并二次核验 journal 一致性后按原原生括号/来源恢复路径安全结算清理，无需重启 Host。同步更新 [受管理对话摘要](docs/managed-compaction.md) 与 [睡眠维护](docs/sleep-wake.md)。
+- **验证（Node v22.23.2，DSH `0.2.2-rc.5`）**：
+  - 新增 `tests/runtime.test.js` 回归覆盖：模型非法 JSON、摘要未缩小与取消均清理 journal 且不阻塞后续 `repositoryMaintenance`；`plan()` 阶段 `flush` 失败留下同进程 `phase: 'running'` journal 后可不重启 Host 通过 `/mbot recover` 清理；同进程 `compact` 真在跑时并发 recover 仍拒绝；同进程陈旧 `phase: 'running'` + 未闭合 `compaction/start` 可恢复补齐 `compaction/end`；异进程活属主继续拒绝并输出 PID 与重启提示，子进程退出后可恢复；同进程陈旧 `sleep` journal 可恢复而活动 `sleep` 仍拒绝。
+  - `tests/runtime.test.js` 专项 `manual compact|sleep cohort|sleep/wake` 14/14（含子测试 24/24）、`npm run check:types`、`npm run test:core`（59/59）、`npm run test:outbox`（4/4）、`npm run test:release`（1/1）、`npm run test:im-contract`（9/9）、`npm run test:plugin`（107/107）、`bash tests/run.sh`（64/64）与 `git diff --check` 全部通过；未运行真实外部 API 模型或 Chromium GUI。
+
 ### 新增：所有者私人主 Session 接入 DSH 内置自动化任务（`schedule` 消息准入与受限 `schedule_*` 工具）（2026-12-08）
 
 - **背景与问题**：DSH 内置的自动化任务（`@deepseek-ai/dsh-schedule` / `@deepseek-ai/dsh-tool-schedule`）在受管主 Session 上同时被两处拦住：（1）定时投递（`agent.followup` 进 `next-turn`）与外部变更通知 `[SCHEDULE CHANGE]`（`agent.inject` 进 `next-step`）使用 `source: { kind: 'schedule' }`，被 `plugin/messages.js` 拒绝；（2）`schedule_create` / `schedule_list` / `schedule_view` / `schedule_edit` 不在 `foregroundTools` 白名单内，且原始 `dsh-tool-schedule` 具有全局 Host 作用域、`target: new_once / new` 会以 `bot.workspacePath` 为 cwd 创建绕过 MBot Runtime 闸门与审计的裸 Session。

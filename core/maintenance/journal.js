@@ -13,6 +13,51 @@ import { contextHash } from '../conversation/hash.js'
 
 export const maintenanceSchemaVersion = 1
 
+const activeMaintenanceKey = Symbol.for('dsh-mbot.maintenance.active')
+let activeMaintenanceRegistry = globalThis[activeMaintenanceKey]
+if (activeMaintenanceRegistry === undefined) {
+  activeMaintenanceRegistry = Object.freeze({ schemaVersion: 1, active: new Map() })
+  Object.defineProperty(globalThis, activeMaintenanceKey, {
+    value: activeMaintenanceRegistry, configurable: false, enumerable: false, writable: false,
+  })
+}
+if (activeMaintenanceRegistry.schemaVersion !== 1 || !(activeMaintenanceRegistry.active instanceof Map)) {
+  throw new Error('Unsupported MBot active maintenance registry; restart the Host')
+}
+
+/** Track in-process maintenance ownership across ESM reloads within one Host process. */
+export function registerActiveMaintenance({ kind, maintenanceId, workspace, botId, sessionId }) {
+  const entry = Object.freeze({ kind, maintenanceId, workspace, botId, sessionId: sessionId ?? null })
+  activeMaintenanceRegistry.active.set(maintenanceId, entry)
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    if (activeMaintenanceRegistry.active.get(maintenanceId) === entry) {
+      activeMaintenanceRegistry.active.delete(maintenanceId)
+    }
+  }
+}
+
+/** Check whether a maintenance journal was written by this exact running process. */
+export async function isMaintenanceOwnerCurrentProcess(record) {
+  if (!record?.ownerPid || !record.ownerStart) return false
+  if (record.ownerPid !== process.pid) return false
+  if (record.bootId && record.bootId !== await currentBootId()) return false
+  return record.ownerStart === await processStart()
+}
+
+/** Check whether this process still has an active maintenance task for this journal/Bot. */
+export function isMaintenanceActiveInProcess(record) {
+  if (!record) return false
+  if (record.maintenanceId && activeMaintenanceRegistry.active.has(record.maintenanceId)) return true
+  for (const entry of activeMaintenanceRegistry.active.values()) {
+    if (record.workspace && entry.workspace === record.workspace) return true
+    if (record.botId && entry.botId === record.botId) return true
+  }
+  return false
+}
+
 async function ensurePrivateDir(path) {
   await mkdir(path, { mode: 0o700 }).catch(error => { if (error.code !== 'EEXIST') throw error })
   const info = await lstat(path)

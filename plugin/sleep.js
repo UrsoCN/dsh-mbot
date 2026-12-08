@@ -17,7 +17,8 @@ import { lstatSync, readFileSync } from 'node:fs'
 import { lstat, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { readMaintenanceJournal, writeMaintenanceJournal, clearMaintenanceJournal, isMaintenanceOwnerLive } from '../core/maintenance/journal.js'
+import { readMaintenanceJournal, writeMaintenanceJournal, clearMaintenanceJournal, isMaintenanceOwnerLive,
+  registerActiveMaintenance, isMaintenanceOwnerCurrentProcess, isMaintenanceActiveInProcess } from '../core/maintenance/journal.js'
 import { readJournal } from './recovery-proof.js'
 import { readKnowledge } from './context-audit.js'
 import { restoreContext } from './context-checkpoint.js'
@@ -81,6 +82,7 @@ export async function sleepBot(runtime, botId, options = {}) {
     throw new Error('Multi-conversation Dreaming and compaction need the staged sleep workflow; use skipDream without compact until it is available')
   }
   const barrier = await runtime.coordinator.acquireBarrier(bot.botId, 'sleep', { signal })
+  let releaseActive
   try {
     await pauseNativeAgents(runtime, cohort.entries.filter(entry => entry.agent).map(entry => entry.agent))
     const turnJournal = await readJournal(bot.workspacePath)
@@ -97,6 +99,13 @@ export async function sleepBot(runtime, botId, options = {}) {
     const sessionCutoffs = {}
     const maintenanceId = `sleep-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`
     const skipDream = options.skipDream === true
+    releaseActive = registerActiveMaintenance({
+      kind: 'sleep',
+      maintenanceId,
+      workspace: bot.workspacePath,
+      botId: bot.botId,
+      sessionId,
+    })
 
     await withBotLock(runtime, bot.workspacePath, signal, async () => {
       cutoff = await captureSleepCohort(runtime, cohort)
@@ -239,7 +248,7 @@ export async function sleepBot(runtime, botId, options = {}) {
       knowledgeVersion: afterKnowledge.version,
     }
   } finally {
-    barrier.release()
+    try { barrier.release() } finally { releaseActive?.() }
   }
 }
 
@@ -301,22 +310,34 @@ export async function wakeBot(runtime, botId, options = {}) {
   }
 }
 
+async function assertRecoverableSleepOwner(runtime, bot, record, { checkCoordinator = true } = {}) {
+  if (!await isMaintenanceOwnerLive(record)) return
+  if (!await isMaintenanceOwnerCurrentProcess(record)) {
+    throw new Error(`Sleep maintenance owner (PID ${record.ownerPid}) is still alive in another process; wait for it to finish or restart that process before running /mbot recover`)
+  }
+  if (isMaintenanceActiveInProcess(record) || (checkCoordinator && runtime.coordinator.maintenance.has(bot.botId))) {
+    throw new Error('Sleep maintenance owner is still alive; wait for it to finish')
+  }
+}
+
 /**
  * Cold-recover an interrupted sleep maintenance journal (phase !== 'sleeping'):
  * - If Dreaming already advanced Git HEAD, never re-runs Dreaming; only completes
  *   context restoration and settles into clean idle/sleeping state.
- * - Rejects if the previous owner is still live in the same boot.
+ * - Rejects if the previous owner is still live in another process or actively
+ *   running in this Host process; allows recovering stale in-process journals.
  */
 export async function recoverSleepMaintenance(runtime, bot, options = {}) {
   const existing = await readMaintenanceJournal(bot.workspacePath)
   if (!existing || existing.record.kind !== 'sleep' || existing.record.phase === 'sleeping') return null
   const record = existing.record
-  if (await isMaintenanceOwnerLive(record)) throw new Error('Sleep maintenance owner is still alive; wait for it to finish')
+  await assertRecoverableSleepOwner(runtime, bot, record)
   const cohort = record.cohort ? await resolveSleepCohort(runtime, bot, record.cohort) : null
   const barrier = await runtime.coordinator.acquireBarrier(bot.botId, 'sleep-recover', options)
   try {
     return await withBotLock(runtime, bot.workspacePath, options.signal, async () => {
       if (!isDeepStrictEqual((await readMaintenanceJournal(bot.workspacePath))?.record, record)) throw new Error('Sleep journal changed during recovery')
+      await assertRecoverableSleepOwner(runtime, bot, record, { checkCoordinator: false })
       if (cohort) await captureSleepCohort(runtime, cohort, { saved: record.cohort })
       const currentHead = gitHead(bot.workspacePath)
       const dreamAlreadyCommitted = record.dreamSkipped !== true && Boolean(record.dreamCommit && gitHash.test(record.dreamCommit)

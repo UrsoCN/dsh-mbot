@@ -60,8 +60,7 @@ import { compactInputType, compactOutputType, summaryPurpose, summarySources, ve
 import { domainCandidateToolSchema, domainToolSchema, registerDomainBotctl } from '../plugin/domain-tools.js'
 import { captureDomainDream } from '../plugin/dsh-adapter/maintenance-evidence.js'
 import { domainDreamRequest, validateDomainDreamPlan } from '../core/maintenance/domain-dream-plan.js'
-import { readMaintenanceJournal } from '../core/maintenance/journal.js'
-import { maintenanceLocation } from '../core/maintenance/journal.js'
+import { readMaintenanceJournal, writeMaintenanceJournal, registerActiveMaintenance, maintenanceLocation } from '../core/maintenance/journal.js'
 import { domainCompactResultType, compactReportPath } from '../core/maintenance/domain-compact-audit.js'
 import { restoreDreamCheckpoint } from '../plugin/dsh-adapter/maintenance-evidence.js'
 import { dreamCheckpointPath, dreamReportPath, dreamResultType } from '../core/maintenance/domain-dream-audit.js'
@@ -6120,6 +6119,175 @@ test('managed manual compact runs under barrier, lock and durable maintenance jo
   agent.followup(message('healthy after maintenance recovery'))
   await settle(ctx, agent)
   assert.equal((await ctx.mbotRuntime.status(agent)).lastReceipt.phase, 'committed')
+})
+
+test('manual compact failure settles its maintenance journal and recovers stale in-process journals while blocking live owners', { timeout: 60000 }, async t => {
+  let summaryMode = 'invalid'
+  let summaryEntered = Promise.withResolvers()
+  let summaryRelease = Promise.withResolvers()
+  t.after(() => summaryRelease.resolve())
+  const { ctx, ws, bot, agent } = await app(t, async options => {
+    if (options.purpose === summaryPurpose) {
+      summaryEntered.resolve()
+      if (summaryMode === 'invalid') return response('not-valid-json')
+      if (summaryMode === 'oversized') {
+        const sources = JSON.parse(options.messages.at(-1).content[0].text)
+        return response(JSON.stringify({ items: Array.from({ length: 16 }, (_, idx) => ({
+          text: `Oversized summary item ${idx}: ` + 'x'.repeat(3500),
+          sourceEventSeqs: sources[0].sourceEventSeqs,
+        })) }))
+      }
+      if (summaryMode === 'cancel') await delay(30000, undefined, { signal: options.signal })
+      if (summaryMode === 'hold') {
+        await summaryRelease.promise
+        const sources = JSON.parse(options.messages.at(-1).content[0].text)
+        return response(JSON.stringify({ items: [{ text: 'Held manual summary.', sourceEventSeqs: sources[0].sourceEventSeqs }] }))
+      }
+      const sources = JSON.parse(options.messages.at(-1).content[0].text)
+      return response(JSON.stringify({ items: [{ text: 'Recovered manual summary.', sourceEventSeqs: sources[0].sourceEventSeqs }] }))
+    }
+    return response('manual compact regression body '.repeat(600))
+  }, { main: true, compaction: true, persistence: true })
+  agent.followup(message('first turn for manual compact failure '.repeat(400)))
+  await settle(ctx, agent)
+  agent.followup(message('second turn for manual compact failure '.repeat(400)))
+  await settle(ctx, agent)
+
+  // 1. Model failure (invalid JSON and non-shrinking summary) settles the failed attempt
+  //    and clears the maintenance journal instead of blocking later maintenance.
+  await assert.rejects(ctx.mbotRuntime.compact(agent))
+  assert.equal(await readMaintenanceJournal(ws), null, 'Failed manual compact must not leave a stale maintenance journal')
+  assert.equal((await ctx.mbotRuntime.repositoryMaintenance(bot.botId, { operation: 'gc' })).ok, true)
+
+  summaryMode = 'oversized'
+  await assert.rejects(ctx.mbotRuntime.compact(agent), /smaller summary/u)
+  assert.equal(await readMaintenanceJournal(ws), null, 'Non-shrinking manual compact must not leave a stale maintenance journal')
+  assert.equal((await ctx.mbotRuntime.repositoryMaintenance(bot.botId, { operation: 'gc' })).ok, true)
+
+  // 1b. If flush fails during plan(), runManualCompaction leaves a phase: running journal owned
+  //     by this live Host PID, and /mbot recover clears it in-process once flush recovers.
+  summaryMode = 'invalid'
+  const realFlush = ctx.sessions.flush.bind(ctx.sessions)
+  ctx.sessions.flush = async session => {
+    if (session === agent.session && await readMaintenanceJournal(ws)) throw new Error('simulated flush failure during compact plan')
+    return realFlush(session)
+  }
+  try {
+    await assert.rejects(ctx.mbotRuntime.compact(agent), /simulated flush failure/u)
+  } finally {
+    ctx.sessions.flush = realFlush
+  }
+  const flushStale = await readMaintenanceJournal(ws)
+  assert.equal(flushStale?.record.kind, 'compact')
+  assert.equal(flushStale?.record.phase, 'running')
+  assert.equal(flushStale?.record.ownerPid, process.pid)
+  await assert.rejects(ctx.mbotRuntime.repositoryMaintenance(bot.botId, { operation: 'gc' }), /needs recovery before repository maintenance/u)
+  assert.equal((await recoverNativeTurn(ctx, { botId: bot.botId })).maintenanceRecovered, true)
+  assert.equal(await readMaintenanceJournal(ws), null)
+  assert.equal((await ctx.mbotRuntime.repositoryMaintenance(bot.botId, { operation: 'gc' })).ok, true)
+
+  // 2. Cancelled manual compact also clears the maintenance journal cleanly.
+  summaryMode = 'cancel'
+  summaryEntered = Promise.withResolvers()
+  const cancelController = new AbortController()
+  const cancelledCompact = assert.rejects(ctx.mbotRuntime.compact(agent, { signal: cancelController.signal }))
+  await summaryEntered.promise
+  cancelController.abort(new Error('user cancelled compact'))
+  await cancelledCompact
+  assert.equal(await readMaintenanceJournal(ws), null, 'Cancelled manual compact must clear its maintenance journal')
+  assert.equal((await ctx.mbotRuntime.repositoryMaintenance(bot.botId, { operation: 'gc' })).ok, true)
+
+  // 3. While manual compact is genuinely active in this process, /mbot recover MUST refuse.
+  summaryMode = 'hold'
+  summaryEntered = Promise.withResolvers()
+  summaryRelease = Promise.withResolvers()
+  const activeCompact = ctx.mbotRuntime.compact(agent)
+  await summaryEntered.promise
+  const liveJournal = await readMaintenanceJournal(ws)
+  assert.equal(liveJournal?.record.kind, 'compact')
+  assert.equal(liveJournal?.record.phase, 'running')
+  await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }), /owner is still alive; wait for it to finish/u)
+  summaryRelease.resolve()
+  assert.equal((await activeCompact).compacted, true)
+  assert.equal(await readMaintenanceJournal(ws), null)
+
+  // 4. Stale in-process compact journal (phase: running, current live PID, no active task)
+  //    blocks repository maintenance, and /mbot recover clears it without restarting Host.
+  const preCheckpoint = await ctx.mbotRuntime.checkpoint(agent)
+  const preLog = await ctx.sessionQuery.readSession(agent.id)
+  const baselineSeq = preLog.events.at(-1).seq
+  const staleId = 'compaction-stale-inproc-1'
+  const startEvent = agent.session.append('compaction/start', { compactionId: staleId, turn: null })
+  appendPluginRecord(agent.session, compactInputType, {
+    schemaVersion: 1, mode: 'rejected', policyHash: contextHash((await import('../core/conversation/compaction.js')).summaryPolicy),
+    botId: bot.botId, sessionId: agent.id, turn: null, maintenance: true, runId: 'compact-stale-inproc-1',
+    memoryCommit: git(ws, 'rev-parse', 'HEAD'), knowledgeVersion: preCheckpoint.snapshot.knowledge.version,
+    compactionId: staleId, nativeStartSeq: startEvent.seq,
+  })
+  await ctx.sessions.flush(agent.session)
+  await writeMaintenanceJournal(ws, {
+    kind: 'compact', phase: 'running', maintenanceId: 'compact-stale-inproc-1', botId: bot.botId, sessionId: agent.id,
+    memoryCommit: git(ws, 'rev-parse', 'HEAD'), knowledgeVersion: preCheckpoint.snapshot.knowledge.version, baselineSeq,
+  })
+  assert.equal((await readMaintenanceJournal(ws))?.record.ownerPid, process.pid)
+  await assert.rejects(ctx.mbotRuntime.repositoryMaintenance(bot.botId, { operation: 'gc' }), /needs recovery before repository maintenance/u)
+  const recovered = await recoverNativeTurn(ctx, { botId: bot.botId })
+  assert.equal(recovered.kind, 'recovered')
+  assert.equal(recovered.maintenanceRecovered, true)
+  assert.equal(await readMaintenanceJournal(ws), null)
+  const postLog = await ctx.sessionQuery.readSession(agent.id)
+  assert.ok(postLog.events.some(event => event.type === 'compaction/end' && event.data.compactionId === staleId && event.data.error))
+  assert.equal((await ctx.mbotRuntime.repositoryMaintenance(bot.botId, { operation: 'gc' })).ok, true)
+
+  // 5. Compact journal owned by a DIFFERENT live process must still be refused with PID & restart guidance.
+  const loc = await maintenanceLocation(ws)
+  const foreignScript = `
+    import { writeMaintenanceJournal } from ${JSON.stringify(pathToFileURL(fileURLToPath(new URL('../core/maintenance/journal.js', import.meta.url))).href)};
+    const record = JSON.parse(process.argv[1]);
+    await writeMaintenanceJournal(process.argv[2], record, { MBOT_STATE_DIR: process.argv[3] });
+    process.stdout.write('READY\\n');
+    setInterval(() => {}, 60000);
+  `
+  const foreignRecord = {
+    kind: 'compact', phase: 'running', maintenanceId: 'compact-foreign-live-1', botId: bot.botId, sessionId: agent.id,
+    memoryCommit: git(ws, 'rev-parse', 'HEAD'), knowledgeVersion: preCheckpoint.snapshot.knowledge.version,
+    baselineSeq: postLog.events.at(-1).seq,
+  }
+  const foreign = spawn(process.execPath, ['--input-type=module', '-e', foreignScript, JSON.stringify(foreignRecord), ws, loc.root], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  const foreignClosed = new Promise(resolve => foreign.once('close', resolve))
+  t.after(async () => { if (foreign.exitCode === null && foreign.signalCode === null) foreign.kill('SIGKILL'); await foreignClosed })
+  await new Promise((resolve, reject) => {
+    let out = '', err = ''
+    foreign.stdout.on('data', chunk => { out += chunk; if (out.includes('READY\n')) resolve() })
+    foreign.stderr.on('data', chunk => { err += chunk })
+    foreign.once('exit', code => reject(new Error(`Foreign owner exited early (${code}): ${err}`)))
+  })
+  await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }), new RegExp(`PID ${foreign.pid}.*another process.*restart`, 'u'))
+  foreign.kill('SIGKILL')
+  await foreignClosed
+  const foreignRecovered = await recoverNativeTurn(ctx, { botId: bot.botId })
+  assert.equal(foreignRecovered.maintenanceRecovered, true)
+  assert.equal(await readMaintenanceJournal(ws), null)
+
+  // 6. Stale in-process sleep journal (live current PID, no active sleep) also recovers;
+  //    active in-process sleep still refuses.
+  const slept = await ctx.mbotRuntime.sleep(bot.botId, { skipDream: true })
+  const sleepRecord = (await readMaintenanceJournal(ws)).record
+  await ctx.mbotRuntime.wake(bot.botId)
+  await writeMaintenanceJournal(ws, { ...sleepRecord, phase: 'checkpointing', maintenanceId: `${slept.maintenanceId}-stale` })
+  const releaseActiveSleep = registerActiveMaintenance({
+    kind: 'sleep', maintenanceId: `${slept.maintenanceId}-stale`, workspace: ws, botId: bot.botId, sessionId: agent.id,
+  })
+  try {
+    await assert.rejects(recoverNativeTurn(ctx, { botId: bot.botId }), /Sleep maintenance owner is still alive; wait for it to finish/u)
+  } finally {
+    releaseActiveSleep()
+  }
+  const sleepRecovered = await recoverNativeTurn(ctx, { botId: bot.botId })
+  assert.equal(sleepRecovered.sleepRecovered, true)
+  assert.equal(await readMaintenanceJournal(ws), null)
 })
 
 test('sleep cohort freezes private and domain cutoffs, preserves late Inbox and rejects changed ownership', { timeout: 60000 }, async t => {

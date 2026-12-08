@@ -21,8 +21,8 @@
   - 若存在未完成（`phase !== 'sleeping'`）的维护 journal，拒绝唤醒并要求先执行 `/mbot recover`。
   - 清除 `sleeping` 持久标记与内存阻断态，**严格沿用原 `mainSessionId`**（通过 `sessionController.resolveAgent` 解析已有 Agent，绝不新建替代 Session），刷新 context checkpoint 并返回当前 `head`、`knowledgeVersion` 与保留在原生 Inbox 中的 `queued` 数量。
   - 未打补丁的官方 SDK 中，wake 恢复准入并保留排队输入，后续真实输入驱动原生队列；睡眠 followup 仍可能产生闸门拒绝回合。本仓库的[显式 Host 原语补丁](host-primitives.md)经 SDK export/Agent ABI 核验后，sleep 原生暂停并 flush，重启按原 journal 重挂暂停，wake 在原生 maintenance fence 内完成全域验证、resume/flush 和屏障释放，再无追加消息驱动原 Inbox；PAUSED/活动 turn journal、取消或失败保留拒绝与现场。额外域仍 reserved，完整多域维护另行验收。
-- **冷恢复（`recoverSleepMaintenance`，集成于 `/mbot recover` / `coordinateRecovery`）**：
-  - 当睡眠在 `dreaming` 或 `checkpointing` 阶段中断且原 Host 已退出（通过 `bootId` + PID 出生身份核验）时，获取维护屏障与 Bot 数据锁；
+- **中断与冷恢复（`recoverSleepMaintenance`，集成于 `/mbot recover` / `coordinateRecovery`）**：
+  - 当睡眠在 `dreaming` 或 `checkpointing` 阶段中断，且原属主已退出（通过 `bootId` + PID 出生身份核验）或属主为当前进程但进程内已无对应活动维护任务时，获取维护屏障与 Bot 数据锁恢复（其他存活进程或当前进程仍在执行时继续拒绝并提示 PID/操作）；
   - 检查已记录的 `dreamCommit` 是否可达（`dreamAlreadyCommitted`），普通 HEAD 前进不作为 Dreaming 已完成证明；**Git 提交已落地时绝不重复执行 Dreaming**，仅完成原生 Session flush 与 `restoreContext` 同步并清理维护 journal。
 
 ## 3. 只读 Overview 与 EffectiveConfig

@@ -41,8 +41,8 @@ Agent 的共享 gate ABI 为 2。开发分支在真实源码/tarball 重启交�
 ## 手动维护闭环与旧摘要退役
 
 - **普通 turn 边界旧摘要退役**：在 `reconcileContext` 中比对当前 surface 上已存在的 `compact-checkpoint` 摘要与本轮 Git `knowledgeVersion`；一旦人格/记忆更新，即使未达到压力阈值也会在普通 turn 边界通过日志记录的 `surfaceOp: replace` 退役旧摘要并声明以当前 SOUL/MEMORY 为准。后续 compaction 遇到已退役摘要时按 `shadowedSeqs` 展开原始来源重派生，不会复用过期结论。
-- **手动 `/compact`、`/mbot compact` 与 `botctl compact`**：均收口至 `ctx.mbotRuntime.compact(agent)`，串行经过 `BotCoordinator.acquireBarrier(botId, 'compact')`、Bot 数据锁（`.mbot/lock`）与持久维护 journal（`<stateRoot>/maintenance/<workspaceHash>/current.json`，原子写+`fsync`+`bootId`）。未走维护屏障的裸 `compactNow` 仍被闸门拒绝。
-- **部分替换/中断冷恢复**：`recoverMaintenanceCompaction` 在 `/mbot recover` 路径上检查未结算的 `compact` 维护 journal；若发现未闭合的 `compaction/start` 且无 `summary` 残缺，自动补齐错误 `compaction/end`、重新核验来源并清理 journal；若发现有 `summary` 却缺失原生 replacement，保守拒绝并保留现场供人工复核。
+- **手动 `/compact`、`/mbot compact` 与 `botctl compact`**：均收口至 `ctx.mbotRuntime.compact(agent)`，串行经过 `BotCoordinator.acquireBarrier(botId, 'compact')`、Bot 数据锁（`.mbot/lock`）与持久维护 journal（`<stateRoot>/maintenance/<workspaceHash>/current.json`，原子写+`fsync`+`bootId`）。未走维护屏障的裸 `compactNow` 仍被闸门拒绝；模型失败、摘要未缩小或取消在完成原生括号校验与 flush 后清理 journal 并继续向上报错，避免残留过时维护记录阻塞后续 `/mbot dream` / `maintain`。
+- **部分替换/中断恢复**：`recoverMaintenanceCompaction` 在 `/mbot recover` 路径上检查未结算的 `compact` 维护 journal；若原属主为其他仍存活进程，拒绝并提示对应 PID 及重启/等待指引；若属主为当前进程且进程内维护注册表已无该活动任务（陈旧 journal），同样走屏障/数据锁与原生括号核验恢复，无需重启 Host（任务仍在运行时继续拒绝）。若发现未闭合的 `compaction/start` 且无 `summary` 残缺，自动补齐错误 `compaction/end`、重新核验来源并清理 journal；若发现有 `summary` 却缺失原生 replacement，保守拒绝并保留现场供人工复核。
 
 ## 尚未完成
 
