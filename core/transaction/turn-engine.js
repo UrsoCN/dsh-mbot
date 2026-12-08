@@ -15,6 +15,7 @@ import { safeRepoPathSync } from '../repo/index.js'
 import { withRepoDescriptors } from '../repo/lock-context.js'
 import { acquireFlock, withRepoLock } from '../repo/lock.js'
 import { loadWorkspace, selectWorkspace, validateRole } from '../workspace/index.js'
+import { readOptionalCardsAtCommit } from '../conversation/cards.js'
 import { lintWorkspace } from '../workspace/lint.js'
 import { guardParent, lockInodeStamp, markPaused, recordViolation, repoGit, restorePath, runGuard, snapshotIgnoredFiles } from './guard.js'
 import { readManagedOutcome } from './outcome.js'
@@ -747,6 +748,8 @@ export async function runManagedTurn({
           contextSnap = readJsonSync(join(scratch, 'context.json'))
         } else {
           const readBlob = rel => repoGit(workspace, ['show', `${baseHead}:${rel}`], { gitDir })
+          const optionalCards = readOptionalCardsAtCommit(workspace, baseHead, role)
+            .map(({ kind, scope, path, label, blob, text }) => ({ kind, scope, path, label, blob, text }))
           const rawContext = {
             head: baseHead,
             role,
@@ -756,6 +759,7 @@ export async function runManagedTurn({
             board: readBlob('BOARD.md'),
             soul: readBlob(`bots/${role}/SOUL.md`),
             roleMemory: readBlob(`bots/${role}/MEMORY.md`),
+            ...(optionalCards.length ? { cards: optionalCards } : {}),
           }
           contextSnap = scrubValue(rawContext, secrets)
           contextSnap.knowledge = await hooks.readKnowledge(workspace, baseHead, role)

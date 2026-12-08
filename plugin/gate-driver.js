@@ -213,7 +213,15 @@ export function installGates(agent, cell) {
       // Reassembly verifies the final public result (including complete sections)
       // and refreshes the head before native automatic compaction sees history.
       const assembly = await ctx.systemPrompt.assemble({ agent, scope: agent, signal: input.signal, modelSelection: input.modelSelection })
-      const changed = await reconcileContext(state.runtime.ctx, agent, assembly, record, input.signal, { deferSystem: true })
+      const ownerMain = !state.worker && !state.domainScope && agent.id === state.runtime.ctx.mbot.bot({ botId: state.botId })?.mainSessionId
+      const changed = await reconcileContext(state.runtime.ctx, agent, assembly, record, input.signal, {
+        deferSystem: true,
+        ...(ownerMain ? {
+          budgetConfig: state.runtime.contextBudget,
+          workspace: record.lease.snapshot.workspace,
+          onBudgetReport: report => { state.lastBudgetReport = report },
+        } : {}),
+      })
       record.preparedAssembly = assembly
       if (state.domainScope) {
         const surface = await state.runtime.ctx.sessionQuery.readSurface(agent.id)

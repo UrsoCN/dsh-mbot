@@ -1,6 +1,7 @@
 // Shared deterministic prompt projection. Native source and surface checks stay in Host.
 import { isDeepStrictEqual } from 'node:util'
 import { validateDomainKnowledge } from './profile.js'
+import { renderOptionalCardBlocks } from './cards.js'
 
 const data = value => JSON.stringify(value).replaceAll('<', '\\u003c')
 
@@ -43,6 +44,7 @@ export function conversationSections(snapshot, { worker = false } = {}) {
       'Do not copy persona, protocol or these memory documents into a conversation compaction summary.',
       '<mbot-memory file="MEMORY.md">', snapshot.memory.replaceAll('</mbot-memory', '<\\/mbot-memory'), '</mbot-memory>',
       `<mbot-memory file="bots/${snapshot.role}/MEMORY.md">`, snapshot.roleMemory.replaceAll('</mbot-memory', '<\\/mbot-memory'), '</mbot-memory>',
+      ...renderOptionalCardBlocks(snapshot.cards),
     ].join('\n\n') },
   ]
 }
@@ -54,6 +56,7 @@ export function turnContext(record) {
     ...(record.lease.snapshot.conversation ? { conversation: record.lease.snapshot.conversation } : {}),
     ...(record.context ? { contextEpoch: record.context.snapshot.contextEpoch, knowledgeVersion: record.context.snapshot.knowledge.version,
       contextSnapshotSeq: record.context.snapshotSeq, sourceCut: record.context.snapshot.sourceCut.throughSeq } : {}),
+    ...(record.tailWorkingContext ? { workingSet: record.tailWorkingContext } : {}),
     requests: record.messages.map(message => ({ messageId: message.id, source: message.source.kind,
       ...(message.source.rpcId ?? message.source.requestId ? { requestId: message.source.rpcId ?? message.source.requestId } : {}),
       ...(message.source.mbot ? { adapterId: message.source.mbot.adapterId,

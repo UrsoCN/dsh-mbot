@@ -4,6 +4,19 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 新增：预算化主 Session 上下文构造、工作集任务卡与声明式卡片层（Issue #3，2026-12-09）
+
+- **背景与实测动机**：实际运行实测（[Issue #3](https://github.com/UrsoCN/dsh-mbot/issues/3)）显示仅靠 DSH `dsh-compaction-basic` 默认 0.8× 窗口压缩时，主 Session 在 20 轮即可膨胀至 256k–473k tokens，其中 `dsh-llm-deepseek` 按 `surface` 上行重放的历史 `reasoning`（51.7%）与工具 IO（43.9%）合计占约 95.6%，`SOUL`/`AGENTS`/`MEMORY` 等设定卡片不足 0.3%。
+- **交付内容**（默认 `contextBudget.mode: 'off'` opt-in，含一键回滚开关，详见 [预算化主 Session 上下文](docs/context-budgeting.md)）：
+  - **阶段 0 · 五桶读数、影子模式与原生 `surfaceOp` 契约**（`core/conversation/surface-budget.js`、`plugin/runtime.js`、`plugin/sleep.js`、`plugin/commands.js`）：新增 `off` / `shadow` / `active` 三态配置、`runtime.contextBudgetStatus(agent)` 只读探针与 `/mbot overview` 的 `Surface` 读数行，输出五桶（`cards` / `taskState` / `recentFull` / `recentQa` / `folded`）、子构成（`reasoning`/`toolCall`/`toolResult`/`user`/`assistantText`）、真实 `cacheHitRatio` 及 50× 缓存回本经济学指标（`plannedSavedTokens`、`oneTimeReprefillTokens`、`estimatedPaybackTurns`）。`core/conversation/compaction.js` 同步支持沿 `mbot-folded-turn` 的 `sourceEventSeqs` 展开原始原生事件。
+  - **阶段 1 · 高低水位批量折叠**（`core/conversation/surface-budget.js`、`plugin/dsh-adapter/prompt.js`、`plugin/gate-driver.js`）：仅在所有者私人主 Session 的新回合 `step === 1` 触发（绝不打断回合内前缀缓存，也不影响隔离域或 Worker）；只折叠严格已闭合且工具配对自洽、未被 `taskState.openTurns` 锁定的旧回合，保留 `keepRecentFullTurns` 完整近端窗与全部逐字 `user` 原话；剥离旧回合 `reasoning` 与原始工具 IO，通过原生 `surfaceOp: { op: 'replace' }` 替换为带精确 `seq` 锚点、`[tools: ...]` 与固定 `decision:` 决策依据行的薄节点；崩溃重放严格幂等。
+  - **阶段 2 · 工作集 `task-state` 卡、跨回合工具落盘与 Dream 游标对齐**（`core/conversation/task-state.js`、`plugin/conversation-session.js`）：在 Bot 工作树外 `<stateRoot>/working-set/<workspaceHash>/` 维护与长期 `Dreaming` 分离的回合末 `task-state.json`（目标、改动文件、已定决策、最近错误、证据 `seq` 与未闭回合锁），并连同活跃 `BOARD.md`（doing/blocked/todo）摘要注入 `mbot:turn` 尾部（不污染静态 System Prompt 前缀）；同一回合内工具输出绝不截断/落盘，仅在跨回合折叠超长旧 `tool_result` 时脱敏落盘并保留路径指针；折叠优先按已提交 `dream-reports/*.meta.json` 游标对齐已消费旧回合。
+  - **阶段 3 · 前缀稳定声明式卡片层与深回忆锚点**（`core/conversation/cards.js`、`core/conversation/knowledge.js`、`core/conversation/context.js`、`core/transaction/turn-engine.js`、`core/workspace/lint.js`、`plugin/context-state.js`）：支持仓库内可选的已提交卡片（`WORLD.md`、`RELATIONS.md`、`EVENTS.md` 及角色同名卡），纳入 `knowledge.version` 哈希、`mbot:memory` 内 `<mbot-card>` 渲染（保持 3 段式 prompt ABI 不变）与 `lint` 预算校验；未创建可选卡片的既有仓库哈希与提示完全不变。折叠注记保留精确 `seq` 与落盘路径供 `session_event_read` / `read` 按需回查。
+- **验证（Node v22.23.2，DSH `0.2.2-rc.5`）**：
+  - `tests/core.test.js` 新增 2 项单元测试覆盖五桶分解、shadow/active 水位批量折叠、决策与 `user` 原话保留、缓存经济学、重放幂等、`task-state` 脱敏持久化、跨回合落盘、Dream 游标与声明式卡片 `lint`/哈希。
+  - `tests/runtime.test.js` 新增完整端到端集成测试覆盖 shadow 与 active 模式、8 条客观连续追问探针（上一轮报错行/命令、多轮前决策依据与 `seq`、逐字 `user` 原话、同回合不截断与跨回合脱敏落盘、原始 append-only 日志无损、尾部 `workingSet` + `activeBoard`、严格工具配对）、Runtime 重载崩溃幂等、折叠后原生 `compact(agent)`、提交 `WORLD.md`/`EVENTS.md` 刷新卡片及隔离域拒绝。
+  - `npm run check:types`、`npm run test:core`（61/61）、`npm run test:outbox`（4/4）、`npm run test:release`（1/1）、`npm run test:im-contract`（9/9）、`npm run test:plugin`（107/107）、`bash tests/run.sh`（64/64）、`tests/runtime.test.js` 专项（11/11）、`npm pack --dry-run` 与 `git diff --check` 全部通过；真实生产长跑 shadow 水位校准继续保留在 [TODO](TODO.md)。
+
 ### 修复：手动 `compact` 失败残留陈旧维护 journal 且同进程 `/mbot recover` 误拒（Issue #2，2026-12-09）
 
 - **缺陷现象与根因**：

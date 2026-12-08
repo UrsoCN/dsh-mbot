@@ -221,7 +221,8 @@ async function app(t, script, options = {}) {
   let workerProvider
   if (options.workers) { await ctx.plugin(Subagents); workerProvider = ctx.plugin(SpawnProvider); await workerProvider }
   const owner = ctx.plugin(runtime, { ...(options.defaultWorkers ? {} : { workers: options.workers === true }),
-    ...(options.compactMaxBytes ? { compactMaxBytes: options.compactMaxBytes } : {}) })
+    ...(options.compactMaxBytes ? { compactMaxBytes: options.compactMaxBytes } : {}),
+    ...(options.contextBudget ? { contextBudget: options.contextBudget } : {}) })
   await owner
   const requests = []
   const errors = []
@@ -7497,4 +7498,243 @@ test('schedule tools on managed main Sessions restrict target to this_session, i
   assert.equal(approvalCalls.length, 1)
   assert.equal(tasks.get('own-1').status, 'paused')
   assert.equal(git(fixture.ws, 'status', '--porcelain'), '')
+})
+
+test('budgeted main Session: shadow/active folding, 8 continuity probes, spill, crash idempotency, compaction, declarative cards, and domain isolation', { timeout: 60000 }, async t => {
+  const reasoningReply = (reasoning, text, call) => (async function* () {
+    let idx = 0
+    if (reasoning) {
+      yield { type: 'block-start', index: idx, blockType: 'reasoning' }
+      yield { type: 'block-end', index: idx++, block: { type: 'reasoning', text: reasoning } }
+    }
+    if (text) {
+      yield { type: 'block-start', index: idx, blockType: 'text' }
+      yield { type: 'block-end', index: idx++, block: { type: 'text', text } }
+    }
+    if (call) {
+      const block = { type: 'tool-call', id: `call-${++sequence}`, name: call.name, arguments: JSON.stringify(call.args) }
+      yield { type: 'block-start', index: idx, blockType: 'tool-call' }
+      yield { type: 'block-end', index: idx++, block }
+    }
+    yield { type: 'usage', usage: { inputTokens: 1200, outputTokens: 200, cacheReadTokens: 8800, totalTokens: 10200 } }
+    yield { type: 'finish', reason: { kind: call ? 'tool-calls' : 'stop' } }
+  })()
+
+  // 1. Shadow mode measures 5 buckets & cache economics without mutating session.surface.
+  const shadowTurn = new Map()
+  const shadowApp = await app(t, options => {
+    const n = (shadowTurn.get('count') ?? 0) + 1
+    shadowTurn.set('count', n)
+    return reasoningReply('详细影子推理内容：'.repeat(120), `Shadow answer #${n}`)
+  }, {
+    main: true,
+    contextBudget: { mode: 'shadow', highTurns: 2, lowTurns: 1, highTokens: 200, lowTokens: 100, keepRecentFullTurns: 1, minSavedTokens: 10 },
+  })
+  for (let i = 1; i <= 4; i++) {
+    shadowApp.agent.followup(message(`Shadow prompt #${i}`))
+    await settle(shadowApp.ctx, shadowApp.agent)
+  }
+  const shadowStatus = await shadowApp.ctx.mbotRuntime.contextBudgetStatus(shadowApp.agent)
+  assert.equal(shadowStatus.configuredMode, 'shadow')
+  assert.ok(shadowStatus.buckets.cards > 0)
+  assert.ok(shadowStatus.breakdown.reasoning > 0)
+  assert.equal(shadowStatus.buckets.folded, 0, 'shadow mode must never mutate session surface')
+  assert.ok(shadowStatus.economics.plannedFoldCount >= 1)
+  assert.ok(shadowStatus.economics.plannedSavedTokens > 0)
+  assert.ok(shadowStatus.economics.oneTimeReprefillTokens > 0)
+  assert.ok(shadowStatus.economics.estimatedPaybackTurns > 0)
+  const shadowOverview = await shadowApp.ctx.mbotRuntime.overview()
+  const shadowBotView = shadowOverview.bots.find(b => b.botId === shadowApp.bot.botId)
+  assert.ok(shadowBotView.contextBudget)
+  assert.equal(shadowBotView.contextBudget.configuredMode, 'shadow')
+
+  // 2. Active mode: 5 multi-step turns with reasoning, tool outputs (verified verbatim mid-turn),
+  //    spilled artifacts on cross-turn fold, tail task-state + activeBoard, 8 objective probes,
+  //    crash replay idempotency, compaction expansion, and declarative cards.
+  const secretValue = 'non-sk-budget-artifact-secret-55667788'
+  const prevSecret = process.env.MBOT_BUDGET_TEST_SECRET
+  process.env.MBOT_BUDGET_TEST_SECRET = secretValue
+  t.after(() => {
+    if (prevSecret === undefined) delete process.env.MBOT_BUDGET_TEST_SECRET
+    else process.env.MBOT_BUDGET_TEST_SECRET = prevSecret
+  })
+
+  let turnNum = 0, stepInTurn = 0
+  let step2SawFullOutput = false
+  const activeApp = await app(t, options => {
+    if (options.purpose === summaryPurpose) {
+      const parsed = JSON.parse(options.messages[1].content[0].text)
+      const list = Array.isArray(parsed) ? parsed : parsed.sources
+      assert.ok(Array.isArray(list) && list.length > 0, 'compaction over folded turns must expand original raw sources')
+      return response(JSON.stringify({ items: [{ text: 'Compacted folded history.', sourceEventSeqs: list[0].sourceEventSeqs }] }))
+    }
+    stepInTurn++
+    if (turnNum === 1) {
+      if (stepInTurn === 1) {
+        return reasoningReply(
+          '深度推演：'.repeat(160) + '\n决定：选择方案 A 而非方案 B，原因：保持前缀 KV 缓存稳定。\n',
+          '',
+          { name: 'probe_tool', args: { file_path: 'src/engine.js', cmd: 'probe_cmd_turn_1' } },
+        )
+      }
+      // Mid-turn step 2 MUST receive full unspilled tool output (never truncated within the same turn!).
+      if (JSON.stringify(options.messages).includes('FULL_TOOL_PAYLOAD_MARKER_TURN_1')) step2SawFullOutput = true
+      return reasoningReply('收尾思考：'.repeat(80), '决定：选择方案 A 而非方案 B，原因：保持前缀 KV 缓存稳定。已更新 src/engine.js。')
+    }
+    if (turnNum === 2) {
+      if (stepInTurn === 1) return reasoningReply('添加看板任务思考：'.repeat(140), '', { name: 'botctl', args: { action: 'board_add', text: '预算化上下文验收', owner: 'chief' } })
+      return reasoningReply('任务已创建思考：'.repeat(80), '已在看板添加任务 001。')
+    }
+    if (turnNum === 3) {
+      if (stepInTurn === 1) return reasoningReply('检查日志思考：'.repeat(150), '', { name: 'probe_tool', args: { file_path: 'src/cache.js', cmd: 'probe_cmd_turn_3' } })
+      return reasoningReply('分析完成思考：'.repeat(80), '决定：采用高低水位批量折叠，避免逐轮失效。')
+    }
+    if (turnNum === 4) {
+      if (stepInTurn === 1) return reasoningReply('调试错误思考：'.repeat(100), '', { name: 'probe_tool', args: { file_path: 'src/server.js', cmd: 'probe_cmd_turn_4', includeError: true } })
+      return reasoningReply('错误定位思考：'.repeat(60), '第 3 行报错为 ERR_LINE_3: timeout on port 8080。')
+    }
+    return reasoningReply('最终回复思考', turnNum === 6 ? `Completed turn 6: ${'detail '.repeat(400)}` : `Completed turn ${turnNum}`)
+  }, {
+    main: true,
+    persistence: true,
+    compaction: true,
+    contextBudget: {
+      mode: 'active',
+      highTurns: 4,
+      lowTurns: 2,
+      highTokens: 200,
+      lowTokens: 100,
+      keepRecentFullTurns: 1,
+      minSavedTokens: 10,
+      maxSpillToolResultChars: 120,
+    },
+    beforeRuntime: ctx => {
+      ctx.tools.register(defineTool({
+        name: 'probe_tool',
+        description: 'Fixture foreground tool returning large payload',
+        parameters: {
+          file_path: { type: 'string', required: true },
+          cmd: { type: 'string', required: true },
+          includeError: { type: 'boolean' },
+        },
+        output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+        execute: async args => {
+          if (args.includeError) {
+            return `line1: ok\nline2: connecting\nERR_LINE_3: timeout on port 8080\ncmd=${args.cmd}\n` + 'x'.repeat(240)
+          }
+          return `FULL_TOOL_PAYLOAD_MARKER_TURN_${turnNum} file=${args.file_path} secret=${secretValue}\n` + 'payload-data-'.repeat(30)
+        },
+      }))
+    },
+  })
+  activeApp.ctx.mbotRuntime.foregroundTool('probe_tool')
+
+  const sendTurn = async text => {
+    turnNum++
+    stepInTurn = 0
+    activeApp.agent.followup(message(text))
+    await settle(activeApp.ctx, activeApp.agent)
+  }
+
+  await sendTurn('Turn 1 user verbatim: please compare plan A vs plan B')
+  assert.equal(step2SawFullOutput, true, 'same-turn tool result must never be truncated or spilled mid-turn')
+  const systemTurn1 = activeApp.requests[0].messages.find(m => m.role === 'system').content[0].text
+  await sendTurn('Turn 2 user verbatim: add board task')
+  await sendTurn('Turn 3 user verbatim: inspect cache hit behavior')
+  await sendTurn('Turn 4 user verbatim: diagnose server error log')
+  // Turn 5 crosses highTurns=4 -> folds Turns 1..3 while keeping Turn 4 in recentFull!
+  const beforeTurn5Count = activeApp.requests.length
+  await sendTurn('Turn 5 user verbatim: verify continuity probes')
+  const turn5Req = activeApp.requests[beforeTurn5Count]
+  assert.ok(turn5Req)
+  const turn5Json = JSON.stringify(turn5Req.messages)
+
+  // Prefix stability: system prompt at Turn 5 is byte-identical to Turn 1 (volatile task-state/board stay in tail!).
+  const systemTurn5 = turn5Req.messages.find(m => m.role === 'system').content[0].text
+  assert.equal(systemTurn5, systemTurn1, 'static system prompt prefix must stay byte-identical across turns')
+
+  // Verify 8 objective continuity probes on Turn 5's model-visible request & raw log:
+  // Probe 1: Previous turn (Turn 4, recentFull) exact error line intact verbatim.
+  assert.ok(turn5Json.includes('ERR_LINE_3: timeout on port 8080'), 'Probe 1: previous turn error line retained')
+  // Probe 2: Previous turn command intact verbatim for replay.
+  assert.ok(turn5Json.includes('probe_cmd_turn_4'), 'Probe 2: previous turn command retained')
+  // Probe 3: Multi-turn-ago (Turn 1) decision rationale & seq anchor retained in folded layer.
+  assert.match(turn5Json, /decision: .*选择方案 A 而非方案 B.*\[seq \d+\]/u, 'Probe 3: Turn 1 decision rationale + seq retained')
+  // Probe 4: Verbatim user original prompts retained for ALL turns 1..5.
+  for (let i = 1; i <= 5; i++) assert.ok(turn5Json.includes(`Turn ${i} user verbatim:`), `Probe 4: Turn ${i} user prompt verbatim`)
+  // Probe 5: Historical reasoning from folded Turns 1..3 is stripped from model-visible messages.
+  assert.ok(!turn5Json.includes('深度推演：深度推演：'), 'Probe 5: folded Turn 1 reasoning stripped')
+  assert.ok(!turn5Json.includes('FULL_TOOL_PAYLOAD_MARKER_TURN_1'), 'Probe 5: folded Turn 1 raw tool payload removed from surface')
+  // Probe 6: Spilled artifact file exists outside Git worktree with secret redacted & path cited in folded tools:.
+  const artifactMatch = /artifact=([^\]\s;]+)/u.exec(turn5Json)
+  assert.ok(artifactMatch, 'Probe 6: folded turn cites spilled artifact path')
+  const artifactText = await readFile(artifactMatch[1], 'utf8')
+  assert.ok(artifactText.includes('FULL_TOOL_PAYLOAD_MARKER_TURN_1'))
+  assert.ok(!artifactText.includes(secretValue), 'spilled artifact must redact secrets')
+  assert.ok(artifactText.includes('[REDACTED]'))
+  assert.equal(git(activeApp.ws, 'status', '--porcelain'), '')
+  // Probe 7: Raw original events remain 100% lossless in sessionQuery.readSession by exact seq!
+  const seqMatch = /\[MBOT FOLDED TURN #1 \| seq (\d+)\.\.(\d+)/u.exec(turn5Json)
+  assert.ok(seqMatch, 'Probe 7: folded turn exposes exact raw seq range')
+  const rawLog = await activeApp.ctx.sessionQuery.readSession(activeApp.agent.id)
+  const rawStartEvent = rawLog.events.find(e => e.seq === Number(seqMatch[1]))
+  assert.equal(rawStartEvent?.type, 'assistant/message')
+  assert.ok(JSON.stringify(rawStartEvent).includes('深度推演：'), 'raw append-only log retains original reasoning losslessly')
+  // Probe 8: Tail mbot:turn carries workingSet (taskState + activeBoard) & all surface tool pairs are strictly valid!
+  const turn5Text = turn5Req.messages.flatMap(m => (m.content ?? []).filter(b => b.type === 'text').map(b => b.text)).join('\n')
+  assert.ok(turn5Text.includes('"workingSet"'), 'Probe 8: tail mbot:turn includes workingSet')
+  assert.ok(turn5Text.includes('预算化上下文验收'), 'Probe 8: activeBoard includes doing/todo task')
+  assert.ok(turn5Text.includes('src/engine.js'), 'Probe 8: taskState retains touched files')
+  const derived = activeApp.agent.session.deriveMessages()
+  const openCalls = new Set()
+  for (const msg of derived) {
+    if (msg.role === 'assistant') {
+      for (const b of msg.content) if (b.type === 'tool-call') openCalls.add(b.id)
+    } else if (msg.role === 'tool') {
+      assert.ok(openCalls.delete(msg.toolCallId), 'every tool_result must match a live tool_call')
+    } else if (msg.role === 'user') {
+      assert.equal(openCalls.size, 0, 'no unresolved tool_call may cross a user turn')
+    }
+  }
+  assert.equal(openCalls.size, 0)
+
+  // 3. Crash replay idempotency: reload Runtime on the persisted Session with folded surfaceOp already flushed
+  //    and verify re-running budget planning / next turn never double-folds Turns 1..3.
+  const surfaceBeforeReload = (await activeApp.ctx.sessionQuery.readSurface(activeApp.agent.id)).events
+  const foldedCountBefore = surfaceBeforeReload.filter(e => e.data?.source?.form === 'mbot-folded-turn').length
+  assert.ok(foldedCountBefore >= 2)
+  await activeApp.owner.dispose()
+  await activeApp.ctx.plugin(runtime, {
+    workers: false,
+    contextBudget: { mode: 'active', highTurns: 4, lowTurns: 2, highTokens: 200, lowTokens: 100, keepRecentFullTurns: 1, minSavedTokens: 10 },
+  })
+  const reloadedStatus = await activeApp.ctx.mbotRuntime.contextBudgetStatus(activeApp.agent)
+  assert.equal(reloadedStatus.turns.foldedClosed, foldedCountBefore)
+  const foldedSeqsBefore = surfaceBeforeReload.filter(e => e.data?.source?.form === 'mbot-folded-turn').map(e => e.seq)
+  await sendTurn('Turn 6 user verbatim: post-reload idempotency check')
+  const surfaceAfterReload = (await activeApp.ctx.sessionQuery.readSurface(activeApp.agent.id)).events
+  for (const existingSeq of foldedSeqsBefore) {
+    assert.ok(surfaceAfterReload.some(e => e.seq === existingSeq), 'already-folded turn nodes must never be re-folded on replay')
+  }
+
+  // 4. Native compaction over a surface containing folded turns expands sourceEventSeqs cleanly.
+  const compacted = await activeApp.ctx.mbotRuntime.compact(activeApp.agent)
+  assert.equal(compacted.kind, 'compacted')
+
+  // 5. Phase 3 declarative optional cards: committing WORLD.md & EVENTS.md updates knowledge.version,
+  //    injects <mbot-card> into prefix-stable system prompt, and retires prior compaction summary.
+  await writeFile(join(activeApp.ws, 'WORLD.md'), '# 世界观\n\n星港协作纪元。\n')
+  await writeFile(join(activeApp.ws, 'EVENTS.md'), '# 事件卡\n\n- 启用了预算化上下文。\n')
+  git(activeApp.ws, 'add', 'WORLD.md', 'EVENTS.md')
+  git(activeApp.ws, 'commit', '-qm', 'human: add WORLD and EVENTS cards')
+  const beforeTurn7 = activeApp.requests.length
+  await sendTurn('Turn 7 user verbatim: check declarative cards')
+  const turn7System = activeApp.requests[beforeTurn7].messages.find(m => m.role === 'system').content[0].text
+  assert.match(turn7System, /<mbot-card kind="world" file="WORLD\.md">/u)
+  assert.match(turn7System, /星港协作纪元/u)
+  assert.match(turn7System, /<mbot-card kind="events" file="EVENTS\.md">/u)
+
+  // 6. Domain isolation: contextBudgetStatus rejects isolated domain conversations.
+  const domain = await domainNativeFixture(t, () => response('domain isolated'))
+  await assert.rejects(domain.ctx.mbotRuntime.contextBudgetStatus(domain.agent), /owner-private main Session/u)
 })

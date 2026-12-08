@@ -12,6 +12,8 @@ import { verifyManagedCompactions } from './compaction.js'
 import { conversationViewScope } from './conversation-view.js'
 import { conversationForSession } from './conversations.js'
 import { validateConversationMessage } from './conversation-messages.js'
+import { extractTaskStateUpdate, formatTailWorkingContext, readTaskState, writeTaskState } from '../core/conversation/task-state.js'
+import { captureSecrets } from '../core/transaction/render.js'
 
 export const runtimeRecordType = 'plugin:mbot/runtime-turn'
 const receiptPhases = ['active', 'auditing', 'committed', 'rejected', 'failed', 'cancelled']
@@ -124,6 +126,9 @@ export class ConversationSession {
         const bot = this.runtime.ctx.mbot.bot({ botId: this.botId })
         if (bot.binding && bot.binding.state !== 'ready') throw new Error('MBot main Session binding needs /mbot repair before business turns')
         await this.confirmInput(record, signal)
+        if (!this.domainScope && !this.worker && this.runtime.contextBudget?.mode !== 'off' && this.agent.id === bot.mainSessionId) {
+          record.tailWorkingContext = formatTailWorkingContext({ workspace: bot.workspacePath })
+        }
         const request = record.messages.map(message => JSON.stringify({ id: message.id, source: message.source, content: message.content })).join('\n')
         record.lease = await this.runtime.ctx.mbot.beginTurn({ botId: this.botId, sessionId: this.agent.id, turn: record.turn, request,
           messages: record.messages,
@@ -221,6 +226,31 @@ export class ConversationSession {
       if (record.context) this.checkpoint = { ...record.context, commit: record.result.head, meta: record.result.meta, turn: record.turn }
       for (const proof of record.compactions ?? []) this.compactionCatalog.set(proof.compactionId, proof)
       if (record.compactions?.length && this.checkpoint) this.checkpoint.compactions = record.compactions
+      if (!this.domainScope && !this.worker && this.runtime.contextBudget?.mode !== 'off') {
+        try {
+          const workspace = record.lease.snapshot.workspace
+          const log = await this.runtime.ctx.sessionQuery.readSession(this.agent.id)
+          const turnEvents = []
+          let inTurn = false
+          for (const ev of log.events) {
+            if (ev.type === 'turn/start' && ev.data?.turn === record.turn) inTurn = true
+            if (inTurn) turnEvents.push(ev)
+            if (ev.type === 'turn/end' && ev.data?.turn === record.turn) break
+          }
+          const requestText = record.messages
+            .filter(msg => msg.source?.kind === 'user' || msg.source?.kind === 'schedule')
+            .flatMap(msg => (msg.content ?? []).filter(b => b.type === 'text').map(b => b.text))
+            .join('\n')
+          const nextState = extractTaskStateUpdate({
+            previous: readTaskState(workspace),
+            turn: record.turn,
+            requestText,
+            events: turnEvents,
+            outcome: record.result?.outcome ?? (record.result?.success ? 'completed' : 'failed'),
+          })
+          writeTaskState(workspace, nextState, captureSecrets(workspace, process.env))
+        } catch { /* Working-set task-state persistence never fails an audited turn. */ }
+      }
       return record.result
     } catch (error) {
       const message = record.lease ? await record.lease.redactResult(error.message ?? String(error))

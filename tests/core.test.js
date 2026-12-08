@@ -29,6 +29,11 @@ import { guardParent, snapshotIgnoredFiles, runGuard, recordViolation } from '..
 import { captureSecrets, scrubText, scrubValue, renderAudit, parseRawEvents } from '../core/transaction/render.js'
 import { extractCredentialYamlSecrets, redact } from '../core/workspace/redact.js'
 import { runHeadless } from '../core/headless/run.js'
+import { analyzeSurfaceBudget, planSurfaceBudget, extractDecisions, isFoldedTurnEvent } from '../core/conversation/surface-budget.js'
+import { extractTaskStateUpdate, formatTailWorkingContext, readDreamConsumedBeforeSeq, readTaskState, spillToolArtifact, writeTaskState } from '../core/conversation/task-state.js'
+import { readOptionalCardsAtCommit } from '../core/conversation/cards.js'
+import { conversationSections } from '../core/conversation/context.js'
+import { readKnowledgeAtScope, createConversationKnowledgeReader } from '../core/conversation/knowledge.js'
 import { executeBotctlInProcess } from '../core/transaction/botctl-exec.js'
 import {
   eventsToRawJsonl,
@@ -1554,4 +1559,229 @@ esac
   const missingReport = await runHeadless({ cliWorkspace: ws, frameworkRoot: root, env: { ...env, MOCK_CASE: 'missing-report' }, bot: 'dream', request: 'dream', dream: true })
   assert.equal(missingReport.exitCode, 1)
   assert.match(missingReport.stdout, /Violations: dream-reports\/.* \(missing_dream_report\)/u)
+})
+
+test('context budget analyzer, shadow/active watermark batch folding, decision/user retention, economics and idempotency', () => {
+  const longReasoning = '思考分析：'.repeat(300) + '\n决定：采用高低水位批量折叠而非每轮裁剪，原因：保护前缀 KV 缓存命中率。\n'
+  const longToolOut = 'line-of-command-output-0123456789\n'.repeat(120)
+  const rawEvents = []
+  const surfaceEvents = []
+  let seq = 0
+  const pushBoth = event => {
+    const stamped = { seq: seq++, ...event }
+    rawEvents.push(stamped)
+    surfaceEvents.push(stamped)
+    return stamped
+  }
+  const pushRaw = event => {
+    const stamped = { seq: seq++, ...event }
+    rawEvents.push(stamped)
+    return stamped
+  }
+
+  pushBoth({ type: 'system/message', data: { message: { role: 'system', content: [{ type: 'text', text: '# MBot role: chief\nSOUL and MEMORY cards' }] } } })
+  for (let turn = 1; turn <= 5; turn++) {
+    pushRaw({ type: 'turn/start', data: { turn }, timestamp: 1000 * turn })
+    pushBoth({ type: 'user/message', data: { id: `u-${turn}`, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: `User verbatim question #${turn}` }] } })
+    pushBoth({
+      type: 'assistant/message',
+      data: {
+        turn,
+        message: {
+          role: 'assistant',
+          source: { kind: 'model' },
+          content: [
+            { type: 'reasoning', text: longReasoning },
+            { type: 'tool-call', id: `call-${turn}`, name: 'bash', arguments: JSON.stringify({ command: `cat file-${turn}.log` }) },
+          ],
+        },
+      },
+    })
+    pushBoth({
+      type: 'tool/result',
+      data: {
+        turn,
+        message: { role: 'tool', toolCallId: `call-${turn}`, isError: false, content: [{ type: 'text', text: longToolOut }] },
+      },
+    })
+    pushBoth({
+      type: 'assistant/message',
+      data: {
+        turn,
+        message: {
+          role: 'assistant',
+          source: { kind: 'model' },
+          content: [
+            { type: 'reasoning', text: `二次思考 #${turn}` },
+            { type: 'text', text: `Finished task #${turn} cleanly.` },
+          ],
+        },
+      },
+    })
+    pushRaw({ type: 'step/end', data: { turn, step: 1, usage: { inputTokens: 1000, cacheReadTokens: 9000 } } })
+    pushRaw({ type: 'turn/end', data: { turn, reason: { kind: 'completed' } }, timestamp: 1000 * turn + 500 })
+  }
+  // Open turn 6 (no turn/end yet) must never be eligible for folding.
+  pushRaw({ type: 'turn/start', data: { turn: 6 }, timestamp: 6000 })
+  pushBoth({ type: 'user/message', data: { id: 'u-6', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Current open turn' }] } })
+
+  // Shadow mode computes 5 buckets, sub-breakdown, cache hit ratio & payback economics without mutating.
+  const shadow = planSurfaceBudget({
+    surfaceEvents,
+    rawEvents,
+    currentTurn: 6,
+    config: { mode: 'shadow', highTurns: 4, lowTurns: 2, highTokens: 500, lowTokens: 100, keepRecentFullTurns: 1, minSavedTokens: 10 },
+    openTurns: [2], // Pin turn 2 as an open task-state item so it cannot be folded.
+    dreamedBeforeSeq: rawEvents.find(e => e.type === 'turn/end' && e.data.turn === 1).seq,
+  })
+  assert.equal(shadow.applied, false)
+  assert.equal(shadow.replacements.length, 0)
+  assert.ok(shadow.plannedReplacements.length >= 2)
+  assert.ok(shadow.analysis.buckets.cards > 0)
+  assert.ok(shadow.analysis.buckets.recentFull > 0)
+  assert.ok(shadow.analysis.breakdown.reasoning > shadow.analysis.breakdown.user)
+  assert.ok(shadow.analysis.breakdown.toolResult > shadow.analysis.breakdown.user)
+  assert.equal(shadow.analysis.cacheMetrics.cacheHitRatio, 0.9)
+  assert.ok(shadow.economics.plannedSavedTokens > 0)
+  assert.ok(shadow.economics.oneTimeReprefillTokens > 0)
+  assert.ok(shadow.economics.estimatedPaybackTurns > 0)
+  // Turn 2 is pinned in openTurns, turn 5 is in keepRecentFullTurns, turn 6 is open -> none of [2, 5, 6] may be folded.
+  const plannedTurns = shadow.plannedReplacements.map(item => item.turn)
+  assert.ok(!plannedTurns.includes(2), 'pinned openTurn must not be folded')
+  assert.ok(!plannedTurns.includes(5), 'recentFull turn must not be folded')
+  assert.ok(!plannedTurns.includes(6), 'open turn must not be folded')
+  assert.equal(shadow.plannedReplacements[0].turn, 1)
+  assert.equal(shadow.plannedReplacements[0].dreamConsumed, true)
+  assert.match(shadow.plannedReplacements[0].text, /^\[MBOT FOLDED TURN #1 \| seq \d+\.\.\d+ \| raw via session_event_read\]/u)
+  assert.match(shadow.plannedReplacements[0].text, /tools: bash\(cat file-1\.log\):ok\[seq \d+->\d+\]/u)
+  assert.match(shadow.plannedReplacements[0].text, /decision: .*采用高低水位批量折叠.* \[seq \d+\]/u)
+  assert.match(shadow.plannedReplacements[0].text, /assistant: Finished task #1 cleanly\./u)
+
+  // Active mode produces replacements, preserves verbatim user messages, and is idempotent on replay.
+  const active = planSurfaceBudget({
+    surfaceEvents,
+    rawEvents,
+    currentTurn: 6,
+    config: { mode: 'active', highTurns: 4, lowTurns: 2, highTokens: 500, lowTokens: 100, keepRecentFullTurns: 1, minSavedTokens: 10 },
+    openTurns: [2],
+  })
+  assert.equal(active.applied, true)
+  assert.equal(active.replacements.length, shadow.plannedReplacements.length)
+  // Apply replacements to a simulated surface and verify user messages remain verbatim + replay is idempotent.
+  let nextSurface = [...surfaceEvents]
+  let nextSeq = seq
+  for (const rep of active.replacements) {
+    const startIdx = nextSurface.findIndex(e => e.seq === rep.startSeq)
+    const endIdx = nextSurface.findIndex(e => e.seq === rep.endSeq)
+    assert.ok(startIdx >= 0 && endIdx >= startIdx)
+    for (const shadowed of nextSurface.slice(startIdx, endIdx + 1)) {
+      assert.notEqual(shadowed.type, 'user/message', 'verbatim user messages must never be shadowed by turn folding')
+    }
+    const replacementEvent = {
+      seq: nextSeq++,
+      type: 'user/message',
+      data: { id: `fold-${rep.turn}`, role: 'user', source: rep.source, content: [{ type: 'text', text: rep.text }] },
+      sourceEventSeqs: rep.sourceEventSeqs,
+    }
+    assert.equal(isFoldedTurnEvent(replacementEvent), true)
+    nextSurface.splice(startIdx, endIdx - startIdx + 1, replacementEvent)
+  }
+  for (let turn = 1; turn <= 5; turn++) {
+    assert.ok(nextSurface.some(e => e.type === 'user/message' && e.data.id === `u-${turn}`), `user prompt #${turn} must stay verbatim`)
+  }
+  // Re-running planner on already-folded surface produces zero duplicate folds for already-folded turns.
+  const replay = planSurfaceBudget({
+    surfaceEvents: nextSurface,
+    rawEvents,
+    currentTurn: 6,
+    config: { mode: 'active', highTurns: 4, lowTurns: 2, highTokens: 500, lowTokens: 100, keepRecentFullTurns: 1, minSavedTokens: 10 },
+    openTurns: [2],
+  })
+  assert.equal(replay.replacements.length, 0, 'already-folded turns must never be folded twice')
+  assert.ok(replay.analysis.buckets.folded > 0)
+  assert.ok(replay.analysis.totalTokens < shadow.analysis.totalTokens)
+  assert.ok(extractDecisions(surfaceEvents.filter(e => e.type === 'assistant/message')).includes('采用高低水位批量折叠'))
+})
+
+test('working-set task-state, spilled tool artifacts, Dream cursor alignment, and declarative optional cards', async t => {
+  const base = await mkdtemp('/tmp/mbot-budget-cards.')
+  t.after(() => rm(base, { recursive: true, force: true }))
+  const ws = join(base, 'ws'), stateDir = join(base, 'state')
+  const env = {
+    ...process.env,
+    MBOT_STATE_DIR: stateDir,
+    XDG_CONFIG_HOME: join(base, 'config'),
+    GIT_AUTHOR_NAME: 'mbot tests', GIT_AUTHOR_EMAIL: 'mbot-tests@example.invalid',
+    GIT_COMMITTER_NAME: 'mbot tests', GIT_COMMITTER_EMAIL: 'mbot-tests@example.invalid',
+  }
+  initWorkspace(ws, { templateDir: join(root, 'templates/workspace'), env })
+  const headBefore = gitSync(ws, ['rev-parse', 'HEAD']).trim()
+
+  // 1. Without optional cards, knowledge has the exact 4 baseline documents.
+  const baseKnowledge = readKnowledgeAtScope(ws, headBefore, 'chief')
+  assert.equal(baseKnowledge.documents.length, 4)
+  assert.equal(readOptionalCardsAtCommit(ws, headBefore, 'chief').length, 0)
+
+  // 2. Adding committed WORLD.md and bots/chief/EVENTS.md updates knowledge.version, sections, and lint.
+  await writeFile(join(ws, 'WORLD.md'), '# 世界观\n\n这是一个受 Git 审计的协作世界。\n')
+  await writeFile(join(ws, 'bots/chief/EVENTS.md'), '# 近期事件\n\n- 完成上下文预算化架构规划。\n')
+  gitSync(ws, ['add', 'WORLD.md', 'bots/chief/EVENTS.md'], { env })
+  gitSync(ws, ['commit', '-qm', 'human: add declarative cards'], { env })
+  const headWithCards = gitSync(ws, ['rev-parse', 'HEAD']).trim()
+  const cardKnowledge = readKnowledgeAtScope(ws, headWithCards, 'chief')
+  assert.equal(cardKnowledge.documents.length, 6)
+  assert.notEqual(cardKnowledge.version, baseKnowledge.version)
+  const batchReader = createConversationKnowledgeReader(ws)
+  t.after(() => batchReader.close())
+  assert.deepEqual(await batchReader.readKnowledge(headWithCards, 'chief'), cardKnowledge)
+  const cards = readOptionalCardsAtCommit(ws, headWithCards, 'chief')
+  const sections = conversationSections({ role: 'chief', soul: 'S', protocol: 'P', memory: 'M', roleMemory: 'RM', cards })
+  assert.equal(sections.length, 3, 'optional cards must preserve the 3-section prompt ABI signature')
+  assert.match(sections[2].text, /<mbot-card kind="world" file="WORLD\.md">/u)
+  assert.match(sections[2].text, /<mbot-card kind="events" file="bots\/chief\/EVENTS\.md">/u)
+  const cfg = loadWorkspace({ cliWorkspace: ws, frameworkRoot: root, env }).config
+  assert.equal(lintWorkspace(ws, cfg).ok, true)
+  await writeFile(join(ws, 'WORLD.md'), `${'x'.repeat(cfg.MBOT_SOUL_MAX_CHARS + 5)}\n`)
+  const oversized = lintWorkspace(ws, cfg)
+  assert.equal(oversized.ok, false)
+  assert.ok(oversized.errors.some(err => err.includes('WORLD.md:')))
+  gitSync(ws, ['restore', '--', 'WORLD.md'])
+
+  // 3. Working-set task-state & spilled tool artifacts live outside the Git worktree and redact secrets.
+  const secret = 'non-sk-working-set-secret-99887766'
+  const updated = extractTaskStateUpdate({
+    turn: 3,
+    requestText: `Fix parser with ${secret}`,
+    outcome: 'failed',
+    events: [
+      { seq: 10, type: 'assistant/message', data: { message: { content: [
+        { type: 'tool-call', id: 'c1', name: 'edit', arguments: JSON.stringify({ file_path: 'src/a.js' }) },
+        { type: 'text', text: '决定：回退到严格校验器，原因：防止静默吞错。' },
+      ] } } },
+      { seq: 11, type: 'tool/result', data: { message: { toolCallId: 'c1', isError: true, content: [{ type: 'text', text: `error with ${secret}` }] } } },
+    ],
+  })
+  const saved = writeTaskState(ws, updated, [secret], env)
+  assert.deepEqual(saved.openTurns, [3])
+  assert.ok(saved.touchedFiles.includes('src/a.js'))
+  assert.ok(!JSON.stringify(saved).includes(secret))
+  assert.deepEqual(readTaskState(ws, env), saved)
+  const artifact = spillToolArtifact(ws, { runId: 'r-1', turn: 3, seq: 11, text: `raw output ${secret}`, secrets: [secret], env })
+  assert.ok(artifact.startsWith(stateDir))
+  assert.equal(await readFile(artifact, 'utf8'), 'raw output [REDACTED]')
+  assert.equal(gitSync(ws, ['status', '--porcelain']).trim(), '', 'working-set state & artifacts must stay outside Git worktree')
+
+  addBoardTask(ws, { title: 'Verify context budgeting', owner: 'chief', boardMaxLines: cfg.MBOT_BOARD_MAX_LINES, env })
+  const tail = formatTailWorkingContext({ workspace: ws, taskState: saved })
+  assert.equal(tail.activeBoard.length, 1)
+  assert.equal(tail.taskState.goal, 'Fix parser with [REDACTED]')
+
+  // 4. Dream cursor alignment reads latest successful dream report timestamp.
+  await mkdir(join(ws, 'dream-reports'), { recursive: true })
+  await writeFile(join(ws, 'dream-reports/20261208T120000Z-dream-0001.meta.json'), JSON.stringify({ success: true, started_at: '2026-12-08T12:00:00Z' }))
+  const consumedSeq = readDreamConsumedBeforeSeq(ws, [
+    { seq: 5, type: 'turn/end', data: { turn: 1 }, timestamp: Date.parse('2026-12-08T11:00:00Z') },
+    { seq: 12, type: 'turn/end', data: { turn: 2 }, timestamp: Date.parse('2026-12-08T13:00:00Z') },
+  ])
+  assert.equal(consumedSeq, 5)
 })

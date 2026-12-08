@@ -10,7 +10,28 @@ export type { CapturedTargetInput, CapturedTarget, CapturedReplyTransport, Captu
   OutboxReceipt, ReplyOutbox, ReplyAcknowledgement } from './outbox.js'
 export declare const name: 'mbot-runtime'
 export declare const inject: string[]
-export interface Config { /** Task-scoped native Workers; default true. False keeps foreground-only turns. */ workers?: boolean; compactMaxBytes?: number }
+export interface ContextBudgetConfig {
+  mode?: 'off' | 'shadow' | 'active'
+  highTokens?: number
+  lowTokens?: number
+  highTurns?: number
+  lowTurns?: number
+  keepRecentFullTurns?: number
+  minSavedTokens?: number
+  missHitRatio?: number
+  maxSpillToolResultChars?: number
+}
+export interface ContextBudgetStatus {
+  botId: string; sessionId: string; configuredMode: 'off' | 'shadow' | 'active'; mode: 'off' | 'shadow' | 'active'
+  totalTokens: number
+  buckets: { cards: number; taskState: number; recentFull: number; recentQa: number; folded: number }
+  breakdown: { system: number; reasoning: number; toolCall: number; toolResult: number; user: number; assistantText: number; other: number }
+  turns: { totalClosed: number; unfoldedClosed: number; foldedClosed: number; eligibleForFold: number; keepRecentFullTurns: number }
+  cacheMetrics: { recentCacheReadTokens: number; recentInputTokens: number; cacheHitRatio: number | null; avgStepsPerTurn: number }
+  economics: { triggered: boolean; overTokenWatermark: boolean; overTurnWatermark: boolean; plannedFoldCount: number; plannedSavedTokens: number; projectedTokens: number; oneTimeReprefillTokens: number; estimatedPaybackTurns: number | null; minSavedTokens: number; meetsMinSavings: boolean }
+  dreamedBeforeSeq: number; taskState: Record<string, unknown> | null; lastReport: Record<string, unknown> | null
+}
+export interface Config { /** Task-scoped native Workers; default true. False keeps foreground-only turns. */ workers?: boolean; compactMaxBytes?: number; contextBudget?: ContextBudgetConfig }
 export declare const Config: z<Config>
 export type WorkerAction = 'worker_spawn' | 'worker_wait' | 'worker_message' | 'worker_stop'
 export interface WorkerRequest { bot?: string; task_id?: string; text?: string; worker_id?: string }
@@ -151,6 +172,8 @@ export declare class MBotRuntime extends Service {
   selectMainModel(botId: string, selection: import('@deepseek-ai/dsh-agent').ModelSelection, expectedVersion: string, options?: { signal?: AbortSignal; verify?: () => void }): Promise<import('./management.js').MainModelConfiguration | null>
   /** Read-only overview of all registered Bots (queues, knowledge version, budgets, faults, repair state). */
   overview(): Promise<{ schemaVersion: 1; revision: number; selectedBotId: string | null; bots: Record<string, unknown>[]; retiredBots: import('./instances.js').RetiredBot[] }>
+  /** Read-only 5-bucket surface budget & cache-economics probe for an attached owner-private main Session. */
+  contextBudgetStatus(agent: Agent, options?: { config?: ContextBudgetConfig }): Promise<ContextBudgetStatus>
   /** Flushed native context sealed by reachable Git audit; null before the first audited snapshot. */
   checkpoint(agent: Agent): Promise<ContextCheckpoint | null>
   status(agent: Agent): Promise<RuntimeStatus>

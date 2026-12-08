@@ -210,6 +210,21 @@ export function lintWorkspace(workspace, config) {
     if (charErr) recordFailure(charErr)
   }
 
+  for (const cardFile of ['WORLD.md', 'RELATIONS.md', 'EVENTS.md']) {
+    const candidates = [cardFile, ...listRoleSubfiles(workspace, cardFile)]
+    for (const rel of candidates) {
+      if (rel === cardFile) {
+        try { lstatSync(join(workspace, rel)) } catch { continue }
+      }
+      try { safeRepoPathSync(workspace, rel) }
+      catch (error) { recordFailure(`mbot: ${error.message}`); continue }
+      const lineErr = checkBudget(workspace, rel, config.MBOT_MEMORY_MAX_LINES, 'lines')
+      if (lineErr) recordFailure(lineErr)
+      const charErr = checkBudget(workspace, rel, config.MBOT_SOUL_MAX_CHARS, 'characters')
+      if (charErr) recordFailure(charErr)
+    }
+  }
+
   for (const rel of collectMarkdownFiles(join(workspace, 'wiki'), 'wiki')) {
     try { safeRepoPathSync(workspace, rel) }
     catch (error) { recordFailure(`mbot: ${error.message}`); continue }

@@ -27,11 +27,25 @@ import { runDomainDream, recoverDomainDream } from './domain-dream.js'
 import { runDomainCompact, recoverDomainCompact } from './domain-compact.js'
 import { botSessionIds, conversationForSession } from './conversations.js'
 import { selectMainModel } from './configuration.js'
+import { normalizeContextBudgetConfig, planSurfaceBudget } from '../core/conversation/surface-budget.js'
+import { readDreamConsumedBeforeSeq, readTaskState } from '../core/conversation/task-state.js'
 
 export const name = 'mbot-runtime'
 export const inject = ['mbot', 'agents', 'sessions', 'sessionQuery', 'tools', 'systemPrompt', 'subprocess', 'llm']
+const ContextBudgetConfig = z.object({
+  mode: z.union(['off', 'shadow', 'active']).default('off').description('Budgeted main Session surface mode: off, shadow (measure only), or active.'),
+  highTokens: z.number().step(1).min(100).max(4000000).default(120000).description('High surface token watermark to trigger batch folding.'),
+  lowTokens: z.number().step(1).min(50).max(4000000).default(80000).description('Target low surface token watermark after batch folding.'),
+  highTurns: z.number().step(1).min(1).max(10000).default(36).description('High unfolded closed-turn watermark to trigger batch folding.'),
+  lowTurns: z.number().step(1).min(0).max(10000).default(20).description('Target low unfolded closed-turn watermark after batch folding.'),
+  keepRecentFullTurns: z.number().step(1).min(0).max(100).default(2).description('Number of recent closed turns kept full without folding.'),
+  minSavedTokens: z.number().step(1).min(0).max(4000000).default(4000).description('Minimum tokens saved required to apply a batch fold.'),
+  missHitRatio: z.number().step(1).min(1).max(1000).default(50).description('Cache miss/hit cost ratio for payback estimation.'),
+  maxSpillToolResultChars: z.number().step(1).min(0).max(4000000).default(0).description('Optional cross-turn threshold to spill oversized historical tool results to private artifacts (0 disables).'),
+})
 export const Config = z.object({ workers: z.boolean().default(true).description('Allow Chief Sessions to delegate task data operations to fresh Workers.'),
-  compactMaxBytes: z.number().step(1).min(4096).max(4194304).default(262144).description('Maximum UTF-8 source bytes in a managed compaction request.') })
+  compactMaxBytes: z.number().step(1).min(4096).max(4194304).default(262144).description('Maximum UTF-8 source bytes in a managed compaction request.'),
+  contextBudget: ContextBudgetConfig.default(undefined).description('Optional opt-in budgeted surface policy for owner-private main Sessions.') })
 export { runtimeRecordType }
 
 /** Agent-scoped transaction owner. Native DSH remains the conversation driver. */
@@ -42,9 +56,11 @@ export class MBotRuntime extends Service {
   constructor(ctx, config = {}) {
     super(ctx, 'mbotRuntime')
     this.configSources = Object.freeze({ workers: config.workers === undefined ? 'default' : 'cordis',
-      compactMaxBytes: config.compactMaxBytes === undefined ? 'default' : 'cordis' })
+      compactMaxBytes: config.compactMaxBytes === undefined ? 'default' : 'cordis',
+      contextBudget: config.contextBudget === undefined ? 'default' : 'cordis' })
     this.workersEnabled = config.workers !== false
     this.compactMaxBytes = config.compactMaxBytes ?? 262144
+    this.contextBudget = normalizeContextBudgetConfig(config.contextBudget)
     this.states = new Map()
     this.foreground = new Set(foregroundTools)
     this.foregroundOwners = new Map()
@@ -373,6 +389,40 @@ export class MBotRuntime extends Service {
       selectedBotId: registry.selectedBotId,
       bots,
       retiredBots: registry.retiredBots,
+    }
+  }
+
+  /** Read-only 5-bucket surface budget & cache-economics probe (never mutates Session). */
+  async contextBudgetStatus(agent, options = {}) {
+    const state = this.states.get(agent)
+    if (!state || state.worker || state.domainScope) throw new Error('Context budget status is only available on an attached owner-private main Session')
+    const bot = this.ctx.mbot.bot({ botId: state.botId })
+    const workspace = bot?.workspacePath ?? ''
+    const surface = await this.ctx.sessionQuery.readSurface(agent.id)
+    const log = await this.ctx.sessionQuery.readSession(agent.id)
+    const taskState = workspace ? readTaskState(workspace) : null
+    const dreamedBeforeSeq = workspace ? readDreamConsumedBeforeSeq(workspace, log.events) : -1
+    const meter = this.ctx.get('tokenMeter')
+    const estimateMessage = meter && typeof meter.estimateMessage === 'function' ? msg => meter.estimateMessage(msg) : undefined
+    const config = options.config ? normalizeContextBudgetConfig({ ...this.contextBudget, ...options.config }) : this.contextBudget
+    const plan = planSurfaceBudget({
+      surfaceEvents: surface.events,
+      rawEvents: log.events,
+      currentTurn: state.current && !state.current.ended ? state.current.turn : null,
+      config: { ...config, mode: config.mode === 'off' ? 'shadow' : config.mode },
+      openTurns: taskState?.openTurns ?? [],
+      dreamedBeforeSeq,
+      estimateMessage,
+    })
+    return {
+      botId: state.botId,
+      sessionId: agent.id,
+      configuredMode: this.contextBudget.mode,
+      ...plan.analysis,
+      economics: plan.economics,
+      dreamedBeforeSeq,
+      taskState,
+      lastReport: state.lastBudgetReport ?? null,
     }
   }
 

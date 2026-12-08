@@ -158,7 +158,7 @@ Markdown 固定中文标题依赖、MEMORY/BOARD 硬预算和配置分散需逐�
 
 2026-12-08 实际运行实测（[Issue #3](https://github.com/UrsoCN/dsh-mbot/issues/3)）表明：仅依赖 DSH `dsh-compaction-basic` 的被动 0.8×窗口阈值时，主 Session 在 20 轮即可膨胀至 256k–473k tokens，其中历史 `assistant reasoning`（51.7%，由 `dsh-llm-deepseek` 按 `surface` 上行重放）与工具 IO（43.9%）合计占约 95.6%，而 `SOUL`/`AGENTS`/`MEMORY` 等设定卡片合计不足 0.3%，导致成本上升与模型注意力偏离人格与长期目标。
 
-规划在 MBot 层（复用 DSH 原生 `surfaceOp: { op: 'replace', startSeq, endSeq }`，不改写原始 append-only 日志或 LLM 中间件，保留 `dsh-compaction-basic` 兜底）引入 **opt-in 预算化 surface 构造**，详细设计见 [预算化主 Session 上下文](docs/context-budgeting.md)：
+开发分支已在 MBot 层（复用 DSH 原生 `surfaceOp: { op: 'replace', startSeq, endSeq }`，不改写原始 append-only 日志或 LLM 中间件，保留 `dsh-compaction-basic` 兜底）交付 **opt-in 预算化 surface 构造**（默认 `mode: 'off'`，支持 `off` / `shadow` / `active`），详细契约见 [预算化主 Session 上下文](docs/context-budgeting.md)：
 
 1. **五桶软预算与可观测性**：按 `cards` / `task-state` / `recent-full` / `recent-qa` / `folded` 分解 surface tokens 并记录折叠前后 `cache_read` 命中率，先有读数再演进默认策略。
 2. **稳定卡片层 + 独立工作集任务状态卡**：将常驻注意力锚定在 prefix-stable 的卡片层（角色卡、协议、记忆、活跃看板摘要及后续可选世界观/关系/事件卡，仅在 turn 边界且 `knowledge.version` 变化时刷新）；用回合末薄 `task-state` 卡（目标、改动文件、已定决策及依据、未决问题、最近错误、证据 `seq`/路径）承接工作集，与长期 `Dreaming` 分离。

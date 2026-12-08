@@ -89,6 +89,11 @@ export function apply(ctx) {
               lines.push(`    Queued: ${item.queued.nextTurn} next-turn, ${item.queued.nextStep} next-step · Failures: ${item.failures}${item.paused ? ` · PAUSED: ${item.paused}` : ''}`)
               lines.push(`    Knowledge: ${item.knowledgeVersion ? item.knowledgeVersion.slice(0, 12) : 'n/a'} · HEAD: ${item.head ? item.head.slice(0, 12) : 'n/a'}${item.maintenancePhase ? ` · Maintenance: ${item.maintenancePhase}` : ''}`)
               lines.push(`    Board: todo=${item.board.todo} doing=${item.board.doing} blocked=${item.board.blocked} done=${item.board.done} · Memory: ${item.memory.lines}/${item.budgets?.memoryLines.limit ?? '?'} lines, ${item.memory.chars}/${item.budgets?.memoryChars.limit ?? '?'} chars`)
+              if (item.contextBudget) {
+                const cb = item.contextBudget
+                const hit = cb.cacheMetrics?.cacheHitRatio == null ? 'n/a' : `${Math.round(cb.cacheMetrics.cacheHitRatio * 100)}%`
+                lines.push(`    Surface (${cb.configuredMode}): ~${cb.totalTokens} tok [cards=${cb.buckets.cards} task=${cb.buckets.taskState} full=${cb.buckets.recentFull} qa=${cb.buckets.recentQa} folded=${cb.buckets.folded}] · cache=${hit}`)
+              }
               if (item.hasTurnJournal || item.needsRepair) lines.push(`    Attention: ${item.hasTurnJournal ? 'pending turn journal (run /mbot recover)' : 'needs repair/resume'}`)
             }
             return { kind: 'success', text: await redact(lines.join('\n') + '\n') }

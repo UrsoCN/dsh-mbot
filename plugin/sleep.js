@@ -375,6 +375,7 @@ export async function effectiveBotConfig(runtime, bot) {
   const runtimeConfig = {
     workers: { value: runtime.workersEnabled, source: runtime.configSources.workers },
     compactMaxBytes: { value: runtime.compactMaxBytes, source: runtime.configSources.compactMaxBytes },
+    ...(runtime.contextBudget ? { contextBudget: { value: runtime.contextBudget, source: runtime.configSources.contextBudget ?? 'default' } } : {}),
   }
   const credentialRefs = [
     { name: 'DEEPSEEK_API_KEY', present: Boolean(process.env.DEEPSEEK_API_KEY), source: process.env.DEEPSEEK_API_KEY ? 'env' : 'unset', masked: process.env.DEEPSEEK_API_KEY ? '[REDACTED]' : null },
@@ -420,8 +421,9 @@ export async function botOverview(runtime, bot) {
     try { config = await effectiveBotConfig(runtime, bot) }
     catch (error) { configError = error?.message ?? String(error) }
   }
-  const stateObj = [...runtime.states.values()].find(s => s.botId === bot.botId && !s.worker)
+  const stateObj = [...runtime.states.values()].find(s => s.botId === bot.botId && !s.worker && !s.domainScope)
   const runtimeStatus = stateObj ? await runtime.status(stateObj.agent).catch(() => null) : null
+  const contextBudget = stateObj ? await runtime.contextBudgetStatus(stateObj.agent).catch(() => stateObj.lastBudgetReport ?? null) : null
   const sleeping = runtime.coordinator.isSleeping(bot.botId) || (maintenance?.kind === 'sleep' && maintenance.phase === 'sleeping')
   const budgets = config ? {
     memoryLines: { used: memory.lines, limit: config.workspace.MBOT_MEMORY_MAX_LINES.value },
@@ -450,6 +452,7 @@ export async function botOverview(runtime, bot) {
     board,
     memory,
     budgets,
+    ...(contextBudget ? { contextBudget } : {}),
     effectiveConfig: config,
     ...(configError ? { configError } : {}),
   }

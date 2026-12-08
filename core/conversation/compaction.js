@@ -80,7 +80,15 @@ export function summarySources(events, shadowedSeqs, trusted, knowledgeVersion, 
     if (depth > 32 || visiting.has(seq) || refs.size > 10000) throw new Error('Invalid or excessive compaction ancestry')
     const event = ref(seq), message = eventMessage(event)
     if (['system/message', 'developer/message'].includes(event.type) || !message) return
-    if (event.type === 'user/message' && message.source?.kind === 'runtime-context') return
+    if (event.type === 'user/message' && message.source?.kind === 'runtime-context') {
+      if ((message.source.form === 'mbot-folded-turn' || message.source.form === 'mbot-dream-folded')
+        && Array.isArray(event.sourceEventSeqs)) {
+        visiting.add(seq)
+        for (const sourceSeq of event.sourceEventSeqs) walk(sourceSeq, depth + 1)
+        visiting.delete(seq)
+      }
+      return
+    }
     // A standalone replacement is authorized by its own verified Git proof.
     // Later retirement markers still require an audited business turn.
     const direct = event.type === 'user/message' && message.source?.kind === 'compact-checkpoint'

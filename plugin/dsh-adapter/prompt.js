@@ -4,6 +4,9 @@ import { isDeepStrictEqual } from 'node:util'
 import { createSystemMessage, createUserMessage, isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import { deriveEventMessage } from '@deepseek-ai/dsh-session'
 import { planContextReplacements } from '../../core/conversation/reconcile.js'
+import { planSurfaceBudget } from '../../core/conversation/surface-budget.js'
+import { readDreamConsumedBeforeSeq, readTaskState, spillToolArtifact } from '../../core/conversation/task-state.js'
+import { captureSecrets } from '../../core/transaction/render.js'
 import { conversationSections as botSections, turnContext, domainSections } from '../../core/conversation/context.js'
 export { conversationSections as botSections, turnContext, domainSections } from '../../core/conversation/context.js'
 import { validateDomainMessage } from '../../core/conversation/message.js'
@@ -112,8 +115,8 @@ export function validateDomainRequest(options, state, turnText) {
   }
 }
 
-/** Retire model-visible owned snapshots using logged surface operations only. */
-export async function reconcileContext(ctx, agent, assembly, record, signal, { deferSystem = false } = {}) {
+/** Retire model-visible owned snapshots (and optional budgeted surface folds) using logged surface operations only. */
+export async function reconcileContext(ctx, agent, assembly, record, signal, { deferSystem = false, budgetConfig = null, workspace = '', onBudgetReport } = {}) {
   const { renderPrompt } = await import('@deepseek-ai/dsh-system-prompt')
   const rendered = renderPrompt(assembly)
   const expected = botSections(record.lease.snapshot, { worker: record.worker === true })
@@ -123,6 +126,16 @@ export async function reconcileContext(ctx, agent, assembly, record, signal, { d
       throw new Error('MBot context was replaced or suppressed by another prompt provider')
     }
   }
+  const canBudget = Boolean(
+    deferSystem
+    && record.step === 1
+    && !record.worker
+    && !record.lease.snapshot.conversation
+    && budgetConfig
+    && budgetConfig.mode !== 'off',
+  )
+  const meter = ctx.get('tokenMeter')
+  const estimateMessage = meter && typeof meter.estimateMessage === 'function' ? msg => meter.estimateMessage(msg) : undefined
   for (;;) {
     signal.throwIfAborted()
     const surface = await ctx.sessionQuery.readSurface(agent.id)
@@ -130,13 +143,49 @@ export async function reconcileContext(ctx, agent, assembly, record, signal, { d
     if ((surface.capturedThroughSeq ?? -1) !== agent.session.seq - 1) continue
     const replacements = planContextReplacements({ events: surface.events, rendered, snapshot: record.lease.snapshot,
       turnText: turnContext(record) })
+    let budgetReplacements = []
+    if (canBudget) {
+      const log = await ctx.sessionQuery.readSession(agent.id)
+      if ((surface.capturedThroughSeq ?? -1) !== agent.session.seq - 1) continue
+      const taskState = workspace ? readTaskState(workspace) : null
+      const dreamedBeforeSeq = workspace ? readDreamConsumedBeforeSeq(workspace, log.events) : -1
+      const secrets = workspace ? captureSecrets(workspace, process.env) : []
+      const plan = planSurfaceBudget({
+        surfaceEvents: surface.events,
+        rawEvents: log.events,
+        currentTurn: record.turn,
+        config: budgetConfig,
+        openTurns: taskState?.openTurns ?? [],
+        dreamedBeforeSeq,
+        estimateMessage,
+        spillToolResult: workspace
+          ? ({ turn, seq, text }) => spillToolArtifact(workspace, { runId: record.lease.identity.runId, turn, seq, text, secrets })
+          : undefined,
+      })
+      onBudgetReport?.({
+        recordedAt: new Date().toISOString(),
+        turn: record.turn,
+        ...plan.analysis,
+        economics: plan.economics,
+        applied: plan.applied,
+        foldedTurns: plan.applied ? plan.replacements.map(item => item.turn) : [],
+      })
+      budgetReplacements = plan.replacements
+    }
     // pre-step runs before the native step/start bracket. System events require
     // an open step even when they replace older nodes; commit them at agent/request.
     const updates = replacements.filter(item => !deferSystem || item.type !== 'system/message').map(item => [item.type, item.type === 'system/message'
       ? { turn: record.turn, step: record.step, message: createSystemMessage(item.text) }
       : createUserMessage({ content: [{ type: 'text', text: item.text }], source: item.source }),
     { surfaceOp: { op: 'replace', startSeq: item.seq, endSeq: item.seq }, sourceEventSeqs: [item.seq] }])
+    for (const item of budgetReplacements) {
+      updates.push([
+        'user/message',
+        createUserMessage({ content: [{ type: 'text', text: item.text }], source: item.source }),
+        { surfaceOp: { op: 'replace', startSeq: item.startSeq, endSeq: item.endSeq }, sourceEventSeqs: item.sourceEventSeqs },
+      ])
+    }
     if (updates.length) agent.session.append(updates)
-    return replacements.length > 0
+    return replacements.length > 0 || budgetReplacements.length > 0
   }
 }

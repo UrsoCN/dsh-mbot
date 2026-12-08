@@ -12,15 +12,24 @@ const gitHash = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u
 
 export { knowledgeFiles } from '../core/conversation/knowledge.js'
 import { knowledgeFiles } from '../core/conversation/knowledge.js'
+import { optionalCardCandidates } from '../core/conversation/cards.js'
 
 export function validateKnowledge(knowledge, role) {
   if (knowledge?.schemaVersion === 2) return validateDomainKnowledge(knowledge, role)
   const paths = knowledgeFiles(role)
+  const optionalOrder = optionalCardCandidates(role).map(card => card.path)
   if (knowledge?.schemaVersion !== 1 || knowledge.role !== role || !Array.isArray(knowledge.documents)
-    || knowledge.documents.length !== paths.length || !hash.test(knowledge.version ?? '')
-    || knowledge.documents.some((document, index) => document.path !== paths[index]
+    || knowledge.documents.length < paths.length || knowledge.documents.length > paths.length + optionalOrder.length
+    || !hash.test(knowledge.version ?? '')
+    || knowledge.documents.some((document, index) => (index < paths.length && document.path !== paths[index])
       || !gitHash.test(document.blob ?? '') || !hash.test(document.contentHash ?? ''))
     || knowledge.version !== contextHash({ role, documents: knowledge.documents })) throw new Error('Invalid context knowledge identity')
+  let lastOptional = -1
+  for (let index = paths.length; index < knowledge.documents.length; index++) {
+    const pos = optionalOrder.indexOf(knowledge.documents[index].path)
+    if (pos <= lastOptional) throw new Error('Invalid context knowledge identity')
+    lastOptional = pos
+  }
   return knowledge
 }
 
