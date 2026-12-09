@@ -28,7 +28,8 @@ export interface ContextBudgetStatus {
   breakdown: { system: number; reasoning: number; toolCall: number; toolResult: number; user: number; assistantText: number; other: number }
   turns: { totalClosed: number; unfoldedClosed: number; foldedClosed: number; eligibleForFold: number; eligibleForRollup: number; keepRecentFullTurns: number }
   cacheMetrics: { recentCacheReadTokens: number; recentCacheWriteTokens: number; recentInputTokens: number; cacheHitRatio: number | null; avgStepsPerTurn: number }
-  economics: { triggered: boolean; overTokenWatermark: boolean; overTurnWatermark: boolean; plannedFoldCount: number; plannedSavedTokens: number; projectedTokens: number; oneTimeReprefillTokens: number; estimatedPaybackTurns: number | null; minSavedTokens: number; meetsMinSavings: boolean }
+  protection: { protectedTokens: number; turns: { turn: number; reason: 'notClosed' | 'recent' | 'pinned' | 'interleaved' | 'noAssistantTool' | 'toolPairing'; tokens: number }[] }
+  economics: { triggered: boolean; overTokenWatermark: boolean; overTurnWatermark: boolean; plannedFoldCount: number; plannedSavedTokens: number; projectedTokens: number; oneTimeReprefillTokens: number; estimatedPaybackTurns: number | null; minSavedTokens: number; meetsMinSavings: boolean; lowWatermarkReached: boolean; remainingExcessTokens: number; floorLimited: boolean; status: 'under-watermark' | 'no-eligible-savings' | 'insufficient-savings' | 'planned' }
   dreamConsumedTurns: number[]; dreamedBeforeSeq: number; taskState: Record<string, unknown> | null; lastReport: Record<string, unknown> | null
 }
 export interface Config { /** Task-scoped native Workers; default true. False keeps foreground-only turns. */ workers?: boolean; compactMaxBytes?: number; contextBudget?: ContextBudgetConfig }

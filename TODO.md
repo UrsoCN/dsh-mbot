@@ -2,7 +2,7 @@
 
 以 `0.2.0-rc.1` 为当前基线（2026-11-28）。本文件只保留未完成的执行事项；架构、路线依赖和远期大纲以 [DESIGN](DESIGN.md) 为准，已交付事项见 [RELEASE_NOTE](RELEASE_NOTE.md)。R1–R4 及 R5 首批热点优化已移出待办。
 
-开发阶段暂无用户，2026-12-03 起不再安排旧版格式迁移、冻结 reader 和跨 ABI 升级的兼容收尾；后续契约按当前开发范围演进。核心调用链合流及已知 SDK 缺陷见 [架构](DESIGN.md#核心架构重构)，现存事务与恢复证据继续保留。
+2026-12-03 起不再安排旧版格式迁移、冻结 reader 和跨 ABI 升级的兼容收尾；后续契约按当前开发范围演进。核心调用链合流及已知 SDK 缺陷见 [架构](DESIGN.md#核心架构重构)，现存事务与恢复证据继续保留。
 
 ## R5：持续运行与性能 -- 等待稳定发布后考虑集中测试验证
 
@@ -14,7 +14,7 @@
 
 ## 上下文预算化与卡片化（主 Session，见 [Issue #3](https://github.com/UrsoCN/dsh-mbot/issues/3)）
 
-- [ ] 在真实隔离 Bot 主 Session 上先开启 `contextBudget.mode: 'shadow'` 持续观察 N 轮，采集 `/mbot overview` 与 `contextBudgetStatus` 的五桶 token、`cacheHitRatio`、`plannedSavedTokens` 与 `estimatedPaybackTurns` 基线，再切换 `active` 校准真实水位阈值（`highTokens`/`lowTokens`/`highTurns`/`lowTurns`）并评估是否设为默认策略；同时按需评估 `dsh-experimental-session-search` 检索质量与原生 `seq` 可信度（当前默认以折叠注记中的精确 `seq` 配合 `session_event_read` 兜底），见 [预算化主 Session 上下文](docs/context-budgeting.md)。
+- [ ] 在 Issue #3 已回报的 u/源 shadow 基线上，继续验证修复后的提醒目标、最终答复决策和 seq 追问质量；采集五桶 token、`cacheHitRatio`、`plannedSavedTokens`、`estimatedPaybackTurns`、`floorLimited` 及受保护回合原因，再切换 `active` 校准水位并评估默认策略/每 Bot 独立策略。按需评估 `dsh-experimental-session-search` 检索质量与原生 `seq` 可信度（当前以精确 `seq` 配合 `session_event_read` 兜底），见 [预算化主 Session 上下文](docs/context-budgeting.md)。
 
 ## P1：对话域、消息与写者扩展
 

@@ -29,6 +29,7 @@ import { guardParent, snapshotIgnoredFiles, runGuard, recordViolation } from '..
 import { captureSecrets, scrubText, scrubValue, renderAudit, parseRawEvents } from '../core/transaction/render.js'
 import { extractCredentialYamlSecrets, redact } from '../core/workspace/redact.js'
 import { runHeadless } from '../core/headless/run.js'
+import { extractDecisionEntries } from '../core/conversation/decisions.js'
 import { analyzeSurfaceBudget, planSurfaceBudget, extractDecisions, isFoldedTurnEvent, isRollupEvent } from '../core/conversation/surface-budget.js'
 import { extractTaskStateUpdate, formatTailWorkingContext, readDreamConsumedBeforeSeq, readDreamConsumedTurns, readTaskState, spillToolArtifact, writeTaskState } from '../core/conversation/task-state.js'
 import { summarySources } from '../core/conversation/compaction.js'
@@ -1615,7 +1616,7 @@ test('context budget analyzer, shadow/active watermark batch folding, decision/u
           source: { kind: 'model' },
           content: [
             { type: 'reasoning', text: `二次思考 #${turn}` },
-            { type: 'text', text: `Finished task #${turn} cleanly.` },
+            { type: 'text', text: `Finished task #${turn} cleanly.\n决定：采用高低水位批量折叠而非每轮裁剪，原因：保护前缀 KV 缓存命中率。` },
           ],
         },
       },
@@ -1703,6 +1704,100 @@ test('context budget analyzer, shadow/active watermark batch folding, decision/u
   assert.ok(replay.analysis.buckets.folded > 0)
   assert.ok(replay.analysis.totalTokens < shadow.analysis.totalTokens)
   assert.ok(extractDecisions(surfaceEvents.filter(e => e.type === 'assistant/message')).includes('采用高低水位批量折叠'))
+})
+
+test('Issue #3 task/fold decisions share complete final-text conclusions and reject reminder/reasoning noise', async t => {
+  const assistant = (seq, text, reasoning = '', calls = []) => ({ seq, type: 'assistant/message',
+    data: { message: { content: [{ type: 'reasoning', text: reasoning }, { type: 'text', text }, ...calls] } } })
+  const drafts = 'DECISION: Keep the unverified draft.\nWait — is the session managed? Actually, maybe use a transient unit.\nThe turn may have been aborted because...'
+  const final = 'Keep the strict validator because the native seq is verified.\nDECISION: 改用已提交的 checkpoint，避免重复提交。\nDECISION: 保留原始 Session，避免丢失 Inbox。'
+  const events = [assistant(80, 'DECISION: Use a transient unit.', drafts,
+    [{ type: 'tool-call', id: 'c1', name: 'bash', arguments: '{}' }]), assistant(205, final, drafts)]
+  const entries = extractDecisionEntries(events)
+  assert.deepEqual(entries, ['改用已提交的 checkpoint，避免重复提交。 [seq 205]', '保留原始 Session，避免丢失 Inbox。 [seq 205]'])
+  const state = extractTaskStateUpdate({ turn: 32, requestMessages: [
+    { source: { kind: 'schedule' }, content: [{ type: 'text', text: '[SCHEDULE REMINDER BATCH]\nreminders_json: [{"title":"tick"}]' }] },
+    { source: { kind: 'runtime-context' }, content: [{ type: 'text', text: 'system details' }] },
+  ], events, previous: { schemaVersion: 1, goal: '[SCHEDULE REMINDER BATCH] reminders_json: []', decisions: [drafts] } })
+  assert.equal(state.goal, '')
+  assert.deepEqual(state.decisions, entries)
+  const { formatFoldedTurn } = await import('../core/conversation/surface-budget.js')
+  const fold = formatFoldedTurn({ turn: 32, spanEvents: events })
+  assert.ok(fold.includes(`decision: ${state.decisions.join(' | ')}`))
+  assert.ok(!fold.includes('transient unit') && !fold.includes('unverified draft'))
+  assert.ok(fold.includes(`assistant: ${final}`))
+
+  const rejects = ['Implemented.', 'Maybe keep it? No.', 'Wait — keep the old parser.', 'Hmm. Use fallback.',
+    'Actually, retain both.', 'DECISION: Use the parser...', 'DECISION: ' + 'long clause '.repeat(30) + '.',
+    '```text\nDECISION: Use the quoted draft.\n```', '> DECISION: Keep the quoted draft.', 'DECISION: Keep the']
+  for (const text of rejects) {
+    const only = [assistant(3, text, drafts)]
+    assert.deepEqual(extractDecisionEntries(only), [], text)
+    assert.match(formatFoldedTurn({ turn: 1, spanEvents: only }), /decision: \(none recorded\)/u)
+  }
+  assert.deepEqual(extractDecisionEntries([assistant(7, 'Use the strict parser. ' + 'Keep '.repeat(100) + 'the long explanation.')]), ['Use the strict parser. [seq 7]'])
+  assert.deepEqual(extractDecisionEntries([assistant(8, '改用严格校验器。保留原始日志。')]), ['改用严格校验器。 [seq 8]', '保留原始日志。 [seq 8]'])
+  assert.deepEqual(extractDecisionEntries([assistant(9, 'Keep the strict parser because the verified evidence is authoritative.')], 30), [])
+  assert.deepEqual(extractDecisionEntries([assistant(9, 'DECISION: Keep the strict parser. Updated two files.')]), ['Keep the strict parser. [seq 9]'])
+  const humanState = extractTaskStateUpdate({ previous: state, turn: 33, requestMessages: [
+    { source: { kind: 'user' }, content: [{ type: 'text', text: '修复 parser 并保持原 Session' }] },
+    { source: { kind: 'schedule' }, content: [{ type: 'text', text: 'reminders_json: []' }] },
+  ], events: [] })
+  assert.equal(humanState.goal, '修复 parser 并保持原 Session')
+  assert.equal(extractTaskStateUpdate({ previous: humanState, requestMessages: [], events: [] }).goal, humanState.goal)
+  assert.equal(extractTaskStateUpdate({ requestText: '<system-reminder>json</system-reminder>' }).goal, '')
+
+  const base = await mkdtemp('/tmp/mbot-task-quality.')
+  t.after(() => rm(base, { recursive: true, force: true }))
+  const env = { MBOT_STATE_DIR: join(base, 'state') }
+  const saved = writeTaskState(base, state, [], env)
+  const path = join(env.MBOT_STATE_DIR, 'working-set', workspaceKey(base), 'task-state.json')
+  await writeFile(path, JSON.stringify({ ...saved, extractionVersion: 1, goal: '[SCHEDULE REMINDER] json', decisions: [drafts] }))
+  const cleanRead = readTaskState(base, env)
+  assert.equal(cleanRead.goal, '')
+  assert.deepEqual(cleanRead.decisions, [])
+  assert.match(await readFile(path, 'utf8'), /unverified draft/u, 'read filtering never rewrites legacy state')
+})
+
+test('Issue #3 budget reports protected floors, pairing/interleaving blockers and no-op/min-savings plans', () => {
+  const rawEvents = [], surfaceEvents = []
+  const append = (type, data, visible = false) => {
+    const event = { seq: rawEvents.length, type, data }
+    rawEvents.push(event)
+    if (visible) surfaceEvents.push(event)
+  }
+  for (let turn = 1; turn <= 5; turn++) {
+    append('turn/start', { turn })
+    append('user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: `request ${turn}` }] }, true)
+    append('assistant/message', { turn, message: { content: [
+      { type: 'reasoning', text: 'thinking '.repeat(800) },
+      { type: 'tool-call', id: `call${turn}`, name: 'bash', arguments: '{}' },
+    ] } }, true)
+    if (turn === 3) append('user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: 'injected user intent' }] }, true)
+    if (turn !== 2) append('tool/result', { message: { toolCallId: `call${turn}`, content: [{ type: 'text', text: 'ok' }] } }, true)
+    append('assistant/message', { turn, message: { content: [{ type: 'text', text: 'DECISION: Keep the verified native record.' }] } }, true)
+    append('turn/end', { turn })
+  }
+  const config = { mode: 'active', highTokens: 500, lowTokens: 100, keepRecentFullTurns: 1, minSavedTokens: 1 }
+  const plan = planSurfaceBudget({ surfaceEvents, rawEvents, config, openTurns: [4] })
+  assert.deepEqual(plan.replacements.map(item => item.turn), [1])
+  assert.deepEqual(plan.analysis.protection.turns.map(item => [item.turn, item.reason]), [[2, 'toolPairing'], [3, 'interleaved'], [4, 'pinned'], [5, 'recent']])
+  assert.ok(plan.analysis.protection.protectedTokens > config.lowTokens)
+  assert.equal(plan.economics.floorLimited, true)
+  assert.equal(plan.economics.lowWatermarkReached, false)
+  assert.equal(plan.economics.remainingExcessTokens, plan.economics.projectedTokens - config.lowTokens)
+  const rep = plan.replacements[0]
+  const folded = { seq: rawEvents.length, type: 'user/message', sourceEventSeqs: rep.sourceEventSeqs,
+    data: { source: rep.source, content: [{ type: 'text', text: rep.text }] } }
+  const surface = [...surfaceEvents]
+  surface.splice(rep.startIdx, rep.endIdx - rep.startIdx + 1, folded)
+  const replay = planSurfaceBudget({ surfaceEvents: surface, rawEvents: [...rawEvents, folded], config, openTurns: [4] })
+  assert.equal(replay.economics.status, 'no-eligible-savings')
+  assert.deepEqual(replay.replacements, [], 'a protected floor must not cause repeated ineffective replacements')
+  const gated = planSurfaceBudget({ surfaceEvents, rawEvents, config: { ...config, minSavedTokens: 1000000 }, openTurns: [4] })
+  assert.equal(gated.economics.status, 'insufficient-savings')
+  assert.deepEqual(gated.replacements, [])
+  assert.equal(planSurfaceBudget({ surfaceEvents, rawEvents, config: { ...config, highTokens: 1000000 } }).economics.status, 'under-watermark')
 })
 
 test('working-set task-state, spilled tool artifacts, Dream cursor alignment, and declarative optional cards', async t => {
@@ -1809,7 +1904,7 @@ test('working-set task-state, spilled tool artifacts, Dream cursor alignment, an
   assert.equal(consumedSeq, 5)
 })
 
-test('context budget fixes: assistant/message usage, keepRecentFullTurns=0, reasoning-only compaction decisions, and 500-turn high-age rollup', () => {
+test('context budget fixes: assistant/message usage, keepRecentFullTurns=0, reasoning exclusion from decisions/compaction, and 500-turn high-age rollup', () => {
   // 1. Real SDK assistant/message.data.usage (with zero step/end events) + keepRecentFullTurns: 0 never throws.
   const raw = [
     { seq: 0, type: 'system/message', data: { message: { role: 'system', content: [{ type: 'text', text: 'cards' }] } } },
@@ -1847,9 +1942,9 @@ test('context budget fixes: assistant/message usage, keepRecentFullTurns=0, reas
   assert.equal(planZero.analysis.cacheMetrics.cacheHitRatio, 0.9)
   assert.equal(planZero.applied, true)
   assert.equal(planZero.replacements.length, 1)
-  assert.match(planZero.replacements[0].text, /decision: .*选择方案 A 而非方案 B.*\[seq 3\]/u)
+  assert.match(planZero.replacements[0].text, /decision: \(none recorded\)/u)
 
-  // 2. Subsequent compaction over a folded node preserves reasoning-only decision rationale as provenance-backed source.
+  // 2. Subsequent compaction expands raw text without reintroducing reasoning as decisions.
   const foldedEvent = {
     seq: 5,
     type: 'user/message',
@@ -1859,8 +1954,8 @@ test('context budget fixes: assistant/message usage, keepRecentFullTurns=0, reas
   const fullEvents = [...raw, foldedEvent]
   const extracted = summarySources(fullEvents, [raw[2].seq, foldedEvent.seq], new Map(), 'k'.repeat(64))
   assert.ok(extracted.sources.some(s => s.text === 'Implemented.' && s.sourceEventSeqs[0] === 3))
-  assert.ok(extracted.sources.some(s => s.text.includes('选择方案 A 而非方案 B') && s.sourceEventSeqs[0] === 3),
-    'compaction expansion must preserve reasoning-only decision rationale with exact raw assistant seq')
+  assert.ok(!extracted.sources.some(s => s.text.includes('选择方案 A 而非方案 B')),
+    'compaction must not promote reasoning-only decisions into model reports')
 
   // 3. 500 already-folded turns (~160k+ tokens) trigger Stage 2 high-age rollup and reduce below lowTokens.
   const hugeRaw = [{ seq: 0, type: 'system/message', data: { message: { role: 'system', content: [{ type: 'text', text: 'cards' }] } } }]
@@ -1937,7 +2032,7 @@ test('context budget repeated rollups bound 200 growing turns and preserve range
     const user = append('user/message', { id: `u-${turn}`, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: `Question ${turn}` }] }, { surfaceOp: 'append' })
     const assistant = append('assistant/message', { turn, message: { role: 'assistant', content: [
       { type: 'reasoning', text: `Decision: Decision ${turn}: ${'evidence '.repeat(25)}` },
-      { type: 'text', text: 'output '.repeat(100) },
+      { type: 'text', text: `DECISION: Decision ${turn}: Keep verified evidence.\n${'output '.repeat(100)}` },
     ] } }, { surfaceOp: 'append' })
     assistants.set(turn, assistant)
     users.set(turn, user)
@@ -1945,7 +2040,7 @@ test('context budget repeated rollups bound 200 growing turns and preserve range
     // Seed the same thin nodes produced by stage 1; stage 2 must repeatedly
     // include its own previous replacements as more completed turns arrive.
     const folded = append('user/message', { role: 'user', source: { kind: 'runtime-context', form: 'mbot-folded-turn', turn, seqRange: [assistant.seq, assistant.seq] }, content: [{ type: 'text', text:
-      `decision: Decision ${turn}: ${'evidence '.repeat(25)} [seq ${assistant.seq}]\ntools: bash(command-${turn}):ok\nassistant: ${'output '.repeat(100)}`,
+      `decision: Decision ${turn}: ${'evidence '.repeat(25)} [seq ${assistant.seq}] | Wait — legacy-process guess\ntools: bash(command-${turn}):ok\nassistant: ${'output '.repeat(100)}`,
     }] }, { surfaceOp: { op: 'replace', startSeq: assistant.seq, endSeq: assistant.seq }, sourceEventSeqs: [assistant.seq] })
     surfaceEvents.push(user, folded)
     const plan = planSurfaceBudget({ surfaceEvents, rawEvents, currentTurn: turn + 1, config })
@@ -1958,6 +2053,7 @@ test('context budget repeated rollups bound 200 growing turns and preserve range
         repeatedRollups++
         assert.match(rep.text, /decisions: Decision 1:/u, 'plural decisions from the oldest rollup survive repeated merging')
       }
+      assert.ok(!rep.text.includes('legacy-process'), 'new rollups regenerate decisions from raw final replies')
       const replacement = append('user/message', { role: 'user', source: rep.source, content: [{ type: 'text', text: rep.text }] }, {
         surfaceOp: { op: 'replace', startSeq: rep.startSeq, endSeq: rep.endSeq }, sourceEventSeqs: rep.sourceEventSeqs,
       })
@@ -1978,7 +2074,7 @@ test('context budget repeated rollups bound 200 growing turns and preserve range
   const expanded = summarySources(rawEvents, [rollup.seq], new Map(), 'knowledge-v1')
   for (let turn = 1; turn <= lastTurn; turn++) {
     assert.ok(expanded.sources.some(item => item.sourceEventSeqs.includes(users.get(turn).seq)), `user ${turn} remains recoverable`)
-    assert.ok(expanded.sources.some(item => item.sourceEventSeqs.includes(assistants.get(turn).seq) && item.text.includes(`Decision ${turn}:`)), `reasoning decision ${turn} remains attributable`)
+    assert.ok(expanded.sources.some(item => item.sourceEventSeqs.includes(assistants.get(turn).seq) && item.text.includes(`Decision ${turn}:`)), `final-text decision ${turn} remains attributable`)
   }
   assert.ok(expanded.refs.filter(ref => isRollupEvent(rawEvents[ref.seq])).length > 32, 'all intermediate rollups remain hashed audit references')
   assert.throws(() => summarySources(rawEvents.map(e => e.seq === rollup.seq ? { ...e, sourceEventSeqs: [e.seq] } : e), [rollup.seq], new Map(), 'knowledge-v1'), /ancestry/u)

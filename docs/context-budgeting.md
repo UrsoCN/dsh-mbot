@@ -59,6 +59,8 @@
 - **禁止每轮淘汰最老 1 对 Q&A**：每轮改动历史前缀会使整段对话 KV Cache 逐轮失效，反而推高延迟与成本。
 - **采用高低水位批量裁剪**：平时严格 append-only；仅当 `surface` 超过高水位（例如 120k tokens 或 36 轮）且预计节省量达到最小门槛时，在 turn 边界一次性将最老已闭合区段折叠回低水位（例如 80k tokens 或 20 轮）。
 - **缓存回本度量**：DSH 的缓存 miss/hit 价差约 **50×**（例如 `deepseek-flash` 谷时 $0.003 vs $0.15 /M）。一次折叠打掉折叠点后剩余窗口 `W` 的前缀缓存，一次性重付约 `W × miss`，后续每轮每步节省 `D × steps × hit`（`D` 为折叠节省 tokens），回本回合数约 `50·W / (D·steps)`。探针与 `overview()` 直接输出 `plannedSavedTokens`、`oneTimeReprefillTokens`、`estimatedPaybackTurns` 与真实 `cache_read` 命中率，用真实数据调参。
+- **低水位是软目标**：总量到高水位后，计划只应用有正节省且整体达到 `minSavedTokens` 的安全替换。全部可折区间用尽后，近端完整窗、未闭合/被 pin 的回合、不完整工具配对、插入其他消息的区间，以及卡片和 user 原话仍可能让总量高于低水位。`economics.lowWatermarkReached`、`remainingExcessTokens`、`floorLimited` 和 `status` 明确报告这一情况；`protection.protectedTokens` 是当前不可替换内容的 token 下界，`protection.turns` 列出各回合的阻挡原因。已折叠区间可在后续边界进入高龄 rollup，但不能在同一边界循环改写以强求 80k；没有新的可折量时计划为空。`/mbot overview` 展示节省量、折后总量、重预填与回本估算，并标明本计划未达到低水位。
+- **按会话读数判断收益**：Issue 的 shadow 回报中 u 估计 1.35 轮回本，源估计 4.06 轮；这是各自当前计划的估算，不能据此认定大会话无收益。结合预计后续轮数、真实 steps/turn、前缀复用和追问质量决定何时切 `active`、如何调水位；当前仍是 Runtime 配置，尚未增加每 Bot 独立开关。`recentQa` 桶包含尚未折叠的旧 reasoning/tool IO，不代表已经精简成薄问答。
 
 ### 2. 已闭合边界、幂等性与工具 IO 治理
 1. **只折叠严格已闭合回合**：必须已记录 `turn/end`（严格 `< currentTurn`）、工具调用与结果完整配对、无未完成 Worker 或 `ask_user_question`、且不在当前 `task-state` 的 open items 中。跨步工具区间只在完整 `[first_assistant ... last_tool_or_assistant]` 边界替换，绝不破坏 DSH `deriveEventMessage` 与 `dsh-llm-deepseek` 工具配对。
@@ -66,6 +68,13 @@
 3. **同一回合内不做入站截断/落盘**：多步调试过程中保留本轮完整 `tool_result`；仅在跨回合后对超过 `recent-full` 窗口的旧回合执行折叠，将超长旧工具输出脱敏落盘至工作树外 `<stateRoot>/working-set/<workspaceHash>/tool-artifacts/` 并在折叠注记中保留精确文件路径与原始 `seq`。
 4. **分优先级裁剪与决策保留**：第一优先级剥离已完成旧回合的 `reasoning`（51.7%），但折叠注记固定保留 `decision:` 决策依据行与 `seq`；第二优先级将旧工具调用链（43.9%）折为 `tools:` 单行注记，一阶段逐字保留 `user` 原话；第三优先级按成功 Dreaming 消费集合收束高龄已消费回合，未 Dream 溢出压成 `mbot-overflow-rollup`。再次合并会保留旧 `decisions:` 注记和原始回合/seq 范围；范围内任意 pinned 回合或近期完整窗口都会保护整个节点，不跨越无关上下文或工具节点。保护窗口及碎片化区间可能使软预算暂时无法回落到低水位。
 5. **精确 Dream 消费集合**：执行与只读探针均以 `readDreamConsumedTurns` 返回的精确集合为准；只有合并范围内全部回合已消费才标记为已 Dream。`dreamedBeforeSeq` 仅展示最大已消费结束位置，不能推断前面所有回合均已消费；核心仅对未传精确集合的旧调用者保留 seq 截止兼容。
+
+### 任务目标与决策质量（2026-12-10）
+
+- `goal` 仅从原生 `user` / `retry` 消息取人类意图；跳过 `schedule`、运行上下文和 reminder 文本，不回落到 `reminders_json`。自动化回合保留先前有效的人类目标；没有有效目标时为空。
+- `core/conversation/decisions.js` 是 `task-state.decisions` 与单回合 `decision:` 的共同抽取源：只读最后一条无工具调用的 assistant 最终答复中的 text，reasoning 完全不参与。优先显式 `DECISION:` / `决定:` / `决策:` / `结论:`，否则接受含选择、改用、保留、回退等动作的完整结论句。跳过问句、自问自答、猜测、`Hmm/Wait/Actually` 和代码块；过长句整句跳过，绝不硬切决策或 `[seq]`。
+- 每轮最多抽取两条，保留最终答复的精确原生 `seq`。取不到时 task-state 不追加决策，折叠注记写 `decision: (none recorded)`，`assistant:` 继续保存精简最终答复，完整证据按 seq 回查。Chief 可在答复末显式记录一条决策及依据；不要求为无决策的回合凑数。
+- 派生 task-state 增加 `extractionVersion: 2`；旧卡的提醒目标和未经新规则抽取的决策在只读投影中立即过滤，下一次完成审计的回合正常刷新。再次 rollup 时从原始最终答复重取决策，不复制旧注记中的 reasoning 过程句；后续原生 compact 也不将 reasoning 重引为决策。原始 Session 与既有审计保留。
 
 ### 3. 深回忆按需召回
 - 主 Session 的 `foregroundTools` 已放行 `session_event_read`、`session_event_search`、`session_search`、`session_trace`（`plugin/gate-driver.js`）。

@@ -4,6 +4,15 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 修复：上下文工作集与折叠决策质量、低水位诊断（Issue #3，2026-12-10）
+
+- 完整读取 Issue 的 9 条讨论评论，按 u/源新增反馈修复目标与决策噪声。Host 以原生消息来源提取人类目标，跳过 schedule/reminder JSON；自动化回合保留已有有效目标，无人类目标时留空。
+- `core/conversation/decisions.js` 为 task-state 和折叠注记提供统一抽取：只取最后一条无工具调用的最终 text，优先显式决策标记，每轮最多两条完整结论与准确 seq；过滤 reasoning、过程猜测、问句/自问自答、代码/引用块和截断句。取不到写 `(none recorded)`，保留 assistant 答复与原生日志。此修复替代 12-09 的 reasoning 决策补充策略。
+- 旧 task-state 的噪声在只读投影中立即过滤，下次已审计回合刷新 `extractionVersion: 2`；再次 rollup 从原始最终答复重取决策，compact 不重新引入 reasoning，保留原有来源链、知识版本、配对和恢复校验。
+- `contextBudgetStatus` 新增受保护 token 下界、逐回合阻挡原因、`lowWatermarkReached` / `remainingExcessTokens` / `floorLimited` 和计划状态；`/mbot overview` 展示节省量、折后总量、重预填、回本及低水位无法达到的提示。低水位仍为软目标，不放宽闭合条件或重复执行无收益替换；每 Bot 独立策略和生产 active 对照继续待办。
+- Node v26.3.0 / DSH 0.2.2-rc.5：`npm test` 471 项 Node 通过、1 项真实 API 跳过、64 组 Bash 通过（`/tmp/dsh-mbot-issue3-full-test.log`）。最终句子过滤与旧 rollup 刷新后，7 项核心专项及 3 项真实 Host 专项通过，包含 schedule→工具链→task-state→折叠→overview、8 条连续追问探针、原生 compact 和真实 SIGKILL/公开冷恢复幂等（`/tmp/dsh-mbot-issue3-core-final.log`、`/tmp/dsh-mbot-issue3-runtime-final.log`）。源码/tarball/Git/Web tarball 四类安装全部通过（`/tmp/mbot-plugin-install.uRf1e7`、`/tmp/dsh-mbot-issue3-install.log`）。回归使用按反馈构造的隔离夹具，未读取生产私有日志或宣称真实生产收益。
+- 真实 tarball Chromium `test:gui-runtime` 通过：展开 overview 卡片核验五桶、节省/重预填/回本和低水位提示，检查无人类决策时 task-state 为空，并回归原 Session/Inbox、CLI、原生停止、Worker、多窗口和崩溃恢复（`/tmp/mbot-gui-runtime.hFa4dR`、`/tmp/dsh-mbot-issue3-gui.log`）。已检查 `context-budget-overview.png`；291 文件打包资源、95 条相关本地文档链接、语法与 `git diff --check` 通过。默认开关仍为 off，生产 active 对照见 TODO。
+
 ### 新增：预算化主 Session 上下文构造、工作集任务卡与声明式卡片层（Issue #3，2026-12-09）
 
 - **背景与实测动机**：实际运行实测（[Issue #3](https://github.com/UrsoCN/dsh-mbot/issues/3)）显示仅靠 DSH `dsh-compaction-basic` 默认 0.8× 窗口压缩时，主 Session 在 20 轮即可膨胀至 256k–473k tokens，其中 `dsh-llm-deepseek` 按 `surface` 上行重放的历史 `reasoning`（51.7%）与工具 IO（43.9%）合计占约 95.6%，`SOUL`/`AGENTS`/`MEMORY` 等设定卡片不足 0.3%。

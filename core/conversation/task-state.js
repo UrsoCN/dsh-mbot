@@ -7,7 +7,7 @@ import { resolveTranscriptPath } from '../maintenance/transcript-source.js'
 import { resolveStateRoot, workspaceKey } from '../transaction/state.js'
 import { parseBoardRows } from '../workspace/lint.js'
 import { scrubText } from '../transaction/render.js'
-import { extractDecisions } from './surface-budget.js'
+import { extractDecisionEntries, extractHumanGoal, isOperationalGoal, TASK_EXTRACTION_VERSION } from './decisions.js'
 
 function workingSetDir(workspace, env = process.env) {
   let canonical = workspace
@@ -41,7 +41,12 @@ export function readTaskState(workspace, env = process.env) {
   try {
     const parsed = JSON.parse(readFileSync(path, 'utf8'))
     if (!parsed || parsed.schemaVersion !== 1 || typeof parsed !== 'object') return null
-    return parsed
+    // Legacy cards may contain reasoning guesses and reminder JSON. Filter the
+    // derived read view immediately; the next audited turn refreshes the file.
+    return { ...parsed,
+      goal: isOperationalGoal(parsed.goal) ? '' : parsed.goal,
+      decisions: parsed.extractionVersion === TASK_EXTRACTION_VERSION ? parsed.decisions : [],
+    }
   } catch {
     return null
   }
@@ -53,10 +58,11 @@ export function writeTaskState(workspace, state, secrets = [], env = process.env
   const target = join(dir, 'task-state.json')
   const payload = JSON.stringify({
     schemaVersion: 1,
+    extractionVersion: TASK_EXTRACTION_VERSION,
     updatedAt: new Date().toISOString(),
     goal: truncate(scrubText(state.goal ?? '', secrets), 240),
     touchedFiles: uniqueTail((state.touchedFiles ?? []).map(f => truncate(scrubText(f, secrets), 160)), 16),
-    decisions: uniqueTail((state.decisions ?? []).map(d => truncate(scrubText(d, secrets), 220)), 8),
+    decisions: uniqueTail((state.decisions ?? []).map(d => scrubText(d, secrets)).filter(d => d.length <= 220), 8),
     openQuestions: uniqueTail((state.openQuestions ?? []).map(q => truncate(scrubText(q, secrets), 200)), 6),
     lastError: state.lastError ? truncate(scrubText(state.lastError, secrets), 240) : null,
     evidence: uniqueTail((state.evidence ?? []).map(e => truncate(scrubText(e, secrets), 160)), 12),
@@ -69,12 +75,12 @@ export function writeTaskState(workspace, state, secrets = [], env = process.env
   return JSON.parse(payload)
 }
 
-export function extractTaskStateUpdate({ previous = null, turn, requestText = '', events = [], outcome = 'completed' }) {
+export function extractTaskStateUpdate({ previous = null, turn, requestText = '', requestMessages, events = [], outcome = 'completed' }) {
   const prev = previous && previous.schemaVersion === 1 ? previous : {
     goal: '', touchedFiles: [], decisions: [], openQuestions: [], lastError: null, evidence: [], openTurns: [],
   }
   const touched = [...(prev.touchedFiles ?? [])]
-  const decisions = [...(prev.decisions ?? [])]
+  const decisions = prev.extractionVersion === TASK_EXTRACTION_VERSION ? [...(prev.decisions ?? [])] : []
   const evidence = [...(prev.evidence ?? [])]
   const openQuestions = [...(prev.openQuestions ?? [])]
   let lastError = outcome === 'completed' ? null : (prev.lastError ?? null)
@@ -108,8 +114,7 @@ export function extractTaskStateUpdate({ previous = null, turn, requestText = ''
     }
   }
 
-  const turnDecision = extractDecisions(events, 220)
-  if (turnDecision && !turnDecision.startsWith('Completed turn actions')) decisions.push(turnDecision)
+  decisions.push(...extractDecisionEntries(events))
   if (Number.isSafeInteger(turn) && minSeq <= maxSeq) {
     evidence.push(`turn#${turn}:seq ${minSeq}..${maxSeq}`)
   }
@@ -119,10 +124,12 @@ export function extractTaskStateUpdate({ previous = null, turn, requestText = ''
     ? [...new Set([...(prev.openTurns ?? []), ...(Number.isSafeInteger(turn) ? [turn] : [])])].slice(-4)
     : []
 
-  const cleanRequest = truncate(requestText, 240)
+  const humanRequest = requestMessages === undefined ? requestText : extractHumanGoal(requestMessages)
+  const cleanRequest = isOperationalGoal(humanRequest) ? '' : truncate(humanRequest, 240)
   return {
     schemaVersion: 1,
-    goal: cleanRequest || prev.goal || '',
+    extractionVersion: TASK_EXTRACTION_VERSION,
+    goal: cleanRequest || (isOperationalGoal(prev.goal) ? '' : prev.goal) || '',
     touchedFiles: uniqueTail(touched, 16),
     decisions: uniqueTail(decisions, 8),
     openQuestions: outcome === 'completed' ? [] : uniqueTail(openQuestions, 6),

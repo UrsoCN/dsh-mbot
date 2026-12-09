@@ -5,7 +5,7 @@ import { contextHash } from './hash.js'
 import { applyRedactions } from '../transaction/reply-proof.js'
 import { validateDomainScope } from './profile.js'
 import { validateDomainMessage } from './message.js'
-import { extractDecisions, isFoldedTurnEvent } from './surface-budget.js'
+import { isFoldedTurnEvent } from './surface-budget.js'
 
 export const compactInputType = 'plugin:mbot/compact-input'
 export const compactOutputType = 'plugin:mbot/compact-output'
@@ -105,32 +105,10 @@ export function summarySources(events, shadowedSeqs, trusted, knowledgeVersion, 
     if (['system/message', 'developer/message'].includes(event.type) || !message) return
     if (event.type === 'user/message' && message.source?.kind === 'runtime-context') {
       if (isFoldedTurnEvent(event) && Array.isArray(event.sourceEventSeqs)) {
-        const beforeCount = sources.length
         const rawSeqs = foldedSources(event)
         visiting.add(seq)
         for (const sourceSeq of rawSeqs) walk(sourceSeq, depth + 1)
         visiting.delete(seq)
-        // Preserve reasoning-only decision rationales from expanded raw assistant/message events
-        // as provenance-backed summary sources (attributed to exact raw assistant seqs).
-        const rawAssistants = rawSeqs.map(s => bySeq.get(s)).filter(ev => ev.type === 'assistant/message')
-        const existingText = sources.slice(beforeCount).map(item => item.text).join('\n')
-        for (const rawEv of rawAssistants) {
-          const reasoningBlocks = (rawEv.data?.message?.content ?? []).filter(b => b.type === 'reasoning' && typeof b.text === 'string' && b.text.trim())
-          if (!reasoningBlocks.length) continue
-          const synthetic = [{ seq: rawEv.seq, type: 'assistant/message', data: { message: { content: reasoningBlocks } } }]
-          const decision = extractDecisions(synthetic, 320)
-          if (!decision || decision.startsWith('Completed turn actions')) continue
-          const coreClaim = decision.replace(/\s*\[seq \d+\]$/u, '').trim()
-          if (coreClaim && !existingText.includes(coreClaim)) {
-            authority(rawEv)
-            sources.push({
-              sourceEventSeqs: [rawEv.seq],
-              sourceKinds: [sourceKind(rawEv)],
-              text: `decision: ${decision}`,
-              source: 'model',
-            })
-          }
-        }
       }
       return
     }

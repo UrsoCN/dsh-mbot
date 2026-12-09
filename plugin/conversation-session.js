@@ -237,14 +237,10 @@ export class ConversationSession {
             if (inTurn) turnEvents.push(ev)
             if (ev.type === 'turn/end' && ev.data?.turn === record.turn) break
           }
-          const requestText = record.messages
-            .filter(msg => msg.source?.kind === 'user' || msg.source?.kind === 'schedule')
-            .flatMap(msg => (msg.content ?? []).filter(b => b.type === 'text').map(b => b.text))
-            .join('\n')
           const nextState = extractTaskStateUpdate({
             previous: readTaskState(workspace),
             turn: record.turn,
-            requestText,
+            requestMessages: record.messages,
             events: turnEvents,
             outcome: record.result?.outcome ?? (record.result?.success ? 'completed' : 'failed'),
           })

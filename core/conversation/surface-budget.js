@@ -1,5 +1,7 @@
 // Deterministic, SDK-free budgeted surface analyzer & high/low watermark fold planner
 // for owner-private managed main Sessions (see docs/context-budgeting.md).
+import { extractDecisions, extractDecisionEntries, finalAssistantText, TASK_EXTRACTION_VERSION } from './decisions.js'
+export { extractDecisions } from './decisions.js'
 
 export const CONTEXT_BUDGET_DEFAULTS = Object.freeze({
   mode: 'off', // 'off' | 'shadow' | 'active'
@@ -171,58 +173,6 @@ function summarizeToolArg(name, rawArgs) {
   return ''
 }
 
-const DECISION_LINE_RE = /(?:^|\s)(?:decision\s*:|结论\s*[:：]|决定\s*[:：]|采用|改用|选择|原因\s*[:：]|根因\s*[:：]|方案\s*[:：]|because\b|decided\b|chose\b|root cause\b|instead of\b|fix\s*:)/iu
-
-export function extractDecisions(spanEvents, maxChars = CONTEXT_BUDGET_DEFAULTS.maxDecisionChars) {
-  const candidates = []
-  const seen = new Set()
-  const push = (line, seq) => {
-    const clean = line.replace(/^[-*>\s#]+/u, '').replace(/\s+/gu, ' ').trim()
-    if (!clean || clean.length < 4) return
-    const key = clean.toLowerCase()
-    if (seen.has(key)) return
-    seen.add(key)
-    candidates.push(`${clean} [seq ${seq}]`)
-  }
-  // Prefer explicit decision/rationale lines in assistant text, then in reasoning blocks.
-  for (const pass of ['text', 'reasoning']) {
-    for (const event of spanEvents) {
-      if (event.type !== 'assistant/message') continue
-      for (const block of event.data?.message?.content ?? []) {
-        if (block.type !== pass || typeof block.text !== 'string') continue
-        for (const line of block.text.split(/\r?\n/u)) {
-          if (DECISION_LINE_RE.test(line)) push(line, event.seq)
-          if (candidates.length >= 3) break
-        }
-        if (candidates.length >= 3) break
-      }
-      if (candidates.length >= 3) break
-    }
-    if (candidates.length >= 2) break
-  }
-  if (!candidates.length) {
-    // Fallback to the concise concluding sentence of the final assistant text block.
-    for (let i = spanEvents.length - 1; i >= 0; i--) {
-      const event = spanEvents[i]
-      if (event.type !== 'assistant/message') continue
-      const text = (event.data?.message?.content ?? [])
-        .filter(block => block.type === 'text' && typeof block.text === 'string')
-        .map(block => block.text.trim())
-        .filter(Boolean)
-        .join(' ')
-      if (text) {
-        const firstLine = text.split(/\r?\n/u).map(s => s.trim()).find(Boolean) ?? text
-        push(truncateText(firstLine, Math.min(180, maxChars)), event.seq)
-        break
-      }
-    }
-  }
-  if (!candidates.length && spanEvents.length) {
-    return `Completed turn actions without explicit text rationale [seq ${spanEvents[0].seq}..${spanEvents.at(-1).seq}]`
-  }
-  return truncateText(candidates.join(' | '), maxChars)
-}
-
 export function formatFoldedTurn({
   turn,
   spanEvents,
@@ -253,25 +203,13 @@ export function formatFoldedTurn({
       toolEntries.push(`${block.name}${arg ? `(${arg})` : ''}:${outcome}[${seqNote}${artifactNote}]`)
     }
   }
-  // Collect the final assistant text (excluding reasoning and tool calls).
-  let finalText = ''
-  for (let i = spanEvents.length - 1; i >= 0; i--) {
-    const event = spanEvents[i]
-    if (event.type !== 'assistant/message') continue
-    const texts = (event.data?.message?.content ?? [])
-      .filter(block => block.type === 'text' && typeof block.text === 'string' && block.text.trim())
-      .map(block => block.text.trim())
-    if (texts.length) {
-      finalText = texts.join('\n')
-      break
-    }
-  }
+  const finalText = finalAssistantText(spanEvents)?.text ?? ''
   const decision = extractDecisions(spanEvents, maxDecisionChars)
   const lines = [
     `[MBOT FOLDED TURN #${turn} | seq ${startSeq}..${endSeq} | raw via session_event_read]`,
   ]
   if (toolEntries.length) lines.push(`tools: ${truncateText(toolEntries.join('; '), maxToolSummaryChars)}`)
-  lines.push(`decision: ${decision}`)
+  lines.push(`decision: ${decision || '(none recorded)'}`)
   if (finalText) lines.push(`assistant: ${truncateText(finalText, maxAssistantChars)}`)
   return lines.join('\n')
 }
@@ -402,6 +340,22 @@ export function analyzeSurfaceBudget({
     return true
   }
   const { seqToTurn, closedTurns, recentCacheReadTokens, recentCacheWriteTokens, recentInputTokens, avgStepsPerTurn } = buildTurnBoundaries(rawEvents)
+  const assistantEventsByTurn = new Map()
+  for (const event of rawEvents) {
+    if (event?.type !== 'assistant/message') continue
+    const turn = eventTurn(event, seqToTurn)
+    if (!assistantEventsByTurn.has(turn)) assistantEventsByTurn.set(turn, [])
+    assistantEventsByTurn.get(turn).push(event)
+  }
+  const decisionCache = new Map()
+  const decisionsForRange = (start, end) => {
+    const entries = []
+    for (let turn = start; turn <= end; turn++) {
+      if (!decisionCache.has(turn)) decisionCache.set(turn, extractDecisionEntries(assistantEventsByTurn.get(turn) ?? []))
+      entries.push(...decisionCache.get(turn))
+    }
+    return entries
+  }
 
   const breakdown = { system: 0, reasoning: 0, toolCall: 0, toolResult: 0, user: 0, assistantText: 0, other: 0 }
   const nodeTokens = new Map()
@@ -490,9 +444,12 @@ export function analyzeSurfaceBudget({
   const surfaceIndex = new Map(surfaceEvents.map((event, idx) => [event.seq, idx]))
   const eligible = []
   const rollupEligible = []
-  for (const entry of closedList) {
-    if (entry.endTurn >= recentFullCutoff) continue
-    if (entry.pinned) continue
+  const protectedTurns = []
+  const protect = (entry, reason) => protectedTurns.push({ turn: entry.turn, reason, tokens: entry.tokens })
+  for (const entry of orderedTurns) {
+    if (!entry.closed) { protect(entry, 'notClosed'); continue }
+    if (entry.endTurn >= recentFullCutoff) { protect(entry, 'recent'); continue }
+    if (entry.pinned) { protect(entry, 'pinned'); continue }
     if (entry.alreadyFolded) {
       // Existing rollups must remain eligible so repeated maintenance can bound
       // the surface. Never absorb unrelated user/context nodes inside the span.
@@ -519,20 +476,21 @@ export function analyzeSurfaceBudget({
             spanEvents: span,
             spanTokens,
             dreamConsumed,
+            decisionEntries: decisionsForRange(entry.turn, entry.endTurn),
           })
-        }
+        } else protect(entry, 'interleaved')
       }
       continue
     }
-    if (!entry.assistantToolEvents.length) continue
+    if (!entry.assistantToolEvents.length) { protect(entry, 'noAssistantTool'); continue }
     // Find contiguous slices of assistant/message + tool/result belonging to this turn
     // (never absorbing any user/message node!).
     const indices = entry.assistantToolEvents.map(e => surfaceIndex.get(e.seq)).filter(i => i !== undefined).sort((a, b) => a - b)
     if (!indices.length) continue
     const firstIdx = indices[0], lastIdx = indices.at(-1)
     const span = surfaceEvents.slice(firstIdx, lastIdx + 1)
-    if (span.some(e => e.type !== 'assistant/message' && e.type !== 'tool/result')) continue
-    if (!isSelfContainedToolSpan(span)) continue
+    if (span.some(e => e.type !== 'assistant/message' && e.type !== 'tool/result')) { protect(entry, 'interleaved'); continue }
+    if (!isSelfContainedToolSpan(span)) { protect(entry, 'toolPairing'); continue }
     const spanTokens = span.reduce((sum, e) => sum + (nodeTokens.get(e.seq) ?? 0), 0)
     const maxSourceSeq = Math.max(...span.map(e => e.seq))
     const dreamConsumed = isDreamConsumed(entry.turn, entry.endTurn, maxSourceSeq)
@@ -574,6 +532,13 @@ export function analyzeSurfaceBudget({
       cacheHitRatio,
       avgStepsPerTurn,
     },
+    protection: {
+      // A lower bound: retained user text, cards, working set, and ineligible
+      // spans. Eligible folds/rollups still need replacement text and Q&A space.
+      protectedTokens: Math.max(0, totalTokens - eligible.reduce((sum, item) => sum + item.spanTokens, 0)
+        - rollupEligible.reduce((sum, item) => sum + item.spanTokens, 0)),
+      turns: protectedTurns,
+    },
     eligible,
     rollupEligible,
     nodeTokens,
@@ -592,14 +557,16 @@ function formatRollupBatch(batch, dreamConsumed, maxDecisionChars = 800, maxTool
   const seenDecisions = new Set()
   const seenTools = new Set()
   for (const item of batch) {
+    // Re-derive decisions from the original final replies, including for old
+    // fold formats. Never carry legacy reasoning guesses into a new rollup.
+    for (const value of item.decisionEntries ?? []) {
+      if (!seenDecisions.has(value)) { seenDecisions.add(value); decisions.push(value) }
+    }
     for (const ev of item.spanEvents) {
       if (!isFoldedTurnEvent(ev)) continue
       const text = (ev.data?.content ?? []).filter(b => b.type === 'text').map(b => b.text).join('\n')
       for (const line of text.split(/\r?\n/u)) {
-        if (/^decisions?: /u.test(line)) {
-          const val = line.replace(/^decisions?: /u, '').trim()
-          if (val && !seenDecisions.has(val)) { seenDecisions.add(val); decisions.push(val) }
-        } else if (line.startsWith('tools: ')) {
+        if (line.startsWith('tools: ')) {
           const val = line.slice('tools: '.length).trim()
           if (val && !seenTools.has(val)) { seenTools.add(val); tools.push(val) }
         }
@@ -610,7 +577,13 @@ function formatRollupBatch(batch, dreamConsumed, maxDecisionChars = 800, maxTool
     ? `[MBOT DREAM-ARCHIVED TURNS #${firstTurn}..#${lastTurn} (${turnCount} turns) | seq ${startSeq}..${endSeq} | consolidated into MEMORY; read raw via session_event_read]`
     : `[MBOT OVERFLOW ROLLUP TURNS #${firstTurn}..#${lastTurn} (${turnCount} turns, pending Dream) | seq ${startSeq}..${endSeq} | read raw via session_event_read]`
   const lines = [header]
-  if (decisions.length) lines.push(`decisions: ${truncateText(decisions.slice(0, 8).join(' | '), maxDecisionChars)}`)
+  const retainedDecisions = []
+  for (const value of decisions) {
+    if ([...retainedDecisions, value].join(' | ').length > maxDecisionChars) continue
+    retainedDecisions.push(value)
+    if (retainedDecisions.length === 8) break
+  }
+  lines.push(`decisions: ${retainedDecisions.join(' | ') || '(none recorded)'}`)
   if (tools.length) lines.push(`tools: ${truncateText(tools.slice(0, 8).join('; '), maxToolChars)}`)
   return lines.join('\n')
 }
@@ -681,6 +654,7 @@ export function planSurfaceBudget({
         kind: 'runtime-context',
         form: 'mbot-folded-turn',
         version: 1,
+        extractionVersion: TASK_EXTRACTION_VERSION,
         turn: candidate.turn,
         seqRange: [candidate.startSeq, candidate.endSeq],
         ...(candidate.dreamConsumed ? { dreamConsumed: true } : {}),
@@ -789,6 +763,7 @@ export function planSurfaceBudget({
             kind: 'runtime-context',
             form: dreamConsumed ? 'mbot-dream-folded' : 'mbot-overflow-rollup',
             version: 1,
+            extractionVersion: TASK_EXTRACTION_VERSION,
             turns: [first.turn, last.endTurn],
             seqRange: [Math.min(...selected.map(item => item.originalStartSeq)), Math.max(...selected.map(item => item.originalEndSeq))],
             dreamConsumed,
@@ -829,6 +804,7 @@ export function planSurfaceBudget({
     breakdown: analysis.breakdown,
     turns: analysis.turns,
     cacheMetrics: analysis.cacheMetrics,
+    protection: analysis.protection,
   }
   const economics = {
     triggered,
@@ -841,6 +817,12 @@ export function planSurfaceBudget({
     estimatedPaybackTurns,
     minSavedTokens: config.minSavedTokens,
     meetsMinSavings,
+    lowWatermarkReached: projectedTokens <= config.lowTokens,
+    remainingExcessTokens: Math.max(0, projectedTokens - config.lowTokens),
+    floorLimited: overTokenWatermark && projectedTokens > config.lowTokens,
+    status: !(overTokenWatermark || overTurnWatermark) ? 'under-watermark'
+      : !planned.length ? 'no-eligible-savings'
+        : !meetsMinSavings ? 'insufficient-savings' : 'planned',
   }
 
   return {

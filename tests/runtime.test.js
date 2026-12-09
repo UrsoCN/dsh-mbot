@@ -64,6 +64,7 @@ import { readMaintenanceJournal, writeMaintenanceJournal, registerActiveMaintena
 import { domainCompactResultType, compactReportPath } from '../core/maintenance/domain-compact-audit.js'
 import { restoreDreamCheckpoint } from '../plugin/dsh-adapter/maintenance-evidence.js'
 import { normalizeContextBudgetConfig, planSurfaceBudget } from '../core/conversation/surface-budget.js'
+import { readTaskState } from '../core/conversation/task-state.js'
 import { dreamCheckpointPath, dreamReportPath, dreamResultType } from '../core/maintenance/domain-dream-audit.js'
 import { CapturedInboundStore, normalizeTelegramExternal } from '../patches/dsh-im-mbot-v1/external-consumer.mjs'
 
@@ -7501,6 +7502,54 @@ test('schedule tools on managed main Sessions restrict target to this_session, i
   assert.equal(git(fixture.ws, 'status', '--porcelain'), '')
 })
 
+test('Issue #3 managed schedule/tool turns keep human goals and final decisions through folding and overview', { timeout: 30000 }, async t => {
+  let step = 0
+  const draft = 'Wait — is this managed? Maybe use a transient unit.\nDECISION: Keep the unverified draft.\n'
+  const conclusion = 'DECISION: 保留原始 Session，避免丢失 Inbox。'
+  const f = await app(t, () => (function* () {
+    const tool = ++step % 2 === 1
+    yield { type: 'block-start', index: 0, blockType: 'reasoning' }
+    yield { type: 'block-end', index: 0, block: { type: 'reasoning', text: draft.repeat(40) } }
+    const block = tool ? { type: 'tool-call', id: `quality-call-${++sequence}`, name: 'botctl', arguments: JSON.stringify({ action: 'status' }) }
+      : { type: 'text', text: conclusion }
+    yield { type: 'block-start', index: 1, blockType: block.type }
+    yield { type: 'block-end', index: 1, block }
+    yield { type: 'finish', reason: { kind: tool ? 'tool-calls' : 'stop' } }
+  })(), { main: true, persistence: true, contextBudget: { mode: 'active', highTokens: 500, lowTokens: 100, highTurns: 2, lowTurns: 1, keepRecentFullTurns: 1, minSavedTokens: 1 } })
+  const reminder = () => createUserMessage({ source: { kind: 'schedule' }, content: [
+    { type: 'text', text: '[SCHEDULE REMINDER BATCH]\nreminders_json: [{"title":"nightly","prompt":"tick"}]' },
+  ] })
+  f.agent.followup(reminder())
+  await settle(f.ctx, f.agent)
+  const first = readTaskState(f.ws)
+  assert.equal(first.goal, '')
+  assert.equal(first.decisions.length, 1)
+  assert.match(first.decisions[0], /保留原始 Session.*\[seq \d+\]/u)
+  f.agent.followup(message('保留原 Session 并核对当前状态'))
+  await settle(f.ctx, f.agent)
+  f.agent.followup(reminder())
+  await settle(f.ctx, f.agent)
+  const state = readTaskState(f.ws)
+  assert.equal(state.goal, '保留原 Session 并核对当前状态')
+  assert.ok(!JSON.stringify(state).includes('unverified draft'))
+  const surface = await f.ctx.sessionQuery.readSurface(f.agent.id)
+  const folds = surface.events.filter(event => event.data?.source?.form === 'mbot-folded-turn')
+  assert.ok(folds.length > 0)
+  for (const fold of folds) {
+    assert.match(fold.data.content[0].text, /decision: 保留原始 Session.*\[seq \d+\]/u)
+    assert.ok(!fold.data.content[0].text.includes('unverified draft'))
+  }
+  const log = await f.ctx.sessionQuery.readSession(f.agent.id)
+  assert.ok(log.events.some(event => event.data?.message?.content?.some(block => block.type === 'reasoning' && block.text.includes('unverified draft'))), 'original reasoning stays available by native seq')
+  await f.ctx.plugin(Commands)
+  await f.ctx.plugin(botCommands)
+  const executed = await f.ctx.commands.execute(f.agent, '/mbot overview', [], new AbortController().signal)
+  const result = executed.result
+  assert.equal(result.kind, 'success')
+  assert.match(result.text, /Fold plan: save ~\d+ tok.*reprefill.*payback=/u)
+  assert.match(result.text, /Low watermark unreachable by this plan:/u)
+})
+
 test('budgeted main Session: shadow/active folding, 8 continuity probes, spill, crash idempotency, compaction, declarative cards, and domain isolation', { timeout: 60000 }, async t => {
   const reasoningReply = (reasoning, text, call) => (async function* () {
     let idx = 0
@@ -7624,7 +7673,7 @@ test('budgeted main Session: shadow/active folding, 8 continuity probes, spill, 
     }
     if (turnNum === 3) {
       // Reasoning-only decision rationale: final text is intentionally terse ("Implemented.")
-      // to verify Finding 3 (compaction preserves reasoning-only decisions with raw seq provenance).
+      // to verify compaction does not promote reasoning-only claims into decisions.
       if (stepInTurn === 1) return reasoningReply('检查日志思考：'.repeat(150) + '\n决定：采用高低水位批量折叠，原因：避免逐轮失效。\n', '', { name: 'probe_tool', args: { file_path: 'src/cache.js', cmd: 'probe_cmd_turn_3' } })
       return reasoningReply('收尾思考：'.repeat(80), 'Implemented.')
     }
@@ -7757,12 +7806,12 @@ test('budgeted main Session: shadow/active folding, 8 continuity probes, spill, 
   }
 
   // 4. Native compaction over a surface containing folded turns expands sourceEventSeqs cleanly
-  //    AND preserves Turn 3's reasoning-only decision rationale even when text was only "Implemented.".
+  //    without reintroducing Turn 3's reasoning-only decision when text was only "Implemented.".
   const compacted = await activeApp.ctx.mbotRuntime.compact(activeApp.agent)
   assert.equal(compacted.kind, 'compacted')
   assert.ok(compactionSourcesSeen.some(item => item.text === 'Implemented.'), 'compaction retains raw text')
-  assert.ok(compactionSourcesSeen.some(item => item.text.includes('采用高低水位批量折叠')),
-    'compaction retains reasoning-only decision rationale from folded turns with raw provenance')
+  assert.ok(!compactionSourcesSeen.some(item => item.text.includes('采用高低水位批量折叠')),
+    'compaction must not reintroduce reasoning-only decision rationale')
 
   // 5. Phase 3 declarative optional cards: committing WORLD.md & EVENTS.md updates knowledge.version,
   //    injects <mbot-card> into prefix-stable system prompt, and retires prior compaction summary.

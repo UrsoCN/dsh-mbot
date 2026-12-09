@@ -161,8 +161,8 @@ Markdown 固定中文标题依赖、MEMORY/BOARD 硬预算和配置分散需逐�
 开发分支已在 MBot 层（复用 DSH 原生 `surfaceOp: { op: 'replace', startSeq, endSeq }`，不改写原始 append-only 日志或 LLM 中间件，保留 `dsh-compaction-basic` 兜底）交付 **opt-in 预算化 surface 构造**（默认 `mode: 'off'`，支持 `off` / `shadow` / `active`），详细契约见 [预算化主 Session 上下文](docs/context-budgeting.md)：
 
 1. **五桶软预算与可观测性**：按 `cards` / `task-state` / `recent-full` / `recent-qa` / `folded` 分解 surface tokens 并记录折叠前后 `cache_read` 命中率，先有读数再演进默认策略。
-2. **稳定卡片层 + 独立工作集任务状态卡**：将常驻注意力锚定在 prefix-stable 的卡片层（角色卡、协议、记忆、活跃看板摘要及后续可选世界观/关系/事件卡，仅在 turn 边界且 `knowledge.version` 变化时刷新）；用回合末薄 `task-state` 卡（目标、改动文件、已定决策及依据、未决问题、最近错误、证据 `seq`/路径）承接工作集，与长期 `Dreaming` 分离。
-3. **高低水位批量折叠与入站工具治理**：保留最近 1–2 轮完整工作窗；超长 `tool_result` 入站限长落盘回摘要；超过高水位时一次性按批次折叠最老已完成回合回落至低水位（保护前缀 KV Cache），按优先级先剥离已完成旧回合的 `reasoning`、再折叠旧工具调用链为一行动作注记，保留薄 Q&A 对并优先对齐已 Dream 游标淘汰（未 Dream 溢出先压为可随知识版本更新退役的 `compact-checkpoint`）。
+2. **稳定卡片层 + 独立工作集任务状态卡**：角色、协议、长期记忆和可选世界观/关系/事件卡位于稳定系统前缀；活跃看板与回合末薄 `task-state` 位于尾部，与长期 `Dreaming` 分离。目标只取人类意图，跳过定时提醒 JSON；工作集和折叠历史共用最终答复的决策抽取，最多两条完整结论及原生 seq，不从 reasoning 猜测。旧派生卡即时过滤，新 rollup 沿原始最终答复刷新决策。
+3. **高低水位批量折叠与跨回合工具治理**：保留最近 1–2 轮完整工作窗，同一回合保留完整工具输出；跨回合才将超长旧输出脱敏落盘。到高水位一次性折叠安全旧区间，剥离 reasoning、压缩工具链并保留最终结论和来源；高龄已 Dream/未 Dream 历史分别收束为 `mbot-dream-folded` / `mbot-overflow-rollup`。低水位是软目标，受保护历史无法替换时报告剩余超额、阻挡回合、节省量及缓存回本，不以循环改写或放宽配对强求达标。
 4. **深回忆与 Worker 外置协同**：优先复用已放行的 `session_search` / `session_event_search` / `session_event_read` 接通按需深回忆；并与 P1 的原生 Worker Bash/文件/PTC 写工具协同，从源头把重型事务移出主 Session。
 
 ### 验收与配套工程

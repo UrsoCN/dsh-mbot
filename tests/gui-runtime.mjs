@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, readFile, writeFile, access, rm } from 'node:fs/promise
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
+import { readTaskState } from '../core/conversation/task-state.js'
 
 const { chromium } = await import(process.env.MBOT_PLAYWRIGHT_MODULE || 'playwright')
 const repo = fileURLToPath(new URL('../', import.meta.url))
@@ -56,7 +57,7 @@ try {
   await run('dsh', ['plugin', '--profile', 'web', 'add', join(root, packed.filename), '--store-dir', join(root, 'pnpm-store'), '--ignore-scripts'])
   await mkdir(join(root, 'documents'))
   const patch = join(env.DSH_HOME, 'profiles/web/cordis.patch.yml')
-  await writeFile(patch, `- id: workspace-controller\n  config:\n    documentsDirectory: ${join(root, 'documents')}\n- id: mbot-runtime\n  config:\n    workers: false\n- id: agent-default-model\n  config:\n    provider: mbot-ui-fixture\n    model: scripted\n- insert:\n    - id: mbot-runtime-fixture\n      name: ${join(repo, 'tests/gui-runtime-fixture.mjs')}\n`)
+  await writeFile(patch, `- id: workspace-controller\n  config:\n    documentsDirectory: ${join(root, 'documents')}\n- id: mbot-runtime\n  config:\n    workers: false\n    contextBudget:\n      mode: shadow\n      highTokens: 100\n      lowTokens: 50\n- id: agent-default-model\n  config:\n    provider: mbot-ui-fixture\n    model: scripted\n- insert:\n    - id: mbot-runtime-fixture\n      name: ${join(repo, 'tests/gui-runtime-fixture.mjs')}\n`)
   async function host() {
     const child = start('dsh', ['--profile', 'web', '--no-open', '--host', '127.0.0.1', '--port', '0'])
     const url = await until(() => /dsh web: (http:\/\/\S+)/u.exec(child.output)?.[1])
@@ -118,6 +119,15 @@ try {
   assert.ok((await audit(1).innerText()).includes(git('rev-parse', 'HEAD').slice(0, 12)))
 
   const controlRows = page.locator('[data-variant="others"][data-state]:not([data-tool])')
+  await command('/mbot overview')
+  const budgetRow = controlRows.filter({ hasText: 'Surface (shadow):' }).last()
+  await until(async () => await budgetRow.isVisible())
+  await budgetRow.click()
+  assert.match(await budgetRow.locator('pre').innerText(), /Fold plan: save.*reprefill.*payback=/u)
+  assert.match(await budgetRow.locator('pre').innerText(), /Low watermark unreachable by this plan:/u)
+  await until(() => readTaskState(ws, env)?.goal === 'hold audit')
+  assert.deepEqual(readTaskState(ws, env).decisions, [])
+  await page.screenshot({ path: join(root, 'context-budget-overview.png'), fullPage: true })
   const modelCalls = (await readFile(join(root, 'requests.jsonl'), 'utf8')).trim().split('\n').length
   const auditHead = git('rev-parse', 'HEAD')
   await command('/mbot list')
