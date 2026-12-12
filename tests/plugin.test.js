@@ -2362,6 +2362,82 @@ test('management diagnostics observe missing, archived and mismatched native ent
   await assert.rejects(inspectBot(host, bot, controller.signal), /cancel diagnostic/)
 })
 
+test('Issue #8 resolveBinding distinguishes workspace/session errors and recovers stale WorkspaceRegistry membership cache', async () => {
+  const { resolveBinding } = await import('../plugin/binding.js')
+  const ws = '/tmp/mbot-issue8-ws'
+  const bot = { botId: 'bot-issue8', workspacePath: ws, workspaceId: 'ws-1', mainSessionId: 'session-issue8', binding: { state: 'ready' } }
+  const makeHost = ({ workspace, otherByPath = null, archived = [], statImpl, resolveImpl, attachCalls = [] }) => {
+    const services = {
+      workspaceController: {},
+      workspaceRegistry: {
+        get: id => (workspace && id === bot.workspaceId ? workspace : undefined),
+        resolveByPath: async path => (otherByPath && path === ws ? otherByPath : undefined),
+        get archivedSessionIds() { return archived },
+      },
+      sessionController: { resolveAgent: resolveImpl },
+      sessions: {},
+      sessionPersistence: statImpl ? { stat: statImpl } : undefined,
+      mbotRuntime: { attach: async (agent, opts) => { attachCalls.push({ agent, opts }) } },
+    }
+    return {
+      closed: false,
+      ctx: { get: key => services[key] },
+      bot: () => bot,
+      registry: () => ({ revision: 1 }),
+    }
+  }
+
+  // 1. Missing workspace vs replaced workspaceId vs path mismatch give distinct errors.
+  await assert.rejects(resolveBinding(makeHost({ workspace: undefined }), bot.botId), /workspace ws-1 is missing in DSH/u)
+  await assert.rejects(resolveBinding(makeHost({ workspace: undefined, otherByPath: { id: 'ws-2', path: ws } }), bot.botId), /workspace ws-1 was replaced by ws-2/u)
+  await assert.rejects(resolveBinding(makeHost({ workspace: { id: 'ws-1', path: '/other', sessionIds: [bot.mainSessionId] } }), bot.botId), /points to a different directory/u)
+
+  // 2. Archived session reports archive error even if workspace.sessionIds omitted it.
+  await assert.rejects(resolveBinding(makeHost({
+    workspace: { id: 'ws-1', path: ws, sessionIds: [] },
+    archived: [bot.mainSessionId],
+  }), bot.botId), /Main Session is archived/u)
+
+  // 3. Corrupt header frame during stat surfaces real storage error (not "workspace needs /mbot repair").
+  await assert.rejects(resolveBinding(makeHost({
+    workspace: { id: 'ws-1', path: ws, sessionIds: [] },
+    statImpl: async () => { throw new Error('corrupt Zstandard session log: first frame is not exactly one header line') },
+  }), bot.botId), /is unreadable \(corrupt Zstandard session log/u)
+
+  // 4. Full-log SessionFormatError during resolveNativeAgent surfaces directly instead of misleading workspace error.
+  await assert.rejects(resolveBinding(makeHost({
+    workspace: { id: 'ws-1', path: ws, sessionIds: [] },
+    statImpl: async () => ({ header: { id: bot.mainSessionId, cwd: ws, origin: 'user' } }),
+    resolveImpl: async () => ({ error: new Error('SessionFormatError: compaction checkpoint has no matching compaction/start') }),
+  }), bot.botId), /SessionFormatError: compaction checkpoint has no matching compaction\/start/u)
+
+  // 5. Missing session in persistence reports session-missing clearly.
+  await assert.rejects(resolveBinding(makeHost({
+    workspace: { id: 'ws-1', path: ws, sessionIds: [] },
+    statImpl: async () => undefined,
+  }), bot.botId), /is missing from DSH storage/u)
+
+  // 6. Stale WorkspaceRegistry startup cache (simulate DSH's 2-call attachSession quirk:
+  //    call 1 prunes unindexed record.sessionIds, call 2 re-reads live header and restores membership).
+  let attachStep = 0
+  const staleWorkspace = {
+    id: 'ws-1',
+    path: ws,
+    get sessionIds() { return attachStep >= 2 ? [bot.mainSessionId] : [] },
+    async attachSession(id) { assert.equal(id, bot.mainSessionId); attachStep++ },
+  }
+  const runtimeAttachCalls = []
+  const resolved = await resolveBinding(makeHost({
+    workspace: staleWorkspace,
+    statImpl: async () => ({ header: { id: bot.mainSessionId, cwd: ws, origin: 'user' } }),
+    resolveImpl: async () => ({ agent: { id: bot.mainSessionId, session: { header: { id: bot.mainSessionId, cwd: ws, origin: 'user' } } } }),
+    attachCalls: runtimeAttachCalls,
+  }), bot.botId)
+  assert.equal(resolved.mainSessionId, bot.mainSessionId)
+  assert.equal(attachStep, 2, 'resolveBinding must handle DSH 2-call stale-cache attachSession recovery')
+  assert.equal(runtimeAttachCalls.length, 1)
+})
+
 test('frozen version-generated repositories survive current read conversation Dreaming and interrupted recovery', async t => {
   const fixtures = join(plugin.packageRoot, 'tests/fixtures/historical-repos')
   const manifest = JSON.parse(await readFile(join(fixtures, 'manifest.json'), 'utf8'))

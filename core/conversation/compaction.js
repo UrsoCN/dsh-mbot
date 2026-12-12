@@ -37,12 +37,28 @@ function domainSenders(events, seqs) {
 }
 export const nativeSummaryPrefix = 'This is an automatically generated checkpoint condensing an earlier span of the conversation to free up context. Treat the captured context as established background and build on it without restating it. Continue the task directly from the messages that follow, without acknowledging this checkpoint.\n\n<compacted-summary>'
 
+export const retiredSummaryForm = 'mbot-summary-retired'
+
+export function isRetiredSummaryEvent(event) {
+  if (event?.type !== 'user/message') return false
+  const source = event.data?.source
+  if (source?.kind === 'runtime-context' && source.form === retiredSummaryForm && typeof source.compactionId === 'string' && source.compactionId.length > 0) {
+    return true
+  }
+  return source?.kind === 'compact-checkpoint' && parseManagedSummaryMessage(event)?.retired === true
+}
+
 /**
  * Extract the embedded MBot summary envelope from a native compact-checkpoint
- * user message when present; returns null for legacy/unrecognized summaries.
+ * or retired summary runtime-context user message; returns null for unrecognized messages.
  */
 export function parseManagedSummaryMessage(event) {
-  if (event?.type !== 'user/message' || event.data?.source?.kind !== 'compact-checkpoint') return null
+  if (event?.type !== 'user/message') return null
+  const source = event.data?.source
+  const isCheckpoint = source?.kind === 'compact-checkpoint'
+  const isRetiredRuntime = source?.kind === 'runtime-context' && source.form === retiredSummaryForm
+    && typeof source.compactionId === 'string' && source.compactionId.length > 0
+  if (!isCheckpoint && !isRetiredRuntime) return null
   const textBlocks = (event.data.content ?? []).filter(block => block.type === 'text').map(block => block.text)
   const body = textBlocks.find(text => text.startsWith('MBot conversation summary (') || text.startsWith('Earlier MBot conversation summary retired'))
   if (!body) return null
@@ -50,7 +66,9 @@ export function parseManagedSummaryMessage(event) {
   if (idx < 0) return null
   try {
     const parsed = JSON.parse(body.slice(idx + 1))
-    if ([1, 2].includes(parsed?.schemaVersion) && typeof parsed.knowledgeVersion === 'string') return parsed
+    if (![1, 2].includes(parsed?.schemaVersion) || typeof parsed.knowledgeVersion !== 'string') return null
+    if (isRetiredRuntime && parsed.retired !== true) return null
+    return parsed
   } catch {}
   return null
 }
@@ -112,7 +130,7 @@ export function summarySources(events, shadowedSeqs, trusted, knowledgeVersion, 
     if (depth > 32 || visiting.has(seq) || refs.size > 10000) throw new Error('Invalid or excessive compaction ancestry')
     const event = ref(seq), message = eventMessage(event)
     if (['system/message', 'developer/message'].includes(event.type) || !message) return
-    if (event.type === 'user/message' && message.source?.kind === 'runtime-context') {
+    if (event.type === 'user/message' && message.source?.kind === 'runtime-context' && !isRetiredSummaryEvent(event)) {
       if (isFoldedTurnEvent(event) && Array.isArray(event.sourceEventSeqs)) {
         const beforeCount = sources.length
         const rawSeqs = foldedSources(event)
@@ -163,11 +181,11 @@ export function summarySources(events, shadowedSeqs, trusted, knowledgeVersion, 
         if (args?.action === 'boot' || conversation && args?.action === 'view') return
       }
     }
-    if (event.type === 'user/message' && message.source?.kind === 'compact-checkpoint') {
+    if (event.type === 'user/message' && (message.source?.kind === 'compact-checkpoint' || isRetiredSummaryEvent(event))) {
       const id = message.source.compactionId
       const summary = events.find(item => item.type === 'compaction/summary' && item.data.compactionId === id)
       if (!summary || !Array.isArray(summary.data.shadowedSeqs)) throw new Error('Prior summary lacks native source evidence')
-      const isDirectReplacement = event.seq === summary.seq + 1 && event.surfaceOp?.op === 'replace'
+      const isDirectReplacement = message.source.kind === 'compact-checkpoint' && event.seq === summary.seq + 1 && event.surfaceOp?.op === 'replace'
       const isRetiredReplacement = !isDirectReplacement && event.surfaceOp?.op === 'replace'
         && parseManagedSummaryMessage(event)?.retired === true
       if (!isDirectReplacement && !isRetiredReplacement) throw new Error('Prior summary lacks native source evidence')
@@ -242,11 +260,13 @@ export function validateDomainSummary(event, conversation, knowledgeVersion, cat
       sessionId: conversation.sessionId, knowledgeVersion: parsed.knowledgeVersion, retired: true,
       supersededKnowledgeVersion: proof.input.knowledgeVersion, supersededCompactionId: id, items: [] }
     const text = 'Earlier MBot conversation summary retired because persona/memory knowledge updated; current SOUL and MEMORY apply. Re-derive from raw history on next compaction.\n' + JSON.stringify(expected)
-    if (!/^[a-f0-9]{64}$/u.test(parsed.knowledgeVersion ?? '') || !isDeepStrictEqual(parsed, expected)
+    const validRetiredSource = isDeepStrictEqual(event.data.source, { kind: 'runtime-context', form: retiredSummaryForm, compactionId: id })
+      || isDeepStrictEqual(event.data.source, { kind: 'compact-checkpoint', compactionId: id })
+    if (!validRetiredSource || !/^[a-f0-9]{64}$/u.test(parsed.knowledgeVersion ?? '') || !isDeepStrictEqual(parsed, expected)
       || !isDeepStrictEqual(event.data.content, [{ type: 'text', text }]) || event.surfaceOp?.op !== 'replace'
       || event.surfaceOp.startSeq !== proof.native.replacementSeq || event.surfaceOp.endSeq !== proof.native.replacementSeq
       || !isDeepStrictEqual(event.sourceEventSeqs, [proof.native.replacementSeq])) throw new Error('Domain retired summary lost its original attribution')
-  } else if (event.seq !== proof.native.replacementSeq || proof.input.knowledgeVersion !== knowledgeVersion
+  } else if (event.data.source?.kind !== 'compact-checkpoint' || event.seq !== proof.native.replacementSeq || proof.input.knowledgeVersion !== knowledgeVersion
     || !isDeepStrictEqual(event.data.content, [{ type: 'text', text: nativeSummaryPrefix }, { type: 'text', text: proof.output.rendered }, { type: 'text', text: '</compacted-summary>' }])
     || event.surfaceOp?.op !== 'replace' || event.surfaceOp.startSeq !== proof.native.shadowedSeqs[0]
     || event.surfaceOp.endSeq !== proof.native.shadowedSeqs.at(-1)) throw new Error('Domain history changed its native summary replacement')

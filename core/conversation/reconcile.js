@@ -1,4 +1,4 @@
-import { parseManagedSummaryMessage } from './compaction.js'
+import { parseManagedSummaryMessage, retiredSummaryForm } from './compaction.js'
 
 // Deterministic model-surface reconciliation for private, Worker and domain
 // conversations. Host supplies the verified native cut and original knowledge;
@@ -28,8 +28,10 @@ export function planContextReplacements({ events, rendered, snapshot, turnText }
       ...(parsed.conversation ? { conversation: parsed.conversation } : {}), botId: parsed.botId, sessionId: parsed.sessionId,
       knowledgeVersion: version, retired: true, supersededKnowledgeVersion: parsed.knowledgeVersion,
       supersededCompactionId: event.data.source.compactionId, items: [] }
+    // Never reuse `compact-checkpoint` outside a compaction/start..end bracket:
+    // DSH v4 format restoration rejects out-of-bracket compact-checkpoint replacements.
     replace(event, 'user/message', 'Earlier MBot conversation summary retired because persona/memory knowledge updated; current SOUL and MEMORY apply. Re-derive from raw history on next compaction.\n'
-      + JSON.stringify(payload), event.data.source)
+      + JSON.stringify(payload), { kind: 'runtime-context', form: retiredSummaryForm, compactionId: event.data.source.compactionId })
   }
   return replacements
 }

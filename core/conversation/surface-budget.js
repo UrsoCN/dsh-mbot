@@ -91,7 +91,8 @@ export function isRuntimeSnapshotEvent(event) {
 }
 
 export function isCompactCheckpointEvent(event) {
-  return Boolean(event?.type === 'user/message' && event.data?.source?.kind === 'compact-checkpoint')
+  return Boolean(event?.type === 'user/message' && (event.data?.source?.kind === 'compact-checkpoint'
+    || (event.data?.source?.kind === 'runtime-context' && event.data?.source?.form === 'mbot-summary-retired')))
 }
 
 /** Deterministic token approximation: CJK ~1.2 chars/token, ASCII ~3.6 chars/token. */

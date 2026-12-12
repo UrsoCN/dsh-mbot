@@ -35,7 +35,9 @@ import { extractTaskStateUpdate, formatTailWorkingContext, readDreamConsumedBefo
 import { parseInsightsMarkdown, readInsights, selectRelevantInsights } from '../core/conversation/insights.js'
 import { domainToolCommand, toolCommand } from '../core/conversation/tools.js'
 import { prepareDream } from '../core/maintenance/dream.js'
-import { COMPACTION_FOLD_SOURCE_VERSION, summaryRequest, summarySources, verifyCompactionSources } from '../core/conversation/compaction.js'
+import { COMPACTION_FOLD_SOURCE_VERSION, isRetiredSummaryEvent, parseManagedSummaryMessage, retiredSummaryForm, summaryRequest, summarySources, validateDomainSummary, verifyCompactionSources } from '../core/conversation/compaction.js'
+import { planContextReplacements } from '../core/conversation/reconcile.js'
+import { sessionFormatCatalog } from '@deepseek-ai/dsh-session-format-catalog'
 import { foldSurface } from '@deepseek-ai/dsh-session'
 import { readOptionalCardsAtCommit } from '../core/conversation/cards.js'
 import { conversationSections } from '../core/conversation/context.js'
@@ -2543,4 +2545,129 @@ test('Issue #4 first-class insight candidates, Dream reference context, and tail
   assert.ok(tail?.relevantInsights?.length > 0)
   assert.equal(tail.relevantInsights[0].topic, 'context-budget')
   assert.match(tail.relevantInsights[0].evidence, /seq 80/u)
+})
+
+test('Issue #7 retired summaries use runtime-context form mbot-summary-retired, pass DSH v4 format restore, expand on next compaction, and retain legacy compatibility', () => {
+  const k1 = '1'.repeat(64)
+  const k2 = '2'.repeat(64)
+  const compactionId = '767679da-0000-4000-8000-000000000001'
+  const summaryEnvelope = 'MBot conversation summary (reference data; current persona and memory apply).\n' + JSON.stringify({
+    schemaVersion: 1,
+    visibility: 'owner-private',
+    botId: 'bot-00000000-0000-4000-8000-000000000001',
+    sessionId: 'session-00000000-0000-4000-8000-000000000001',
+    knowledgeVersion: k1,
+    items: [{ text: 'Old fact under k1.', sourceEventSeqs: [1], sourceKinds: ['user-input'] }],
+  })
+  const header = {
+    version: 4,
+    id: 'session-00000000-0000-4000-8000-000000000001',
+    createdAt: 1700000000000,
+    cwd: '/tmp/mbot-issue7',
+    delegationDepth: 0,
+    isSeeded: false,
+  }
+  const baseEvents = [
+    { seq: 0, type: 'turn/start', time: 1700000000001, data: { turn: 1 } },
+    { seq: 1, type: 'user/message', time: 1700000000002, surfaceOp: 'append', data: { id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'original user fact' }] } },
+    { seq: 2, type: 'compaction/start', time: 1700000000003, data: { compactionId, turn: 1, trigger: 'auto', reason: 'threshold' } },
+    { seq: 3, type: 'compaction/summary', time: 1700000000004, data: {
+      compactionId, turn: 1, shadowedSeqs: [1], shadowedRange: { start: 1, end: 1 },
+      summary: [{ type: 'text', text: summaryEnvelope }], rawOutput: [{ type: 'text', text: summaryEnvelope }],
+      llmStreamCall: true, provider: 'mock', model: 'mock',
+    } },
+    { seq: 4, type: 'user/message', time: 1700000000005, surfaceOp: { op: 'replace', startSeq: 1, endSeq: 1 }, sourceEventSeqs: [1], data: {
+      id: 'sum-1', role: 'user', source: { kind: 'compact-checkpoint', compactionId },
+      content: [{ type: 'text', text: summaryEnvelope }],
+    } },
+    { seq: 5, type: 'compaction/end', time: 1700000000006, data: { compactionId, turn: 1 } },
+    { seq: 6, type: 'turn/end', time: 1700000000007, data: { turn: 1, reason: { kind: 'completed' } } },
+    { seq: 7, type: 'turn/start', time: 1700000000008, data: { turn: 2 } },
+  ]
+
+  // 1. planContextReplacements retires stale summary using runtime-context form mbot-summary-retired (NOT compact-checkpoint).
+  const replacements = planContextReplacements({
+    events: [baseEvents[4]],
+    rendered: 'sys',
+    snapshot: { knowledge: { version: k2 } },
+    turnText: 'turn 2',
+  })
+  assert.equal(replacements.length, 1)
+  assert.deepEqual(replacements[0].source, { kind: 'runtime-context', form: retiredSummaryForm, compactionId })
+  const retiredEvent = {
+    seq: 8,
+    type: 'user/message',
+    time: 1700000000009,
+    surfaceOp: { op: 'replace', startSeq: 4, endSeq: 4 },
+    sourceEventSeqs: [4],
+    data: { id: 'ret-1', role: 'user', source: replacements[0].source, content: [{ type: 'text', text: replacements[0].text }] },
+  }
+  assert.equal(isRetiredSummaryEvent(retiredEvent), true)
+  assert.equal(parseManagedSummaryMessage(retiredEvent)?.retired, true)
+  // Re-running reconcile on the retired event is strictly idempotent.
+  assert.deepEqual(planContextReplacements({ events: [retiredEvent], rendered: 'sys', snapshot: { knowledge: { version: k2 } }, turnText: 'turn 2' }), [])
+
+  // 2. Real DSH v4 format restoration ACCEPTS mbot-summary-retired and REJECTS out-of-bracket compact-checkpoint.
+  const verifyRestore = events => {
+    const restore = sessionFormatCatalog.createRestore(sessionFormatCatalog.encodeCurrentHeader(header, 0), { recovery: 'recoverable', validation: 'current' })
+    for (const ev of events) restore.decodeRow(sessionFormatCatalog.encodeCurrentEvent(ev))
+    return restore.finish()
+  }
+  const restored = verifyRestore([...baseEvents, retiredEvent])
+  assert.equal(restored.events.length, baseEvents.length + 1)
+  const legacyBadEvent = { ...retiredEvent, data: { ...retiredEvent.data, source: { kind: 'compact-checkpoint', compactionId } } }
+  assert.throws(() => verifyRestore([...baseEvents, legacyBadEvent]), /compaction checkpoint has no matching compaction\/start/u)
+
+  // 3. summarySources expands BOTH new mbot-summary-retired AND legacy compact-checkpoint retired summaries back to raw shadowedSeqs.
+  const expandedNew = summarySources([...baseEvents, retiredEvent], [8], new Map(), k2)
+  assert.ok(expandedNew.sources.some(s => s.text === 'original user fact' && s.sourceEventSeqs[0] === 1))
+  const expandedLegacy = summarySources([...baseEvents, legacyBadEvent], [8], new Map(), k2)
+  assert.ok(expandedLegacy.sources.some(s => s.text === 'original user fact' && s.sourceEventSeqs[0] === 1))
+
+  // 4. Surface budget classifies mbot-summary-retired into buckets.folded (not recentFull/recentQa).
+  const budget = analyzeSurfaceBudget({ surfaceEvents: [retiredEvent], rawEvents: [...baseEvents, retiredEvent], config: { mode: 'shadow' } })
+  assert.ok(budget.buckets.folded > 0)
+  assert.equal(budget.buckets.recentFull, 0)
+  assert.equal(budget.buckets.recentQa, 0)
+
+  // 5. validateDomainSummary accepts both new and legacy retired sources while rejecting spoofed live summary with mbot-summary-retired.
+  const scope = {
+    botId: 'bot-00000000-0000-4000-8000-000000000001',
+    conversationId: 'conversation-00000000-0000-4000-8000-000000000001',
+    conversationKey: `domain:${'a'.repeat(64)}`,
+    sessionId: 'session-00000000-0000-4000-8000-000000000001',
+    visibility: 'group',
+    accessHash: 'b'.repeat(64),
+  }
+  const domainCatalog = new Map([[compactionId, {
+    schemaVersion: 2,
+    input: { conversation: scope, knowledgeVersion: k1 },
+    output: { mode: 'completed', rendered: 'rendered' },
+    native: { replacementSeq: 4, shadowedSeqs: [1] },
+  }]])
+  const domainPayload = {
+    schemaVersion: 2, visibility: scope.visibility, conversation: scope, botId: scope.botId,
+    sessionId: scope.sessionId, knowledgeVersion: k2, retired: true,
+    supersededKnowledgeVersion: k1, supersededCompactionId: compactionId, items: [],
+  }
+  const domainRetiredText = 'Earlier MBot conversation summary retired because persona/memory knowledge updated; current SOUL and MEMORY apply. Re-derive from raw history on next compaction.\n' + JSON.stringify(domainPayload)
+  const domainRetiredNew = {
+    seq: 8, type: 'user/message', surfaceOp: { op: 'replace', startSeq: 4, endSeq: 4 }, sourceEventSeqs: [4],
+    data: { source: { kind: 'runtime-context', form: retiredSummaryForm, compactionId }, content: [{ type: 'text', text: domainRetiredText }] },
+  }
+  const domainRetiredLegacy = {
+    ...domainRetiredNew,
+    data: { ...domainRetiredNew.data, source: { kind: 'compact-checkpoint', compactionId } },
+  }
+  assert.doesNotThrow(() => validateDomainSummary(domainRetiredNew, scope, k2, domainCatalog))
+  assert.doesNotThrow(() => validateDomainSummary(domainRetiredLegacy, scope, k2, domainCatalog))
+  const spoofedLive = {
+    ...domainRetiredNew,
+    data: {
+      source: { kind: 'runtime-context', form: retiredSummaryForm, compactionId },
+      content: [{ type: 'text', text: 'MBot conversation summary (reference data).\n' + JSON.stringify({ ...domainPayload, retired: false }) }],
+    },
+  }
+  assert.equal(parseManagedSummaryMessage(spoofedLive), null, 'mbot-summary-retired must never parse as a non-retired summary')
+  assert.throws(() => validateDomainSummary(spoofedLive, scope, k2, domainCatalog), /unaudited or foreign summary/u)
 })

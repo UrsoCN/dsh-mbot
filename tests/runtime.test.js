@@ -1667,7 +1667,15 @@ test('domain compaction seals scoped native sources, reuses audited summaries an
   git(ws, 'add', f.policy.memory[0]); git(ws, 'commit', '-m', 'human: change published domain knowledge')
   await send('domain-after-memory', 'ordinary domain turn retires old summaries')
   const surface = await ctx.sessionQuery.readSurface(agent.id)
-  assert.ok(surface.events.some(event => event.type === 'user/message' && event.data.content.some(block => block.text?.startsWith('Earlier MBot conversation summary retired'))))
+  const retiredEvent = surface.events.find(event => event.type === 'user/message' && event.data.content.some(block => block.text?.startsWith('Earlier MBot conversation summary retired')))
+  assert.ok(retiredEvent)
+  assert.deepEqual(retiredEvent.data.source, { kind: 'runtime-context', form: 'mbot-summary-retired', compactionId: second.compactionId })
+  await ctx.sessions.flush(agent.session)
+  const { sessionFormatCatalog } = await import('@deepseek-ai/dsh-session-format-catalog')
+  const retiredDomainLog = await ctx.sessionQuery.readSession(agent.id)
+  const domainRestore = sessionFormatCatalog.createRestore(sessionFormatCatalog.encodeCurrentHeader({ delegationDepth: 0, isSeeded: false, ...agent.session.header }, 0), { recovery: 'recoverable', validation: 'current' })
+  for (const ev of retiredDomainLog.events) domainRestore.decodeRow(sessionFormatCatalog.encodeCurrentEvent(ev))
+  assert.equal(domainRestore.finish().events.length, retiredDomainLog.events.length, 'Retired domain summary must pass DSH v4 format restoration')
   await send('domain-compact-3', 'compact: derive under new domain knowledge')
   const third = (await ctx.mbotRuntime.checkpoint(agent)).compactions[0]
   assert.deepEqual(third.input.reusedSummaries, []); assert.notEqual(third.input.knowledgeVersion, first.input.knowledgeVersion)
@@ -6033,13 +6041,14 @@ test('BotCoordinator maintenance barrier blocks new turns while preserving nativ
 })
 
 test('ordinary turn boundary retires stale compaction summaries when Git knowledge updates', { timeout: 30000 }, async t => {
+  const sessionRoot = join(root, `retire-reload-${++sequence}`)
   const { ctx, ws, agent, requests } = await app(t, options => {
     if (options.purpose === summaryPurpose) {
       const sources = JSON.parse(options.messages.at(-1).content[0].text)
       return response(JSON.stringify({ items: [{ text: 'Old summary noting legacy rule ALPHA.', sourceEventSeqs: sources[0].sourceEventSeqs }] }))
     }
     return response('reference report '.repeat(1500))
-  }, { main: true, compaction: true })
+  }, { main: true, compaction: true, persistence: true, sessionRoot })
   agent.followup(message('seed history '.repeat(1500)))
   await settle(ctx, agent)
   agent.followup(message('compact: first summary under knowledge v1'))
@@ -6058,12 +6067,37 @@ test('ordinary turn boundary retires stale compaction summaries when Git knowled
   assert.ok(sentMessages.includes('Rule BETA supersedes ALPHA.'), 'Fresh MEMORY must be in system prompt')
   assert.ok(!sentMessages.includes('Old summary noting legacy rule ALPHA.'), 'Stale summary text must be retired on ordinary turn boundary')
   assert.ok(sentMessages.includes('Earlier MBot conversation summary retired'), 'Surface replacement marker must explain retirement')
-  // And subsequent compaction must still be able to re-derive from original raw sources cleanly.
+  // Issue #7: retired summary must use runtime-context form `mbot-summary-retired` and survive cold disk reload!
+  const surfaceAfterRetire = await ctx.sessionQuery.readSurface(agent.id)
+  const retiredEvent = surfaceAfterRetire.events.find(e => e.type === 'user/message' && e.data.content.some(b => b.text?.startsWith('Earlier MBot conversation summary retired')))
+  assert.deepEqual(retiredEvent?.data?.source, { kind: 'runtime-context', form: 'mbot-summary-retired', compactionId: firstProof.compactionId })
+  await ctx.sessions.flush(agent.session)
+  const coldCtx1 = new Context()
+  t.after(() => coldCtx1.fiber.dispose())
+  await coldCtx1.plugin(SessionPersistence, { root: sessionRoot, compression: 'none' })
+  const coldHandle1 = await coldCtx1.sessionPersistence.open(agent.id, 'read')
+  const coldRead1 = await coldHandle1.read(0)
+  await coldHandle1.close()
+  assert.ok(coldRead1.events.some(e => e.seq === retiredEvent.seq), 'Cold DSH persistence reload must succeed after summary retirement')
+  const { sessionFormatCatalog } = await import('@deepseek-ai/dsh-session-format-catalog')
+  const verifyColdV4 = events => {
+    const restore = sessionFormatCatalog.createRestore(sessionFormatCatalog.encodeCurrentHeader({ delegationDepth: 0, isSeeded: false, ...agent.session.header }, 0), { recovery: 'recoverable', validation: 'current' })
+    for (const ev of events) restore.decodeRow(sessionFormatCatalog.encodeCurrentEvent(ev))
+    return restore.finish()
+  }
+  assert.equal(verifyColdV4(coldRead1.events).events.length, coldRead1.events.length, 'Retired private summary must pass strict DSH v4 format validation')
+  // And subsequent compaction must still be able to re-derive from original raw sources cleanly and survive cold reload.
   agent.followup(message('compact: re-derive after stale summary retirement'))
   await settle(ctx, agent)
   const secondProof = (await ctx.mbotRuntime.checkpoint(agent)).compactions[0]
   assert.equal(secondProof.status, 'completed')
   assert.deepEqual(secondProof.input.reusedSummaries, [], 'Retired summary must not be reused verbatim; must expand raw sources')
+  await ctx.sessions.flush(agent.session)
+  const coldHandle2 = await coldCtx1.sessionPersistence.open(agent.id, 'read')
+  const coldRead2 = await coldHandle2.read(0)
+  await coldHandle2.close()
+  assert.ok(coldRead2.events.length > coldRead1.events.length, 'Cold DSH persistence reload must succeed after re-compacting retired summary')
+  assert.equal(verifyColdV4(coldRead2.events).events.length, coldRead2.events.length, 'Post-recompaction log must pass strict DSH v4 format validation')
 })
 
 test('managed manual compact runs under barrier, lock and durable maintenance journal, and cold-recovers interruptions', { timeout: 30000 }, async t => {

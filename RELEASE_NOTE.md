@@ -4,6 +4,16 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 修复：摘要退役写入区间外 `compact-checkpoint` 致重启无法加载、重启绑定误报与陈旧成员缓存恢复（Issues #7 / #8，2026-12-12）
+
+- **Issue #7（严重）· 摘要退役事件改用合法 `runtime-context` 来源并保持下游全链与旧历史兼容**（`core/conversation/reconcile.js`、`core/conversation/compaction.js`、`plugin/dsh-adapter/prompt.js`、`core/conversation/surface-budget.js`）：
+  - **根因**：知识版本更新后，`planContextReplacements` 在后续普通回合（位于原 `compaction/start..end` 区间之外）通过 `surfaceOp: replace` 退役旧摘要时沿用了 `source.kind === 'compact-checkpoint'`；DSH `dsh-session-format-v3-to-v4` 加载校验要求任何替换型 `compact-checkpoint` 必须落在对应 compaction 括号内，导致宿主重启后会话报 `SessionFormatError: compaction checkpoint has no matching compaction/start` 无法恢复。
+  - **修复**：退役替换事件改用 `{ kind: 'runtime-context', form: 'mbot-summary-retired', compactionId }`；`core/conversation/compaction.js` 新增 `retiredSummaryForm` 与 `isRetiredSummaryEvent`，同步更新 `parseManagedSummaryMessage`、`summarySources`（避免 `runtime-context` 提前返回导致下次压缩丢弃被退役摘要的原始 `shadowedSeqs`）与 `validateDomainSummary`（禁止非退役摘要伪造 `mbot-summary-retired`，同时继续兼容历史已记录的旧 `compact-checkpoint` 退役事件）；`plugin/dsh-adapter/prompt.js` 的 `validateDomainSurface` 先验证退役摘要再进入通用 `runtime-context` 校验；`core/conversation/surface-budget.js` 的 `isCompactCheckpointEvent` 将 `mbot-summary-retired` 继续归入 `folded` 桶；`recentContextEvent` 保持不变以兼容已运行本地补丁的既有 `context-snapshot`。
+- **Issue #8 · 细化 `resolveBinding` 诊断并恢复陈旧 `workspaceRegistry` 成员缓存**（`plugin/binding.js`）：
+  - **根因**：`dsh-workspace` 的 `workspace.sessionIds` 会过滤启动时未进入 `sessionPaths` 缓存的会话（日志损坏导致启动列表跳过，或磁盘修复后未重扫）；此前 `resolveBinding` 将工作区缺失、目录冲突、会话损坏和成员缺失合并报成单一的 `Main Session workspace needs /mbot repair`，且 `dsh-workspace` 的 `attachSession` 在 `record.sessionIds` 已含该 ID 但 `sessionPaths` 缺失时首次调用会先裁剪而非重读 header。
+  - **修复**：区分工作区缺失/被替换/目录不匹配、归档、存储不可读/缺失与成员分离；当工作区存在且目录匹配但 `workspace.sessionIds` 暂缺主 Session 时，先经 `statNativeSession` 与 `resolveNativeAgent` 透出真实存储错误或 `SessionFormatError`；若目标 Session 健康且身份/目录匹配，则经 `ensureWorkspaceMembership` 幂等补挂成员（`provisionBinding` 同步复用，单次 `/mbot repair` 即可完成）并恢复打开。
+- **验证（Node v22.23.2，DSH `0.2.2-rc.5`）**：`npm run check:types`、串行 `core`（73/73，含真实 `sessionFormatCatalog.createRestore(..., { validation: 'current' })` 复现旧 `SessionFormatError` 并验证新 `mbot-summary-retired` 通过）+ `outbox` + `plugin`（含 Issue #8 全分支单测）+ `release-package` + `im-platform`（共 195/195）、`bash tests/run.sh`（64/64）、`tests/runtime.test.js` 摘要/域摘要/退役后真实 `SessionPersistence` 冷重载与二次压缩/预算/调度/睡眠专项（71/71 通过、1 项真实 API 跳过）、`npm run test:install`（tarball/source/git/web-tarball 四类全部通过；首次 `source` 阶段受桌面 `msedge` 瞬时进程触发保守 `/proc` 扫描拒绝，重跑公开流程全绿）与 `git diff --check` 全部通过。
+
 ### 新增与优化：模型修正 `insight` 候选、只读 `skill` 放行与 Headless 沙箱降级诊断（Issues #4 / #5 / #6，2026-12-12）
 
 - **Issue #6 · Headless 沙箱显式配置与降级可观测**（`core/workspace/config.js`、`lib/config.sh`、`lib/lint.sh`、`plugin/client.js`、`core/transaction/render.js`、`core/headless/run.js`、`core/maintenance/dream.js`）：

@@ -14,7 +14,7 @@ init 创建 Git 数据与身份、选择新 Bot，然后登记官方 DSH 工作�
 
 结果卡片给出工作区、Session ID 和 `#mbot-session=<Session ID>` 链接片段；在 DSH Web 地址后添加该片段可打开同一会话。插件消费片段后清除它，后续导航和选择由原生 UI 持有。控制结果来自原生命令事件，在 Session 层独立显示，默认不进入模型 role content。
 
-Host 的 `importBot` 继续作为只登记身份的 API；`ensureBinding(identity, {revision?, signal?})` 才创建/验证实体，返回登记快照；`resolveMainSession` 验证健康主会话，不因其持有数据锁而阻止打开。安装在只有 dsh-base 的 headless profile 时，Controller 不存在，init/import 只保存数据身份并提示；open/repair 明确要求完整原生服务，不创建另一套会话。独立 Bash CLI init 始终只初始化 Git 数据。
+Host 的 `importBot` 继续作为只登记身份的 API；`ensureBinding(identity, {revision?, signal?})` 才创建/验证实体，返回登记快照；`resolveMainSession` 验证健康主会话，不因其持有数据锁而阻止打开。若 `workspaceRegistry` 中存在匹配工作区但 `workspace.sessionIds` 暂缺目标主 Session（例如日志损坏导致启动列表跳过，或磁盘恢复后启动缓存陈旧），`resolveBinding` 先经 `statNativeSession` / `resolveNativeAgent` 核验真实会话状态：存储或格式损坏直接透出真实错误，不再统一误报 `Main Session workspace needs /mbot repair`；若目标 Session 与工作区均健康匹配，则幂等补挂成员（兼容 DSH `attachSession` 首次清理陈旧缓存、二次重读现活 header 的行为）并恢复打开。安装在只有 dsh-base 的 headless profile 时，Controller 不存在，init/import 只保存数据身份并提示；open/repair 明确要求完整原生服务，不创建另一套会话。独立 Bash CLI init 始终只初始化 Git 数据。
 
 ## 持久状态与失败恢复
 
