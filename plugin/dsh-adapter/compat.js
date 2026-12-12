@@ -39,7 +39,7 @@ export function probeHostCapabilities(ctx) {
     typert: has('typert'),
     // No verified public contract in the audited SDKs. In particular, an
     // arbitrary plugin's wakeSession() is not evidence of a native cold wake.
-    // See docs/sdk-compatibility.md before adding support for a future SDK.
+    // See docs/verification/sdk-compatibility.md before adding support for a future SDK.
     coldWakeApi: false,
     nativePauseApi: false,
     scopedInstructionExclusion: false,

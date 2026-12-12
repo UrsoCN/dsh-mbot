@@ -1,0 +1,65 @@
+# Bot 管理面板
+
+`0.2.0-rc.1` 发布了最小只读面板。开发分支（0.2.0 候选）的 DSH Plugins → MBot 页面已交付完整实例管理（创建、导入、选择、打开、修复、注销）、主动实体诊断以及数据/Runtime/原主 Session 模型配置编辑，并通过独立 QA、Chromium 全流程与四类安装验收。
+
+## 使用
+
+填写绝对数据目录（也支持 `~/`）后选择创建或导入。创建初始化独立 Git 数据并选中新 Bot；导入保留数据内容和当前选择，复用同一规范路径的既有身份。Web Host 会尝试建立原生工作区和主 Session；创建本身不调用模型。
+
+每个实例显示稳定 Bot ID、目录、默认角色、绑定状态和主 Session。选择只改变 profile 的默认 Bot，已绑定会话继续属于原实例。打开先经 Host 核验或修复绑定，再由原生 UI 导航，仅影响发起窗口。修复复用已预留身份和原生 Session，不把新的随机会话作为续聊替代。
+
+注销需在面板中再次确认具体实例。它调用既有退役协议，保留数据、历史、Inbox 和旧会话归属；忙碌或写者未知时拒绝。退役列表与活动列表分开。详细限制见 [实例](bot-instances.md)、[主 Session](main-session.md) 和 [注销](bot-removal.md)。
+
+## 配置表单
+
+在实例行点击“编辑配置”，读取该 Bot 的 `.mbot/config` 字面值、默认值、有效值与来源。留空删除该字段的仓库覆盖；环境覆盖仍优先，但保存前独立验证仓库值，非法值不能借合法环境覆盖通过。输入不执行 shell，不接受凭据字段。保存只提交修改过的字段，生成 `human: update config`；相同值不改写注释或新增提交。
+
+草稿持有读取时的 registry revision（服务返回 `registryRevision`）和 `config-v1:<sha256>` 内容版本，面板刷新不重设草稿的保存基准。版本按原文件字节和存在状态计算，修改注释也改变版本；普通业务提交不改变它。保存请求必须携带 `expectedVersion`，在双锁内比较，旧表单收到 `CONFIG_CONFLICT`，不写文件或提交。registry revision 继续独立校验实例归属，不能代替内容 CAS。
+
+非法值、忙碌、恢复待办或 Git 保存失败均保留原有效配置；提交前失败恢复原文件并只复位配置文件的 index。成功提交后的回执失败不撤销已提交配置。浏览器失败保留草稿和原版本，显式“重新载入（丢弃草稿）”后再编辑；断连后重新读取结果，不自动重试保存。
+
+Runtime 表单独立编辑 `workers` 和 `compactMaxBytes`。固定 SDK rc.5 的 `settings.describe` / `configForms` 只暴露 volatile 字段，Runtime 两项属于普通配置；因此由 owner-only 管理接口调用官方 `ConfigEditor.configuration/edit`。只定位唯一的 `mbot-runtime` / `dsh-mbot/runtime` entry，读取其实际有效值；`runtime-v1` 版本绑定当前 Loader 实例、完整配置和继承层，在 ConfigEditor 的 profile 锁内重新核验。旧版本返回 `RUNTIME_CONFLICT`，不保存；普通 Runtime 更新由官方 Loader 关闭、drain 和重新装配，原 Agent 闸门仍受既有交接规则保护。不把字段改为 volatile，也不手写 profile YAML。后台刷新保留草稿，拒绝保存后重新打开编辑取得有效值。此操作影响整个 profile 的 Runtime，并非单个 Bot 的数据配置。
+
+## 模型、凭据与原生实体
+
+配置编辑器从官方 `llm.listProviders/listModels/listConfigurableProviders` 读取多个 provider 的可用模型。凭据引用来自 `settings.describe({ redactSecrets: true })` 中该 provider 固定 `settingsPath` 的 `apiKeyEnv`（含模型覆盖），以及 provider 声明的 `nativeAuth.env`。只调用 `credentials.describe(ref)`，返回引用、是否配置、来源、可写性和固定掩码；不调用 `resolve`、不传回连接配置或凭据预览。没有凭据服务时仅报告该引用的环境存在状态。provider catalog 失败单独显示不可用。
+
+凭据值、provider 连接及新增模型由 DSH 自带 Models 页维护，MBot 不保存 key、不手改 profile YAML、不修改 `.env`。此处选择的是已经发布到原生 catalog 的 provider/model 引用。
+
+“保存主 Session 模型”只作用于该 Bot 已附着、原身份的私人主 Agent。未附着时先打开原主 Session，再重新载入表单；读取配置不 resolve/create 实体。Host 在 BotCoordinator 与所有已附着 Session 的 `Agent.runMaintenance` 内，持双数据锁检查未结算事务/干净工作树，校验 `model-v1` 版本及原生精确模型能力，再调用官方 `Agent.model.select` 和同一 Session 的 `flush`。不改变部署默认模型，不新建 Agent/Inbox，不修改普通模型请求。真实 Controller 的 `installModelSelection` hook 会在已经使用过的模型切换时生成说明；私人主 Session 只接受精确匹配原生旧 request/header、本步选择、官方正文和 source 的单条说明。未将 `model-selection` 加入外部输入许可，Worker/域沿用原拒绝规则。
+
+原生模型选择以 `model/selection` 事件持久保存，模型版本绑定 Bot ID、主 Session ID 和当前选择；旧选择返回 `MODEL_CONFLICT`。管理服务经 `MBotRuntime.selectMainModel` 进入原生维护和 flush，使 Cordis 按 Runtime 声明的依赖访问 `sessions`；不能在 Remote 调用方的 context 中直接读取 Runtime 的 `ctx.sessions`。它与数据配置、Runtime 配置分开保存，不提供跨插件的一次性原子事务。原生 append 后 flush 失败不能撤销该事件：服务返回失败及当前 `mainModel`，界面保留草稿，需重新载入确认已记录的选择。未知原生日志、锁、Git、恢复和 reserved 域边界保持原规则。
+
+## 诊断与失败处理
+
+打开面板、登记更新、窗口获得焦点时刷新诊断，面板可见期间每 15 秒复查，也可手动刷新。检查注册路径是否仍为同一规范目录、`.git`/`.mbot/config` 是否可访问，以及原生工作区、成员关系、归档状态和 Session 元数据。诊断使用官方 `sessionPersistence.stat`，不 resolve/create Agent，不取完整历史、不调用模型；`ready` 只表示这些检查通过，不代表全部数据 lint、模型或恢复能力正常。
+
+缺失数据需先恢复原目录；归档主 Session 需先在 DSH 恢复；未知格式或身份不一致保留现场。Controller/Runtime/persistence 缺失会明确显示尚未验证。单个实例异常不妨碍其他实例的创建或管理。
+
+每次写操作携带面板所见的 registry revision 和显式 Bot ID。过期请求通过 ConfigEditor 的锁内核验拒绝；创建在初始化前和登记保存时各核验一次。若目录已初始化但登记失败，保留数据供导入；若身份已保存但原生绑定失败，保留身份与失败状态供修复，不回滚成不存在。
+
+## Host 与客户端契约
+
+`plugin/management.js` 通过官方 Typert descriptor v2 注册 `mbotManagement.snapshot` / `execute`，使用 `TypertRemoteService` 的 Gateway binding。远程调用必须是认证的 Host owner；同进程可信插件可直接调用服务，不能将其称为同权限插件间安全沙箱。严格参数只接受固定操作、目录或稳定 Bot ID 及 revision，不暴露通用 argv、任意 service 调用或模型工具。配置写入缺少内容版本的旧请求拒绝。
+
+| action | 额外字段 | 返回 |
+|---|---|---|
+| `config-read` | `botId` | `configuration`、`models`、`mainModel` |
+| `config` | `botId, expectedVersion, updates` | `commit, version, configuration, effective, changed` |
+| `model` | `botId, expectedVersion, selection` | `mainModel` |
+| `runtime-read` | 无 | `runtimeConfiguration`（缺少原生 ConfigEditor 时为 null） |
+| `runtime` | `expectedVersion, updates`（严格限定布尔 workers 和整数 compactMaxBytes） | `runtimeConfiguration` |
+
+每项请求均含 `action, revision`；Runtime 请求不携带 Bot ID。数据配置写入通过管理队列、Runtime Bot/原生维护屏障和双锁，锁内再次核验登记 revision。已有主/预留/域 Session 归属而 Runtime 不可用时拒绝。数据型 headless Host 保留无原生实体的核心保存入口；核心 `updateWorkspaceConfig` 的 `expectedVersion` 可选，兼容既有 CLI 调用；浏览器写入强制提供它。
+
+浏览器保持 lazy-CJS 和无构建分发，先 `$mount` Remote 描述，再通过 `remote.mbotManagement` 注入取得服务；Runtime 普通配置由管理快照读取；Bot registry 仍由 `configForms` 订阅。离开面板移除计时器/监听，并忽略已卸载表单的迟到回执；插件关闭/卸载释放槽位、Remote 描述和 Host 服务。Host 不导入 client。
+
+## 验证
+
+P2 专项覆盖文件内容 CAS、相同 registry revision 的并发保存、环境覆盖与非法值、注释变化/无关 HEAD、Git 保存失败保留字节/index/有效值、owner-only、恢复待办拒绝、Host/浏览器 codec 一致性及多 provider 引用脱敏。真实原生 Agent 测试覆盖维护内模型选择与 flush、旧模型 CAS、非法模型、flush 失败保留事件、原 Session 的后续模型请求，以及忙碌时拒绝数据编辑。
+
+安装的 Web probe 直接调用固定 DSH `0.2.2-rc.5` 的 Settings/Credentials/LLM/Session 服务，验证数据配置 CAS、凭据只返回引用/掩码、原主 Session 模型事件与持久读取，不调用真实模型。
+
+原有 `npm run test:gui-management` 使用隔离 Web profile、tarball 与 Chromium，覆盖创建/导入/选择/修复/双窗口/刷新/断网/重启/注销/开关/卸载。`npm run test:gui-config` 使用 agent-browser、真实 tarball 和隔离 Web Host，核验创建/原主 Session、数据/模型/Runtime 三类编辑、双窗口内容 CAS/草稿保留、环境有效值、非法输入、重连、A/B 隔离、冷重启、开关和卸载。五次明确的 GUI 对话分别校验界面回复/提交卡片、实际 provider/model/Runtime 值、原生 request header 和同一 Git 审计；关闭浏览器及 Host 后以官方只读句柄解析两个原 Session 的持久日志。已脱敏保存值禁写掩码，仅可显式清除；表单只投递改动字段，后台刷新保留草稿。环境准备见 [PLUGIN](../../PLUGIN.md#浏览器验收)。
+
+完整 P2 配置编辑与 Chromium GUI 阶段的独立 QA、候选 CI、冷日志与产品清单 SHA-256 证据见 [0.2 阶段验收](../verification/0.2-acceptance.md#2-issueq-独立-qa-与确切候选-ci-交付汇总2026-12-07) 与 [p2-gui-validation.json](../verification/p2-gui-validation.json)。

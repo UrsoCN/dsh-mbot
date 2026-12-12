@@ -16,7 +16,7 @@ const get = flag => { const at = args.indexOf(flag); return at < 0 ? undefined :
 const command = get('--dsh')
 if (!command) throw new Error('Supply --dsh with an independently installed Harness executable')
 const repo = dirname(dirname(fileURLToPath(import.meta.url)))
-const manifest = JSON.parse(await readFile(join(repo, 'docs/sdk-compatibility-evidence.json'), 'utf8'))
+const manifest = JSON.parse(await readFile(join(repo, 'docs/verification/sdk-compatibility-evidence.json'), 'utf8'))
 const host = await resolveDshPackage(command)
 const audited = manifest.sdks.find(sdk => sdk.version === host.version)
 assert.ok(audited, `SDK ${host.version} is outside the dated verification matrix`)

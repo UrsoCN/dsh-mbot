@@ -19,7 +19,7 @@ try {
   await mkdir(packageRoot, { mode: 0o700 })
   run('tar', ['-xzf', artifact, '-C', packageRoot, '--strip-components=1'])
   const required = ['core/outbox/store.js', 'plugin/outbox.js', 'plugin/outbox-transport.js', 'plugin/outbox.d.ts',
-    'plugin/runtime.js', 'plugin/runtime.d.ts', 'plugin/mailbox-facade.js', 'docs/outbox.md', 'docs/request-replies.md']
+    'plugin/runtime.js', 'plugin/runtime.d.ts', 'plugin/mailbox-facade.js', 'docs/messaging/outbox.md', 'docs/messaging/request-replies.md']
   for (const path of required) {
     assert.ok(pack.files.some(file => file.path === path), `Missing ${path}`)
     assert.deepEqual(await readFile(join(packageRoot, path)), await readFile(join(cwd, path)), path)

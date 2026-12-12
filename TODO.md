@@ -1,39 +1,69 @@
 # TODO
 
-以 `0.2.0-rc.1` 为当前基线（2026-11-28）。本文件只保留未完成的执行事项；架构、路线依赖和远期大纲以 [DESIGN](DESIGN.md) 为准，已交付事项见 [RELEASE_NOTE](RELEASE_NOTE.md)。R1–R4 及 R5 首批热点优化已移出待办。
+已发布基线为 `0.2.0-rc.1`（2026-11-28），当前开发分支已完成核心重构 Phase 0–4、统一持久 journal、完整 P2 配置编辑与 Chromium GUI、opt-in 预算化主 Session 上下文、`insight` 记忆修正、可信 Host `replyOutbox` 与近期稳定性修复，进入 **`0.2.0` 发布准备阶段**。本文件只列未完成的执行事项与近期优先级；架构与规划大纲以 [DESIGN](DESIGN.md) 为准，已交付摘要见 [RELEASE_NOTE](RELEASE_NOTE.md)，阶段验收证据见 [0.2 阶段验收](docs/verification/0.2-acceptance.md)。
 
-2026-12-03 起不再安排旧版格式迁移、冻结 reader 和跨 ABI 升级的兼容收尾；后续契约按当前开发范围演进。核心调用链合流及已知 SDK 缺陷见 [架构](DESIGN.md#核心架构重构)，现存事务与恢复证据继续保留。
+> 暂缓项边界：固定 DSH `0.2.2-rc.5` 的 Bash 受管范围生命周期与冷恢复接口缺口（见 [已知缺陷](docs/runtime/native-runtime.md#bash-写者归属的-sdk-依赖) / 上游 Discussion #14809）及依赖它的 `bin/turn-writers.mjs` 清理继续暂缓，现有扫描与恢复边界保留；跨 ABI HMR 与旧格式兼容扩展已停止。
 
-## R5：持续运行与性能 -- 等待稳定发布后考虑集中测试验证
+---
 
-- [ ] 在真实隔离 Bot 连续观察至少 7 天，逐日人工核对预算、nightly 提交/报告、异常和恢复，并保存 `wiki/ops-log.md`；按 [运维验收](docs/operations.md#长期观察验收) 结算。
-- [ ] 验证持续收信下维护准入的公平性，并设计/验收活动回合后的 sleep 调度；当前 sleep 遇活动回合返回 busy，先 stop/等待收尾。
-- [ ] 用 `bench:runtime` 补数万轮历史、大 Worker 事件量、数百 MiB ignored 日志的数据与恢复耗时/峰值内存/子进程次数，按测量结果选择冷日志归档或受保护 checkpoint 锚点。
-- [ ] 在 Node 事务核稳定后评估缩锁和纯对话审计分层，验证写集/回滚隔离与单次结算，见 [性能规划](DESIGN.md#性能与事务演进)。
-- [ ] 设计版本化 Markdown 结构标记与记忆/看板分级归档，验证旧模板导入、格式变化和预算临界值。
+## 一、`0.2.0` 正式发布收口（当前窗口）
 
-## 上下文预算化与卡片化（主 Session，见 [Issue #3](https://github.com/UrsoCN/dsh-mbot/issues/3)）
+`0.2.0` 定位为**单所有者受管主 Session 稳定里程碑**（不含公开额外对话域、真实 IM 生产部署或 7 天观察）。发布动作按授权执行：
 
-- [ ] 在 Issue #3 已回报的 u/源 shadow 基线上，继续验证修复后的提醒目标、最终答复决策、多段子区间折叠、窄化错误 pin、地板攒批/回本闸门与 seq 追问质量；采集五桶 token、`cacheHitRatio`、`plannedSavedTokens`、`estimatedPaybackTurns`、`floorLimited`、`economics.status` 及受保护原因分解，再切换 `active` 校准水位与 `maxPaybackTurns` 并评估默认策略/每 Bot 独立策略。按需评估 `dsh-experimental-session-search` 检索质量与原生 `seq` 可信度（当前以精确 `seq` 配合 `session_event_read` 兜底），见 [预算化主 Session 上下文](docs/context-budgeting.md)。
+- [ ] 确认 `0.2.0` 发布范围，将 `package.json` / `package-lock.json` 与 `RELEASE_NOTE.md` / `README.md` 版本升至 `0.2.0`，按 [发布检查](docs/verification/plugin-standard-review.md) 完成干净工作树下的全量 `npm test`、`npm run test:install` 与 `npm pack` 核验。
+- [ ] 在获授权后创建并推送完整标签 `v0.2.0`，核验 GitHub Actions 双 Node 回归、8 路安装矩阵及 `release-artifact` 生成的 `tgz` / `SHA256SUMS` / `release.json`。
 
-## 记忆修正后续评测（见 [Issue #4](https://github.com/UrsoCN/dsh-mbot/issues/4)）
+---
 
-- [ ] 构造 5–10 个真实同类任务，做有/无 `wiki/insights.md` 尾部注入的对照评测（核验是否引用并避开旧错），并评估多 Bot 间共享 insight 的可见域边界。
+## 二、发布后快速闭环：实测校准与持续运行（高性价比、低工程成本）
 
-## P1：对话域、消息与写者扩展
+上述功能代码均已就绪，发布 `0.2.0` 后优先用真实运行数据校准策略与稳定性：
 
-- [ ] 在 [原生域上下文](docs/conversations.md#原生提示读工具与历史隔离) 基础上接通域信封的公开回合准入及实体激活；复用 conversationMailbox 和域回复证明，为实际 DSH profile 的 agent-instructions 等前置贡献者提供每域隔离配置（当前内部安装夹具显式关闭该全局贡献者），将当前内部模型夹具改为公开完整流程，覆盖不同用户/群/线程、跨域拒绝、重载与中断；与域维护一起验收后才开放 reserved 闸门。
-- [ ] 在已实现的 [域摘要与独立手动维护](docs/managed-compaction.md#独立域手动维护) 及 [全 Bot cutoff/唤醒基础](docs/sleep-wake.md#多对话-cutoff-与唤醒基础) 上接通默认多域 sleep 的 Dreaming/compact 阶段串联、所有者域维护命令与联合恢复；复用 [域 Dreaming 维护服务](docs/domain-dreaming.md)，接齐原生暂停/唤醒以避免睡眠收信生成未审计拒绝回合或依赖下一条输入驱动。固定 SDK 和候选均缺独立唤醒已有 Inbox 的公开入口，先补 [原生生命周期依赖](docs/sleep-wake.md#原生生命周期依赖)，再验证 cutoff、记忆更新、原 Session 唤醒及各阶段崩溃，完整验收后才开放额外域。
-- [ ] 接入真实 IM 适配器：所有者专用私聊可绑定主 Session，群/其他用户隔离；验证 QQ `@alias`、附件/路由恢复和回复不串域。
-- [ ] 接入独立 Bot 的异步 peer 信封、目标权限、correlation/causation 与 hops/TTL（回应 [Issue #5](https://github.com/UrsoCN/dsh-mbot/issues/5) 的跨 Bot 通信需求，保持 `botctl talk` 仅所有者可用）；验证 A/B 互相请求不持锁等待。
-- [ ] 扩展原生 Worker 的结构化目录 grants 与 Bash/文件/PTC 生命周期；覆盖并发写入、取消、晚到写者，并定义扩展版本恢复契约和 Worker compaction。
-- [ ] 在对应写者契约接齐后扩展后台/IPC、非只读旧契约及日志/原所有者丢失的迁移与恢复；保留未知现场拒绝路径。
+- [ ] **上下文预算 `shadow → active` 校准（[Issue #3](https://github.com/UrsoCN/dsh-mbot/issues/3)）**：在 u/源 shadow 基线上验证最新提醒目标过滤、最终答复决策抽取、多段子区间折叠、窄化错误 pin 与地板攒批/回本闸门；采集五桶 token、`cacheHitRatio`、`plannedSavedTokens`、`estimatedPaybackTurns`、`floorLimited`、`economics.status` 及受保护原因分解，再切 `active` 校准高低水位与 `maxPaybackTurns`，评估推荐默认值/每 Bot 策略；按需评估 `dsh-experimental-session-search` 检索质量与原生 `seq` 可信度，见 [预算化主 Session 上下文](docs/context/context-budgeting.md)。
+- [ ] **记忆修正效果对照评测（[Issue #4](https://github.com/UrsoCN/dsh-mbot/issues/4)）**：构造 5–10 个真实同类任务，做有/无 `wiki/insights.md` 尾部注入的对照评测（核验是否引用并避开旧错），并明确多 Bot 间共享 `insight` 的可见域边界。
+- [ ] **R5 真实持续运行观察**：在真实隔离 Bot 上连续观察至少 7 天，逐日人工核对预算、nightly 提交/报告、异常和恢复并保存 `wiki/ops-log.md`，按 [运维验收](docs/workspace/operations.md#长期观察验收) 结算。
 
-## 发布与配套交付
+---
 
-- [ ] 组合已独立交付的 [Host 原语](docs/host-primitives.md) 与 [undici 安全安装](docs/host-security-install.md)：使用固定来源、新完整锁与组合产物 proof，联合验证真实 HTTP/HTTPS CONNECT、同 Session/Inbox 恢复、无消息 wake 和 Polaris ARM64 隔离安装；不得用单层回执证明组合或生产部署。
-- [ ] 核心重构阶段验收后重新确认发布范围与版本，在获授权的新 tag 上核验远端 CI 与候选产物 job，发布规则见 [发布检查](docs/plugin-standard-review.md)。
-- [ ] 在 `ssh polaris-debian` 完整扫描 `/root/backups` 的“源”/“u”凭据来源格式，保留旧转换并生成新私有安全转换；只有全来源/Git blob 检查通过才部署。经官方导入/恢复绑定真实 Bot 与共享消息门面；Hermes 历史保留为私有来源参考，不合成原生 Session/Inbox/checkpoint。
-- [ ] 建立 50–100 条私有记忆评测，再决定全文索引/检索方案。
+## 三、近期最值得集中跟进的主线方向（`0.2.x → 0.3`）：P1 阶段 3a 受维护 Host 组合 → 公开对话域与完整多域维护 → 真实 IM 闭环
 
-P3 的身份、记忆治理、自演进、平台参与及多主体研究保留在 [DESIGN](DESIGN.md#远期研究p3)；选定具体实验后再拆出执行待办。
+**推荐理由**：
+1. **将已建成 ~90% 的沉没基础设施转化为可用产品能力**：当前仓库中体量最大的未开放资产——registry v3、`VIEW.json`、内部 v4/v5/v6 域事务、`conversationMailbox`、独立域 Dreaming 与手动 compact、全 Bot sleep cohort、`replyOutbox`，以及独立验收的 `host-primitives`、`host-security`（undici 8.14.1）和 `dsh-im`/`qq-sdk` 外部消费补丁——均已落地，但因缺少最后的组合与串联仍全部锁在 `reserved` 闸门后，用户尚未受益。
+2. **无外部上游死锁**：相比 Worker Bash 写者扫描器受上游 Discussion #14809 阻塞，本主线所需的三大原生原语（每 Session `disableAgentInstructions()`、原生持久暂停、无消息 `wake()`）与 `undici@8.14.1` 安全修复均已有本仓库维护补丁并通过独立 QA，可自主推进闭环。
+3. **直接解开后续生态与生产部署**：打通后即可解锁多端（Web + 专用 TG 私聊）与群聊/多用户隔离、为跨 Bot 异步 peer（Issue #5）提供现成的隔离域 + outbox 通道，并满足 Polaris 等真实设备的安全 Host 前置条件。
+
+**分步执行路径**：
+
+- [ ] **3a.1 组合受维护 Host 产物（原语 + 安全安装层）**：基于固定来源、新完整锁与组合产物 proof 合并 [Host 原语](docs/patches/host-primitives.md) 与 [undici 8.14.1 安全层](docs/patches/host-security-install.md)，联合验证真实 HTTP/HTTPS CONNECT、同 Session/Inbox 冷恢复、无消息 `wake()`、每 Session `disableAgentInstructions()` 及 Polaris ARM64 隔离安装（不以单层回执冒充组合证明）。
+- [ ] **3a.2 完整多域 `sleep`/`wake` 与联合恢复**：在 [域 Dreaming](docs/sessions/domain-dreaming.md)、[独立域手动 compact](docs/context/managed-compaction.md#独立域手动维护) 与 [多对话 sleep cohort](docs/context/sleep-wake.md#多对话-cutoff-与唤醒基础) 基础上，接入 3a.1 的原生暂停/无消息 `wake()`，实现默认多域 sleep 的私人/逐域 Dreaming 与 compact 阶段串联、所有者域维护命令及各阶段崩溃冷恢复。
+- [ ] **3a.3 公开隔离域回合准入与实体激活（解除 `reserved`）**：在 3a.1（每域隔离全局 `agent-instructions`）与 3a.2 联合验收通过后，复用 `conversationMailbox` 与域回复证明，将当前内部域模型夹具升级为公开完整流程，覆盖不同用户/群/线程、跨域拒绝、重载与中断恢复，最后放开 `reserved` 闸门。
+- [ ] **3a.4 接入真实 IM 适配器（Telegram / QQ）**：基于 [IM 外部消费补丁](docs/patches/im-platform-contracts.md) 与 [可信 Host outbox](docs/messaging/outbox.md) 接通真实平台绑定——所有者专用私聊可绑定主 Session，群/其他用户进入隔离域；验证 QQ `@alias` 路由、附件/路线恢复与回复绝不串域。
+
+---
+
+## 四、中期规划与配套演进
+
+### P1 阶段 3b：独立 Bot 异步 Peer 通信（[Issue #5](https://github.com/UrsoCN/dsh-mbot/issues/5)）
+
+- [ ] 复用 P1 3a 公开隔离域与 `replyOutbox`，接入独立 Bot 的异步 peer 信封、目标权限、correlation/causation 与 hops/TTL（保持 `botctl talk` 仅所有者可用、DSH Agent Teams 不作跨 Bot 总线）；验证 A/B 互相请求不持锁等待或死锁。
+
+### P1 阶段 4：原生 Worker 写工具与扩展恢复
+
+- [ ] 扩展原生 Worker 的结构化目录 grants、受 DSH 沙箱约束的文件/worktree/Bash/PTC 写工具生命周期与 Worker compaction（与 Issue #3 上下文预算协同，将重型编码与长调研从主 Session 外置）；覆盖并发写入、取消、晚到写者与扩展版本恢复契约（Bash 全进程扫描器清理仍以讨论 #14809 的上游契约为前提）。
+- [ ] 在对应写者契约接齐后，扩展后台/IPC、非只读旧契约及日志/原所有者丢失的迁移与恢复，保持未知现场保守拒绝路径。
+
+### 配套数据迁移与记忆评测
+
+- [ ] 在 `ssh polaris-debian` 完整补齐 `/root/backups` 中“源”/“u”的剩余未支持凭据格式与 YAML 规则，保留旧转换并在全新目录生成安全转换（全来源与可达 Git blob 核验通过后再经官方 `import`/恢复部署；Hermes 历史仅作私有参考，不合成原生 Session/Inbox/checkpoint），见 [Hermes 导入](docs/workspace/hermes-import.md)。
+- [ ] 建立 50–100 条真实私有记忆评测集（含模型执行与所有者语义复核），再评估全文索引或检索方案。
+
+### R5 规模性能与结构演进（稳定观察后推进）
+
+- [ ] 验证持续收信下维护准入的公平性，并设计/验收活动回合后的 `sleep` 调度（当前 `sleep` 遇活动回合返回 busy）。
+- [ ] 用 `bench:runtime` 测量数万轮历史、大 Worker 事件量与数百 MiB ignored 日志的耗时/峰值内存/子进程次数，按测量结果决定冷日志归档或受保护 checkpoint 锚点。
+- [ ] 在 Node 事务核长期稳定后评估缩锁与纯对话审计分层，验证写集/回滚隔离与恢复/Dreaming 等价性，见 [性能与事务演进](DESIGN.md#性能与事务演进)。
+- [ ] 设计版本化 Markdown 结构标记与记忆/看板分级归档，验证旧模板导入、格式演进与预算临界值。
+
+---
+
+P3（数字身份、隔离工具自演进、自主开源贡献、跨平台社会存在与多主体实验）保留在 [DESIGN](DESIGN.md#远期研究p3)；选定具体实验后再拆入可执行待办。

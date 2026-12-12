@@ -1,5 +1,5 @@
 // Deterministic, SDK-free budgeted surface analyzer & high/low watermark fold planner
-// for owner-private managed main Sessions (see docs/context-budgeting.md).
+// for owner-private managed main Sessions (see docs/context/context-budgeting.md).
 import { extractDecisions, extractDecisionEntries, finalAssistantText, TASK_EXTRACTION_VERSION } from './decisions.js'
 export { extractDecisions } from './decisions.js'
 
