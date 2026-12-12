@@ -16,12 +16,16 @@
 
 - [ ] 在 Issue #3 已回报的 u/源 shadow 基线上，继续验证修复后的提醒目标、最终答复决策、多段子区间折叠、窄化错误 pin、地板攒批/回本闸门与 seq 追问质量；采集五桶 token、`cacheHitRatio`、`plannedSavedTokens`、`estimatedPaybackTurns`、`floorLimited`、`economics.status` 及受保护原因分解，再切换 `active` 校准水位与 `maxPaybackTurns` 并评估默认策略/每 Bot 独立策略。按需评估 `dsh-experimental-session-search` 检索质量与原生 `seq` 可信度（当前以精确 `seq` 配合 `session_event_read` 兜底），见 [预算化主 Session 上下文](docs/context-budgeting.md)。
 
+## 记忆修正后续评测（见 [Issue #4](https://github.com/UrsoCN/dsh-mbot/issues/4)）
+
+- [ ] 构造 5–10 个真实同类任务，做有/无 `wiki/insights.md` 尾部注入的对照评测（核验是否引用并避开旧错），并评估多 Bot 间共享 insight 的可见域边界。
+
 ## P1：对话域、消息与写者扩展
 
 - [ ] 在 [原生域上下文](docs/conversations.md#原生提示读工具与历史隔离) 基础上接通域信封的公开回合准入及实体激活；复用 conversationMailbox 和域回复证明，为实际 DSH profile 的 agent-instructions 等前置贡献者提供每域隔离配置（当前内部安装夹具显式关闭该全局贡献者），将当前内部模型夹具改为公开完整流程，覆盖不同用户/群/线程、跨域拒绝、重载与中断；与域维护一起验收后才开放 reserved 闸门。
 - [ ] 在已实现的 [域摘要与独立手动维护](docs/managed-compaction.md#独立域手动维护) 及 [全 Bot cutoff/唤醒基础](docs/sleep-wake.md#多对话-cutoff-与唤醒基础) 上接通默认多域 sleep 的 Dreaming/compact 阶段串联、所有者域维护命令与联合恢复；复用 [域 Dreaming 维护服务](docs/domain-dreaming.md)，接齐原生暂停/唤醒以避免睡眠收信生成未审计拒绝回合或依赖下一条输入驱动。固定 SDK 和候选均缺独立唤醒已有 Inbox 的公开入口，先补 [原生生命周期依赖](docs/sleep-wake.md#原生生命周期依赖)，再验证 cutoff、记忆更新、原 Session 唤醒及各阶段崩溃，完整验收后才开放额外域。
 - [ ] 接入真实 IM 适配器：所有者专用私聊可绑定主 Session，群/其他用户隔离；验证 QQ `@alias`、附件/路由恢复和回复不串域。
-- [ ] 接入独立 Bot 的异步 peer 信封、目标权限、correlation/causation 与 hops/TTL；验证 A/B 互相请求不持锁等待。
+- [ ] 接入独立 Bot 的异步 peer 信封、目标权限、correlation/causation 与 hops/TTL（回应 [Issue #5](https://github.com/UrsoCN/dsh-mbot/issues/5) 的跨 Bot 通信需求，保持 `botctl talk` 仅所有者可用）；验证 A/B 互相请求不持锁等待。
 - [ ] 扩展原生 Worker 的结构化目录 grants 与 Bash/文件/PTC 生命周期；覆盖并发写入、取消、晚到写者，并定义扩展版本恢复契约和 Worker compaction。
 - [ ] 在对应写者契约接齐后扩展后台/IPC、非只读旧契约及日志/原所有者丢失的迁移与恢复；保留未知现场拒绝路径。
 

@@ -5,7 +5,7 @@ repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 root=$(mktemp -d /tmp/mbot-ops-tests.XXXXXX)
 trap 'code=$?; if ((code==0)); then rm -rf -- "$root"; else printf "Ops artifacts: %s\n" "$root" >&2; fi' EXIT
 trap 'printf "Ops FAIL line %s\n" "$LINENO" >&2' ERR
-unset MBOT_WS MBOT_RUN_ID MBOT_BOT MBOT_CLI_WS MBOT_GRANTS MBOT_PUSH_AFTER_DREAM MBOT_PUSH_TIMEOUT
+unset MBOT_WS MBOT_RUN_ID MBOT_BOT MBOT_CLI_WS MBOT_GRANTS MBOT_PUSH_AFTER_DREAM MBOT_PUSH_TIMEOUT MBOT_HEADLESS_SANDBOX
 export XDG_CONFIG_HOME=$root/config XDG_STATE_HOME=$root/state DSH_HOME=$root/dsh
 export MBOT_DSH=$repo/tests/fake-dsh MBOT_TIMEOUT=5 MBOT_FAKE_ARTIFACTS=$root/probes
 export GIT_AUTHOR_NAME='mbot ops tests' GIT_AUTHOR_EMAIL=mbot-tests@example.invalid

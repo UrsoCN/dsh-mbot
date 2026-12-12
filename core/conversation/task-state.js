@@ -8,6 +8,7 @@ import { resolveStateRoot, workspaceKey } from '../transaction/state.js'
 import { parseBoardRows } from '../workspace/lint.js'
 import { scrubText } from '../transaction/render.js'
 import { extractDecisionEntries, extractHumanGoal, isOperationalGoal, TASK_EXTRACTION_VERSION } from './decisions.js'
+import { readInsights, selectRelevantInsights } from './insights.js'
 
 function workingSetDir(workspace, env = process.env) {
   let canonical = workspace
@@ -166,9 +167,13 @@ export function readActiveBoardSummary(workspace, maxRows = 12) {
   }
 }
 
-export function formatTailWorkingContext({ workspace, taskState = null, maxBoardRows = 12 }) {
+export function formatTailWorkingContext({ workspace, taskState = null, query = '', maxBoardRows = 12, maxInsights = 3 }) {
   const board = readActiveBoardSummary(workspace, maxBoardRows)
   const state = taskState ?? readTaskState(workspace)
+  const insights = selectRelevantInsights(readInsights(workspace), {
+    query: query || state?.goal || '',
+    maxItems: maxInsights,
+  })
   const payload = {}
   if (state && (state.goal || state.decisions?.length || state.touchedFiles?.length || state.lastError || state.evidence?.length)) {
     payload.taskState = {
@@ -182,6 +187,7 @@ export function formatTailWorkingContext({ workspace, taskState = null, maxBoard
     }
   }
   if (board.length) payload.activeBoard = board
+  if (insights.length) payload.relevantInsights = insights
   return Object.keys(payload).length ? payload : null
 }
 

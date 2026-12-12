@@ -162,7 +162,7 @@ export async function runHeadless({ cliWorkspace, frameworkRoot, env = process.e
         const lockInode = snapshotIgnoredFiles(workspace, scratch, { gitDir })
         const startedAt = new Date().toISOString().replace(/\.\d{3}Z$/u, 'Z'), start = Date.now()
         const childEnv = { ...env, MBOT_RUN_ID: runId, MBOT_WS: workspace, MBOT_MODE: mode, MBOT_BOT: bot, MBOT_DSH: program, MBOT_GRANTS: dream ? '' : config.MBOT_GRANTS, PATH: join(frameworkRoot, 'bin') + ':' + (env.PATH || '') }
-        const args = ['--profile', 'headless', '--patch', join(frameworkRoot, dream ? 'patches/dream.yml' : 'patches/run.yml'), ...grants.flatMap(path => ['--add-dir', path]), '--json', '--permission-mode', 'workspace-write', '--approval-policy', 'never', '-']
+        const args = ['--profile', 'headless', '--patch', join(frameworkRoot, dream ? 'patches/dream.yml' : 'patches/run.yml'), ...grants.flatMap(path => ['--add-dir', path]), '--json', '--permission-mode', config.MBOT_HEADLESS_SANDBOX, '--approval-policy', 'never', '-']
         let rc, elapsed, audit, failed, published, pushMessage = '', validating = false
         const raw = () => {
           guardParent(workspace, `.mbot/runs/${runId}.jsonl`)
@@ -190,7 +190,7 @@ export async function runHeadless({ cliWorkspace, frameworkRoot, env = process.e
               if (current.dev !== inode.dev || current.ino !== inode.ino || realpathSync(gitDir) !== gitDir) throw new Error('Git directory replaced during run')
               const { observedHead } = runGuard({ workspace, scratch, baseHead, baseRef, gitDir, lockInode, boardMaxLines: config.MBOT_BOARD_MAX_LINES, mode, dreamReport: prepared?.report || '' })
               if (dream) validateDream(workspace, scratch, baseHead, prepared.report, config)
-              audit = renderAudit({ workspace, scratch, runId, mode, bot, task, request, elapsed, rc, baseHead, observedHead, startedAt, secrets, grants: scrubValue(grants, secrets), recordViolation })
+              audit = renderAudit({ workspace, scratch, runId, mode, bot, task, request, elapsed, rc, baseHead, observedHead, startedAt, secrets, grants: scrubValue(grants, secrets), sandboxMode: config.MBOT_HEADLESS_SANDBOX, recordViolation })
               raw()
               failed = !audit.meta.success
               if (dream) published = publishDream(workspace, scratch, baseHead, prepared, audit, failed, secrets)
@@ -229,9 +229,13 @@ export async function runHeadless({ cliWorkspace, frameworkRoot, env = process.e
             result: () => {
               const final = audit.cleanEvents.findLast(event => event.type === 'final')?.text || ''
               const detail = failed ? headlessFailureDetail(audit, final) : ''
+              const sandboxWarning = audit.meta.sandbox_degraded
+                ? `Warning: sandbox backend unavailable (mode=${config.MBOT_HEADLESS_SANDBOX}); bash tool degraded (${audit.meta.sandbox_degraded_calls || 1} blocked call(s)). Install bubblewrap/Landlock or explicitly set MBOT_HEADLESS_SANDBOX=danger-full-access if host isolation is managed externally.\n`
+                : ''
               return {
                 exitCode: failed ? 1 : 0,
                 stdout: pushMessage
+                  + sandboxWarning
                   + (final ? final + '\n' : '')
                   + (detail ? detail + '\n' : '')
                   + `${mode} ${runId}: success=${failed ? 0 : 1}; record=${workspace}/${published.record}\n`,

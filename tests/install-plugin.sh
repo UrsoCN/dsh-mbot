@@ -61,7 +61,7 @@ const required = [
   "core/workspace/config.js", "core/workspace/index.js", "core/workspace/lint.js", "core/workspace/redact.js",
   "core/board/index.js", "core/conversation/hash.js", "core/conversation/profile.js",
   "core/conversation/context.js", "core/conversation/reconcile.js", "core/conversation/compaction.js", "core/conversation/message.js",
-  "core/conversation/decisions.js", "core/conversation/legacy-decisions.js", "core/conversation/surface-budget.js", "core/conversation/task-state.js",
+  "core/conversation/decisions.js", "core/conversation/insights.js", "core/conversation/legacy-decisions.js", "core/conversation/surface-budget.js", "core/conversation/task-state.js",
   "core/maintenance/evidence.js", "core/maintenance/journal.js", "core/maintenance/domain-transaction.js",
   "core/maintenance/domain-dream-source.js", "core/maintenance/domain-dream-plan.js", "core/maintenance/domain-dream-audit.js",
   "core/maintenance/domain-dream-transaction.js", "core/maintenance/domain-compact-audit.js", "core/maintenance/domain-compact-transaction.js",

@@ -17,7 +17,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { parseConfig, readConfigFile, readWorkspaceConfigFile, resolveWorkspaceConfig, workspaceDefaults, workspaceConfigSnapshot, workspaceConfigVersion } from '../core/workspace/config.js'
 import { initWorkspace, initWorkspaceLocked, loadWorkspace, renderBootContext } from '../core/workspace/index.js'
 import { checkBoard, countChars, countLines, lintWorkspace, parseBoardRows } from '../core/workspace/lint.js'
-import { addBoardTask, appendRememberCandidate, appendTaskResult, setBoardTask, showBoard, showTask } from '../core/board/index.js'
+import { addBoardTask, appendRememberCandidate, appendTaskResult, parseRememberArgs, setBoardTask, showBoard, showTask } from '../core/board/index.js'
 import { safeRepoPath, safeRepoPathSync } from '../core/repo/index.js'
 import { acquireFlock, buildFlockExecArgs, withRepoLock } from '../core/repo/lock.js'
 import { createGitBatchReader } from '../core/repo/batch.js'
@@ -26,12 +26,15 @@ import { applyRedactions, redactionSpans } from '../core/transaction/reply-proof
 import { currentBootId, processStart, validBootId } from '../core/transaction/process.js'
 import { HostWriteProxy, sendProxyRequest } from '../core/transaction/write-proxy.js'
 import { guardParent, snapshotIgnoredFiles, runGuard, recordViolation } from '../core/transaction/guard.js'
-import { captureSecrets, scrubText, scrubValue, renderAudit, parseRawEvents } from '../core/transaction/render.js'
+import { captureSecrets, detectSandboxDegradation, scrubText, scrubValue, renderAudit, parseRawEvents } from '../core/transaction/render.js'
 import { extractCredentialYamlSecrets, redact } from '../core/workspace/redact.js'
 import { runHeadless } from '../core/headless/run.js'
 import { extractDecisionEntries } from '../core/conversation/decisions.js'
 import { analyzeSurfaceBudget, planSurfaceBudget, extractDecisions, isFoldedTurnEvent, isRollupEvent } from '../core/conversation/surface-budget.js'
 import { extractTaskStateUpdate, formatTailWorkingContext, readDreamConsumedBeforeSeq, readDreamConsumedTurns, readTaskState, spillToolArtifact, writeTaskState } from '../core/conversation/task-state.js'
+import { parseInsightsMarkdown, readInsights, selectRelevantInsights } from '../core/conversation/insights.js'
+import { domainToolCommand, toolCommand } from '../core/conversation/tools.js'
+import { prepareDream } from '../core/maintenance/dream.js'
 import { COMPACTION_FOLD_SOURCE_VERSION, summaryRequest, summarySources, verifyCompactionSources } from '../core/conversation/compaction.js'
 import { foldSurface } from '@deepseek-ai/dsh-session'
 import { readOptionalCardsAtCommit } from '../core/conversation/cards.js'
@@ -2342,4 +2345,202 @@ test('context budget enforces floor-aware batch hysteresis and default maxPaybac
   assert.equal(bypassed.economics.status, 'planned')
   assert.equal(bypassed.applied, true)
   assert.deepEqual(bypassed.replacements.map(r => r.turn), [2])
+})
+
+test('Issue #6 headless sandbox config validation, opt-in mode forwarding, and explicit SANDBOX_UNAVAILABLE degradation reporting', async t => {
+  // 1. Safe default and strict validation.
+  assert.equal(workspaceDefaults.MBOT_HEADLESS_SANDBOX, 'workspace-write')
+  assert.equal(resolveWorkspaceConfig({}).MBOT_HEADLESS_SANDBOX.value, 'workspace-write')
+  assert.equal(resolveWorkspaceConfig({ MBOT_HEADLESS_SANDBOX: 'read-only' }).MBOT_HEADLESS_SANDBOX.value, 'read-only')
+  assert.equal(resolveWorkspaceConfig({ MBOT_HEADLESS_SANDBOX: 'danger-full-access' }).MBOT_HEADLESS_SANDBOX.value, 'danger-full-access')
+  assert.equal(resolveWorkspaceConfig({ MBOT_HEADLESS_SANDBOX: 'workspace-write' }, { MBOT_HEADLESS_SANDBOX: 'danger-full-access' }).MBOT_HEADLESS_SANDBOX.source, 'env')
+  assert.throws(() => resolveWorkspaceConfig({ MBOT_HEADLESS_SANDBOX: 'unconfined' }), /MBOT_HEADLESS_SANDBOX must be one of/u)
+
+  // 2. Sandbox degradation detector catches both DSH prose and SANDBOX_UNAVAILABLE code.
+  assert.deepEqual(detectSandboxDegradation([
+    { type: 'tool_result', error: 'Error: sandbox mode "workspace-write" is requested but no sandbox backend is usable on this host; refusing to run the command unconfined.' },
+    { type: 'tool_result', result: 'ok' },
+  ]), { degraded: true, calls: 1 })
+  assert.deepEqual(detectSandboxDegradation([{ type: 'error', code: 'SANDBOX_UNAVAILABLE', message: 'missing bwrap' }]), { degraded: true, calls: 1 })
+  assert.deepEqual(detectSandboxDegradation([{ type: 'tool_result', result: 'ok' }]), { degraded: false, calls: 0 })
+
+  // 3. End-to-end headless dream & run with fake DSH capturing --permission-mode and simulating sandbox degradation.
+  const base = await mkdtemp('/tmp/mbot-issue6-sandbox.')
+  t.after(() => rm(base, { recursive: true, force: true }))
+  const ws = join(base, 'ws'), fakeDsh = join(base, 'fake-dsh'), argsLog = join(base, 'dsh-args.txt')
+  await writeFile(fakeDsh, [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    `printf '%s\\n' "$*" > ${JSON.stringify(argsLog)}`,
+    'cat >/dev/null',
+    'if [[ "${FAKE_DEGRADED:-0}" == "1" ]]; then',
+    '  if [[ "$MBOT_MODE" == "dream" ]]; then',
+    '    mkdir -p "$MBOT_WS/dream-reports"',
+    '    cat <<\'REPORT\' > "$MBOT_WS/dream-reports/${MBOT_RUN_ID}.md"',
+    '## 新增',
+    '- 无',
+    '## 修改',
+    '- 无',
+    '## 删除',
+    '- 无',
+    '## 丢弃的候选',
+    '- 无',
+    '## 待裁决',
+    '- 无',
+    'REPORT',
+    '  fi',
+    '  cat <<\'EVENTS\'',
+    '{"type":"tool_call","tool":"bash","input":{"command":"wc -l MEMORY.md"}}',
+    '{"type":"tool_result","tool":"bash","isError":true,"error":"Error: sandbox mode \\"workspace-write\\" is requested but no sandbox backend is usable on this host; refusing to run the command unconfined."}',
+    '{"type":"final","reason":{"kind":"completed"},"text":"Completed with file tools."}',
+    'EVENTS',
+    'else',
+    '  cat <<\'EVENTS\'',
+    '{"type":"final","reason":{"kind":"completed"},"text":"Completed cleanly."}',
+    'EVENTS',
+    'fi',
+  ].join('\n'), { mode: 0o755 })
+  const env = {
+    ...process.env,
+    XDG_CONFIG_HOME: join(base, 'config'),
+    MBOT_DSH: fakeDsh,
+    MBOT_TIMEOUT: '15',
+    GIT_AUTHOR_NAME: 'mbot tests', GIT_AUTHOR_EMAIL: 'mbot-tests@example.invalid',
+    GIT_COMMITTER_NAME: 'mbot tests', GIT_COMMITTER_EMAIL: 'mbot-tests@example.invalid',
+  }
+  delete env.MBOT_HEADLESS_SANDBOX
+  initWorkspace(ws, { templateDir: join(root, 'templates/workspace'), env })
+
+  // Default mode: workspace-write, degraded dream still commits cleanly AND surfaces explicit host warnings.
+  const dreamRes = await runHeadless({ cliWorkspace: ws, frameworkRoot: root, env: { ...env, FAKE_DEGRADED: '1' }, dream: true })
+  assert.equal(dreamRes.exitCode, 0)
+  assert.match(await readFile(argsLog, 'utf8'), /--permission-mode workspace-write/u)
+  assert.match(dreamRes.stdout, /Warning: sandbox backend unavailable \(mode=workspace-write\); bash tool degraded \(1 blocked call\(s\)\)/u)
+  const dreamRecordMatch = /record=([^\n]+)/u.exec(dreamRes.stdout)
+  assert.ok(dreamRecordMatch)
+  const dreamReport = await readFile(dreamRecordMatch[1], 'utf8')
+  assert.match(dreamReport, /Warning: headless sandbox backend unavailable \(mode=workspace-write\)/u)
+  const dreamMeta = JSON.parse(await readFile(dreamRecordMatch[1].replace(/\.md$/u, '.meta.json'), 'utf8'))
+  assert.equal(dreamMeta.sandbox_mode, 'workspace-write')
+  assert.equal(dreamMeta.sandbox_degraded, true)
+  assert.equal(dreamMeta.sandbox_degraded_calls, 1)
+
+  // Explicit opt-in MBOT_HEADLESS_SANDBOX=danger-full-access forwards cleanly without degradation warning.
+  const optInRes = await runHeadless({
+    cliWorkspace: ws, frameworkRoot: root,
+    env: { ...env, MBOT_HEADLESS_SANDBOX: 'danger-full-access', FAKE_DEGRADED: '0' },
+    bot: 'chief', request: 'check status',
+  })
+  assert.equal(optInRes.exitCode, 0)
+  assert.match(await readFile(argsLog, 'utf8'), /--permission-mode danger-full-access/u)
+  assert.ok(!optInRes.stdout.includes('Warning: sandbox backend unavailable'))
+  const runRecordMatch = /record=([^\n]+)/u.exec(optInRes.stdout)
+  const runMeta = JSON.parse(await readFile(runRecordMatch[1].replace(/\.md$/u, '.meta.json'), 'utf8'))
+  assert.equal(runMeta.sandbox_mode, 'danger-full-access')
+  assert.equal(runMeta.sandbox_degraded, undefined)
+})
+
+test('Issue #4 first-class insight candidates, Dream reference context, and tail working-set retrieval', async t => {
+  const base = await mkdtemp('/tmp/mbot-issue4-insights.')
+  t.after(() => rm(base, { recursive: true, force: true }))
+  const ws = join(base, 'ws')
+  const env = {
+    ...process.env,
+    XDG_CONFIG_HOME: join(base, 'config'),
+    MBOT_STATE_DIR: join(base, 'state'),
+    GIT_AUTHOR_NAME: 'mbot tests', GIT_AUTHOR_EMAIL: 'mbot-tests@example.invalid',
+    GIT_COMMITTER_NAME: 'mbot tests', GIT_COMMITTER_EMAIL: 'mbot-tests@example.invalid',
+  }
+  initWorkspace(ws, { templateDir: join(root, 'templates/workspace'), env })
+
+  // 1. Strict validation: insight requires all four fields (before/evidence/after/salience 1-5).
+  assert.throws(() => parseRememberArgs(['--kind', 'insight', '--before', 'A', '--evidence', 'E', '--after', 'B']), /requires --before, --evidence, --after, and --salience/u)
+  assert.throws(() => parseRememberArgs(['--kind', 'insight', '--before', 'A', '--evidence', 'E', '--after', 'B', '--salience', '6']), /1 and 5/u)
+  assert.throws(() => parseRememberArgs(['fact text', '--before', 'A']), /require --kind insight/u)
+  assert.throws(() => parseRememberArgs(['fact text', '--kind', 'insight', '--before', 'A', '--evidence', 'E', '--after', 'B', '--salience', '4']), /instead of positional fact/u)
+  assert.throws(() => toolCommand({ action: 'remember', kind: 'insight', before: 'A', evidence: 'E', after: 'B', salience: 0 }), /1 and 5/u)
+  assert.throws(() => toolCommand({ action: 'remember', text: 'x', before: 'A' }), /require kind=insight/u)
+  // Isolated domain toolCommand remains strictly action+text only.
+  const validDomainScope = {
+    botId: 'bot-00000000-0000-0000-0000-000000000001',
+    conversationId: 'conversation-00000000-0000-0000-0000-000000000001',
+    conversationKey: `domain:${'a'.repeat(64)}`,
+    sessionId: 'session-00000000-0000-0000-0000-000000000001',
+    visibility: 'group',
+    accessHash: 'b'.repeat(64),
+  }
+  assert.throws(() => domainToolCommand(
+    { action: 'remember', kind: 'insight', before: 'A', evidence: 'E', after: 'B', salience: 4 },
+    { conversation: validDomainScope, role: 'chief', candidateVersion: 1, documents: [] },
+    'call-1',
+  ), /outside the published conversation view/u)
+
+  // 2. Valid insight candidate appends structured line via both toolCommand -> executeBotctlInProcess and direct API.
+  const cmd = toolCommand({
+    action: 'remember',
+    kind: 'insight',
+    before: 'Thought compaction only replayed assistant text',
+    evidence: 'dsh-llm-deepseek replay trace [seq 80]',
+    after: 'Reasoning blocks are replayed as thinking and take 51.7% of surface',
+    salience: 5,
+    topic: 'context-budget',
+    as: 'chief',
+  })
+  const execRes = await executeBotctlInProcess({ workspace: ws, args: cmd.argv, env })
+  assert.equal(execRes.exitCode, 0, execRes.stderr)
+  const inboxFile = /Remembered in (inbox\/[^\s]+)/u.exec(execRes.stdout)?.[1]
+  assert.ok(inboxFile)
+  const inboxText = await readFile(join(ws, inboxFile), 'utf8')
+  assert.match(inboxText, /^- \[insight\|salience=5\|topic=context-budget\] before: Thought compaction only replayed assistant text \| evidence: dsh-llm-deepseek replay trace \[seq 80\] \| after: Reasoning blocks are replayed as thinking and take 51\.7% of surface \[by: chief;/mu)
+
+  // Without wiki/insights.md, formatTailWorkingContext stays unchanged and prepareDream does not mention wiki/insights.md context.
+  assert.equal(formatTailWorkingContext({ workspace: ws }), null)
+  const headNoInsights = gitSync(ws, ['rev-parse', 'HEAD']).trim()
+  const cfg = loadWorkspace({ cliWorkspace: ws, frameworkRoot: root, env }).config
+  const prepBefore = prepareDream(ws, root, headNoInsights, 'run-no-ins', cfg)
+  assert.ok(!prepBefore.prompt.includes('以下是当前参考数据：wiki/insights.md'))
+
+  // 3. Committed wiki/insights.md is linted, included in Dream reference context, and retrieved into tail workingSet.
+  const insightsDoc = [
+    '# Model-Revision Insights',
+    '',
+    '## context-budget',
+    '- [salience=5] before: 认为卡片占大头 | evidence: 实测 reasoning 51.7% [seq 80] | after: 优先折叠旧 reasoning 和工具 IO [source: inbox/2026-12-09.md; added: 2026-12-09; last_used: 2026-12-12]',
+    '- [salience=2] before: 旧的微调猜测 | evidence: 单次观测 | after: 待复核的低显著性条目 [source: inbox/2026-01-01.md; added: 2026-01-01; last_used: 2026-01-01]',
+    '',
+    '## headless-sandbox',
+    '- [salience=4] before: 以为 headless 一定有 bash 沙箱 | evidence: kernel 4.9 无 bwrap/Landlock | after: 无后端时 bash 会静默降级，需检测 SANDBOX_UNAVAILABLE [source: inbox/2026-12-09.md; added: 2026-12-09; last_used: 2026-12-11]',
+    '',
+    '## worker-leases',
+    '- [salience=4] before: 以为 Worker 复用父历史 | evidence: docs/native-workers.md | after: fresh Worker 不继承父历史，靠任务单交接 [source: inbox/2026-12-08.md; added: 2026-12-08; last_used: 2026-12-08]',
+    '',
+    '## stale-topic',
+    '- [salience=3] before: 旧假设 | evidence: 历史记录 | after: 已衰减旧结论 [source: inbox/2025-06-01.md; added: 2025-06-01; last_used: 2025-06-01]',
+    '',
+  ].join('\n')
+  await writeFile(join(ws, 'wiki/insights.md'), insightsDoc)
+  gitSync(ws, ['add', 'wiki/insights.md'], { env })
+  gitSync(ws, ['commit', '-qm', 'dream: promote insights'], { env })
+  assert.equal(lintWorkspace(ws, cfg).ok, true)
+
+  const headWithInsights = gitSync(ws, ['rev-parse', 'HEAD']).trim()
+  const prepAfter = prepareDream(ws, root, headWithInsights, 'run-with-ins', cfg)
+  assert.ok(prepAfter.prompt.includes('以下是当前参考数据：wiki/insights.md'))
+
+  const parsed = parseInsightsMarkdown(insightsDoc)
+  assert.equal(parsed.length, 5)
+  assert.equal(readInsights(ws).length, 5)
+
+  // Query matching "sandbox / 沙箱" ranks headless-sandbox first and caps at 3.
+  const sandboxHits = selectRelevantInsights(parsed, { query: '排查 headless 沙箱 bash 报错', maxItems: 3, now: new Date('2026-12-12T00:00:00Z') })
+  assert.equal(sandboxHits.length, 3)
+  assert.equal(sandboxHits[0].topic, 'headless-sandbox')
+  assert.match(sandboxHits[0].after, /SANDBOX_UNAVAILABLE/u)
+  assert.ok(!sandboxHits.some(item => item.topic === 'stale-topic'), 'stale low-salience insight decays out of top-3')
+
+  // Query matching "reasoning 折叠" ranks context-budget first in formatTailWorkingContext.
+  const tail = formatTailWorkingContext({ workspace: ws, query: '优化旧 reasoning 折叠预算' })
+  assert.ok(tail?.relevantInsights?.length > 0)
+  assert.equal(tail.relevantInsights[0].topic, 'context-budget')
+  assert.match(tail.relevantInsights[0].evidence, /seq 80/u)
 })

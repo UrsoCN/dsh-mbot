@@ -14,9 +14,24 @@ import { domainMaintenanceOwner } from './domain-maintenance.js'
 
 const scheduleTools = new Set(['schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit'])
 
-export const foregroundTools = ['botctl', 'bash', 'read', 'read_image', 'write', 'edit', 'apply_patch', 'glob', 'grep',
-  'web_search', 'web_fetch', 'ask_user_question', 'session_search', 'session_event_search', 'session_trace', 'session_event_trace', 'session_event_read',
-  'schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit']
+// Explicit foreground tool categories for owner-private main Sessions.
+// Isolated domains keep their strict botctl schema; Workers keep scoped botctl;
+// owner/cross-session controls (e.g. botctl talk, agent teams) are never admitted.
+export const readonlyDshTools = Object.freeze([
+  'skill', 'session_search', 'session_event_search', 'session_trace', 'session_event_trace', 'session_event_read',
+])
+export const localWorkspaceTools = Object.freeze([
+  'bash', 'read', 'read_image', 'write', 'edit', 'apply_patch', 'glob', 'grep',
+  'web_search', 'web_fetch', 'ask_user_question',
+])
+export const scopedControlTools = Object.freeze([
+  'botctl', 'schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit',
+])
+export const foregroundTools = Object.freeze([
+  ...scopedControlTools,
+  ...localWorkspaceTools,
+  ...readonlyDshTools,
+])
 
 function ownsScheduleTask(task, sessionId) {
   return Boolean(task && typeof task === 'object'

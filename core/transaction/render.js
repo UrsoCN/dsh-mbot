@@ -110,6 +110,29 @@ export function collectRemembers(workspace, runId) {
   return matched.length ? matched.join('\n') + '\n' : ''
 }
 
+const SANDBOX_UNAVAILABLE_RE = /\bSANDBOX_UNAVAILABLE\b|sandbox mode\s+["']?[^"'\s]+["']?\s+is requested but no sandbox backend is usable|no sandbox backend is usable on this host/iu
+
+export function detectSandboxDegradation(cleanEvents = [], diagnostics = '') {
+  let calls = 0
+  for (const event of cleanEvents) {
+    if (!event || typeof event !== 'object') continue
+    if (event.type === 'tool_result') {
+      const text = typeof event.error === 'string' ? event.error
+        : typeof event.result === 'string' ? event.result
+          : JSON.stringify(event.error ?? event.result ?? '')
+      if (SANDBOX_UNAVAILABLE_RE.test(text)) calls++
+    } else if (event.type === 'error') {
+      const code = typeof event.code === 'string' ? event.code : ''
+      const msg = typeof event.message === 'string' ? event.message : ''
+      if (SANDBOX_UNAVAILABLE_RE.test(`${code} ${msg}`)) calls++
+    }
+  }
+  return {
+    degraded: calls > 0 || SANDBOX_UNAVAILABLE_RE.test(String(diagnostics ?? '')),
+    calls,
+  }
+}
+
 export function renderAudit({
   workspace,
   scratch,
@@ -125,6 +148,7 @@ export function renderAudit({
   startedAt,
   secrets,
   grants = [],
+  sandboxMode = '',
   recordViolation,
 }) {
   let events = []
@@ -156,6 +180,7 @@ export function renderAudit({
   const sumField = field => usages.reduce((sum, u) => sum + (typeof u[field] === 'number' ? u[field] : 0), 0)
   const lastEvent = cleanEvents.length ? cleanEvents[cleanEvents.length - 1] : null
   const success = rc === 0 && lastFinal?.reason?.kind === 'completed' && lastEvent?.type === 'final' && violations.length === 0
+  const sandbox = detectSandboxDegradation(cleanEvents, diagnostics)
 
   const meta = {
     run_id: runId,
@@ -173,6 +198,8 @@ export function renderAudit({
     summary: [...cleanRequest.split('\n')[0]].slice(0, 72).join(''),
     violations,
     grants,
+    ...(sandboxMode ? { sandbox_mode: sandboxMode } : {}),
+    ...(sandbox.degraded ? { sandbox_degraded: true, sandbox_degraded_calls: sandbox.calls } : {}),
     usage: {
       scope: 'top-level',
       input_tokens: sumField('inputTokens'),

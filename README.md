@@ -67,6 +67,7 @@ Web profile 的 `init` 创建独立 Git 数据、登记 Bot 和原生 DSH 工作
 ./bin/botctl -C /tmp/mbot-cli-demo board set 001 doing
 ./bin/botctl -C /tmp/mbot-cli-demo board set 001 done
 ./bin/botctl -C /tmp/mbot-cli-demo remember "周报使用中文" --as chief --task 001
+./bin/botctl -C /tmp/mbot-cli-demo remember --kind insight --before "旧假设" --evidence "实测依据 [seq 12]" --after "新判据" --salience 4 --topic demo --as chief
 ./bin/botctl -C /tmp/mbot-cli-demo lint
 ```
 
@@ -89,6 +90,7 @@ Host 操作按显式 Bot → 调用 Session 的持久绑定 → profile 当前�
 | `MBOT_TIMEOUT` / `MBOT_DREAM_MAX_BYTES` | 300 秒 / 64000 字节 |
 | `MBOT_DSH` / `MBOT_GRANTS` | dsh / 空 |
 | `MBOT_PUSH_AFTER_DREAM` / `MBOT_PUSH_TIMEOUT` | 0（关闭）/ 30 秒 |
+| `MBOT_HEADLESS_SANDBOX` | `workspace-write`（可选 `read-only` / `danger-full-access`） |
 
 API Key 可通过 DSH Web Models 页保存至 `$DSH_HOME/.credentials.yaml`（headless overlay `patches/dream.yml` 与 `patches/run.yml` 已启用 `credentials`），或放于被忽略的 `DSH_HOME/.env`（默认 `~/.dsh/.env`）/启动环境，不放 crontab 或命令参数。GUI 账号登录仍不代替 headless 的 API Key 配置。
 

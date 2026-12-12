@@ -14,7 +14,8 @@ export function prepareDream(workspace, frameworkRoot, head, runId, config) {
   let prompt = readFileSync(join(frameworkRoot, 'prompts/dream.md'), 'utf8')
   prompt += `\n本地整理日期：${formatLocalDate()}。条目 added 使用这个日期；run-id 的日期为 UTC。\n\n本次唯一报告路径：${report}\n预算：MEMORY ≤${config.MBOT_MEMORY_MAX_LINES} 行且 ≤${config.MBOT_MEMORY_MAX_CHARS} 字符，SOUL ≤${config.MBOT_SOUL_MAX_CHARS} 字符，wiki ≤${config.MBOT_WIKI_MAX_LINES} 行。\n`
   const roles = repoGit(workspace, ['ls-tree', '-r', '--name-only', head, '--', 'bots']).split('\n').filter(path => /^bots\/[^/]+\/MEMORY\.md$/u.test(path)).sort()
-  for (const path of ['MEMORY.md', ...roles, 'wiki/_index.md']) {
+  const optionalWiki = repoGit(workspace, ['ls-tree', '--name-only', head, '--', 'wiki/insights.md']).trim() ? ['wiki/insights.md'] : []
+  for (const path of ['MEMORY.md', ...roles, 'wiki/_index.md', ...optionalWiki]) {
     safeRepoPathSync(workspace, path)
     const content = repoGit(workspace, ['show', `${head}:${path}`])
     prompt += `\n以下是当前参考数据：${path}\n<context>\n${content}\n</context>\n`
@@ -62,6 +63,9 @@ export function publishDream(workspace, scratch, head, prepared, audit, failed, 
   if (existsSync(path) && lstatSync(path).isDirectory()) rmSync(path, { recursive: true, force: true })
   let text = existsSync(path) ? scrubText(readFileSync(path, 'utf8'), secrets) + '\n' : '# Dreaming report\n\nModel report missing.\n'
   text += '\n## 宿主验收\n\n    ' + JSON.stringify(audit.meta) + '\n'
+  if (audit.meta.sandbox_degraded) {
+    text += `\nWarning: headless sandbox backend unavailable (mode=${audit.meta.sandbox_mode || 'workspace-write'}); bash tool degraded (${audit.meta.sandbox_degraded_calls || 1} blocked call(s)).\n`
+  }
   if (existsSync(join(scratch, 'dream-lint'))) text += '\n    ' + scrubText(readFileSync(join(scratch, 'dream-lint'), 'utf8'), secrets).replace(/\n/gu, '\n    ') + '\n'
   writeFileSync(path, text)
   const metaPath = prepared.report.replace(/\.md$/u, '.meta.json')

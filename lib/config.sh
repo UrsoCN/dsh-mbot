@@ -86,7 +86,7 @@ mbot_load_workspace() {
     # Export only in the bridge subshell, including caller-local overrides.
     export MBOT_MEMORY_MAX_LINES MBOT_MEMORY_MAX_CHARS MBOT_SOUL_MAX_CHARS
     export MBOT_WIKI_MAX_LINES MBOT_BOARD_MAX_LINES MBOT_TIMEOUT MBOT_DREAM_MAX_BYTES
-    export MBOT_GRANTS MBOT_DSH MBOT_PUSH_AFTER_DREAM MBOT_PUSH_TIMEOUT
+    export MBOT_GRANTS MBOT_DSH MBOT_PUSH_AFTER_DREAM MBOT_PUSH_TIMEOUT MBOT_HEADLESS_SANDBOX
     node "$MBOT_ROOT/bin/botctl-core.mjs" --config-resolve "$MBOT_WS/.mbot/config"
   )
   ((${#values[@]} > 0)) && [[ ${values[-1]} == MBOT_CONFIG_OK && $((${#values[@]} % 2)) == 1 ]] || return 1

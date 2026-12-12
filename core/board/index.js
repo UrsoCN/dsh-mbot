@@ -171,16 +171,101 @@ export function appendTaskResult(workspace, { id, actor = 'human', runId = 'huma
   return id
 }
 
-export function appendRememberCandidate(workspace, { fact, actor = 'human', taskId = '', runId = 'human', inRun = false, env = process.env, now = new Date() }) {
-  if (!isSingleLine(fact) || !fact.trim()) throw new Error('fact must be a nonempty single line')
+export const REMEMBER_KINDS = Object.freeze(['fact', 'insight'])
+
+export function parseRememberArgs(args, defaultActor = 'human') {
+  if (!Array.isArray(args) || args.length < 1) {
+    throw new Error('usage: botctl remember "fact" [--as bot] [--task id] | --kind insight --before <text> --evidence <text> --after <text> --salience <1-5> [--topic label] [--as bot] [--task id]')
+  }
+  let fact = ''
+  let kind = 'fact'
+  let before = ''
+  let evidence = ''
+  let after = ''
+  let salience = null
+  let topic = ''
+  let actor = defaultActor
+  let taskId = ''
+  let i = 0
+  if (!args[0].startsWith('--')) {
+    fact = args[0]
+    i = 1
+  }
+  for (; i < args.length; i += 2) {
+    const flag = args[i]
+    if (i + 1 >= args.length) throw new Error('option requires a value')
+    const val = args[i + 1]
+    if (flag === '--as') actor = val
+    else if (flag === '--task') taskId = val
+    else if (flag === '--kind') kind = val
+    else if (flag === '--before') before = val
+    else if (flag === '--evidence') evidence = val
+    else if (flag === '--after') after = val
+    else if (flag === '--salience') {
+      if (!/^[1-5]$/u.test(val)) throw new Error('salience must be an integer between 1 and 5')
+      salience = Number(val)
+    } else if (flag === '--topic') topic = val
+    else throw new Error(`unknown option: ${flag}`)
+  }
+  if (!REMEMBER_KINDS.includes(kind)) throw new Error(`kind must be one of ${REMEMBER_KINDS.join(', ')}`)
+  if (kind === 'fact') {
+    if (before || evidence || after || salience !== null || topic) {
+      throw new Error('before/evidence/after/salience/topic require --kind insight')
+    }
+    if (!fact) throw new Error('fact must be a nonempty single line')
+  } else {
+    if (fact) throw new Error('insight remember uses --before/--evidence/--after/--salience instead of positional fact')
+    if (!before || !evidence || !after || salience === null) {
+      throw new Error('insight requires --before, --evidence, --after, and --salience (1-5)')
+    }
+  }
+  return { kind, fact, before, evidence, after, salience, topic, actor, taskId }
+}
+
+export function appendRememberCandidate(workspace, {
+  kind = 'fact',
+  fact = '',
+  before = '',
+  evidence = '',
+  after = '',
+  salience = null,
+  topic = '',
+  actor = 'human',
+  taskId = '',
+  runId = 'human',
+  inRun = false,
+  env = process.env,
+  now = new Date(),
+}) {
+  if (!REMEMBER_KINDS.includes(kind)) throw new Error(`kind must be one of ${REMEMBER_KINDS.join(', ')}`)
   if (!isSingleLine(runId)) throw new Error('invalid run id')
   validateRole(workspace, actor)
   if (taskId) taskPathSync(workspace, taskId)
+  let body
+  if (kind === 'fact') {
+    if (!isSingleLine(fact) || !fact.trim()) throw new Error('fact must be a nonempty single line')
+    body = fact
+  } else {
+    for (const [label, value] of [['before', before], ['evidence', evidence], ['after', after]]) {
+      if (!isSingleLine(value) || !value.trim()) throw new Error(`${label} must be a nonempty single line`)
+    }
+    if (!Number.isSafeInteger(salience) || salience < 1 || salience > 5) {
+      throw new Error('salience must be an integer between 1 and 5')
+    }
+    if (topic) {
+      if (!isSingleLine(topic) || !topic.trim() || /[|\[\]]/u.test(topic)) {
+        throw new Error('topic must be a single line without |, [, or ]')
+      }
+    }
+    const cleanTopic = topic ? topic.trim() : ''
+    const tag = cleanTopic ? `insight|salience=${salience}|topic=${cleanTopic}` : `insight|salience=${salience}`
+    body = `[${tag}] before: ${before.trim()} | evidence: ${evidence.trim()} | after: ${after.trim()}`
+  }
   const inboxDir = safeRepoPathSync(workspace, 'inbox')
   const rel = `inbox/${formatLocalDate(now)}.md`
   runFileTransaction(workspace, { prefix: 'human', message: `remember (${actor})`, paths: [rel], inRun, env }, () => {
     mkdirSync(inboxDir, { recursive: true })
-    const line = `- ${fact} [by: ${actor}; run: ${runId}; task: ${taskId || '-'}; at: ${formatUtcTimestamp(now)}]\n`
+    const line = `- ${body} [by: ${actor}; run: ${runId}; task: ${taskId || '-'}; at: ${formatUtcTimestamp(now)}]\n`
     appendFileSync(join(workspace, rel), line, 'utf8')
   })
   return rel

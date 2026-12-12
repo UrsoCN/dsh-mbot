@@ -8,6 +8,10 @@
 
 日志默认在 `${XDG_STATE_HOME:-$HOME/.local/state}/mbot/logs`，每次独立文件、权限 600，不能位于数据仓库、框架或 DSH_HOME 内。凭据放被忽略且私有的 DSH_HOME/.env，不写 crontab 或 argv；入库和运维输出脱敏，原始日志按私有证据处理。
 
+### Headless 沙箱模式与降级诊断
+
+headless `run` / `tick` / `dream` 默认使用安全权限 `MBOT_HEADLESS_SANDBOX=workspace-write`（允许枚举：`read-only` / `workspace-write` / `danger-full-access`，可通过 `.mbot/config`、环境变量或管理面板显式配置，框架绝不静默提权）。若宿主机缺少 bubblewrap/userns/Landlock 导致 DSH 拒绝在 `workspace-write` 下执行 bash，`renderAudit` 会检测 `SANDBOX_UNAVAILABLE` 并在 `meta.json` 记录 `sandbox_mode`、`sandbox_degraded: true` 与 `sandbox_degraded_calls`，同时在 CLI/cron 输出及 dream 报告的 `## 宿主验收` 段打印显式告警，避免静默失去 bash 核对能力。若运行环境已由容器或外部隔离层托管，可显式配置 `MBOT_HEADLESS_SANDBOX=danger-full-access`。
+
 ## 可选备份与 clone 冷启动
 
 `MBOT_PUSH_AFTER_DREAM=0` 默认关闭推送。开启后，成功 dream 在本地提交后推既有 upstream；不提示输入凭据。无 upstream、目的 URL 改变、拒绝或超时都保留本地成功，详情记录在忽略的 `.mbot/runs/*.push.log/.push.json`，超时最多额外等待 5 秒强制结束。

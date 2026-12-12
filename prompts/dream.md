@@ -15,6 +15,7 @@
 
 共享 MEMORY 保存用户偏好、共同规则和知识入口；角色经验写对应私有 MEMORY；长说明放 wiki，维护 wiki/_index.md。
 事实格式：`- 事实 [source: inbox/日期.md; added: 日期]`。知识入口用 `[[wiki/文件.md]]`，链接目标必须存在。
+对带 `[insight|salience=1..5]` 标记的模型修正候选（必须同时具备 `before`/`evidence`/`after`），不要整段塞入 MEMORY：整理并合并进 `wiki/insights.md`（按 `## 主题` 分节，每条使用 `- [salience=N] before: ... | evidence: ... | after: ... [source: ...; added: 日期; last_used: 日期]`，同主题保留最强证据，在 `wiki/_index.md` 挂入口）；仅将近期高显著性（salience ≥ 4）的 1–3 条压缩为一行摘要 + `[[wiki/insights.md]]` 指针放入 MEMORY；接近行数上限或数周未引用且无新证据的旧条目迁入 `wiki/insights-archive.md` 并在「删除」中注明依据。
 遵守宿主给出的行数和字符预算。尽量保留现有条目和标题，仅删除重复、过时或迁入 wiki 的内容。没有新事实也要生成报告。
 
 ## Report

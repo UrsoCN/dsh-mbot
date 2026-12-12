@@ -5,7 +5,7 @@ import { runActorControl } from '../plugin/actor-control.js'
 import { readFileSync, fstatSync, lstatSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { addBoardTask, appendRememberCandidate, appendTaskResult, setBoardTask, showBoard, showTask } from '../core/board/index.js'
+import { addBoardTask, appendRememberCandidate, appendTaskResult, parseRememberArgs, setBoardTask, showBoard, showTask } from '../core/board/index.js'
 import { safeRepoPathSync } from '../core/repo/index.js'
 import { withRepoDescriptors } from '../core/repo/lock-context.js'
 import { readConfigFileSync, resolveWorkspaceConfig } from '../core/workspace/config.js'
@@ -165,23 +165,16 @@ async function runCommand(workspace, config, argv, env) {
     }
 
     case 'remember': {
-      if (rest.length < 1) throw new Error('usage: botctl remember "fact" [--as bot] [--task id]')
-      const [fact, ...flags] = rest
-      let actor = env.MBOT_BOT || 'human'
-      let taskId = ''
-      for (let i = 0; i < flags.length; i += 2) {
-        if (i + 1 >= flags.length) throw new Error('option requires a value')
-        if (flags[i] === '--as') actor = flags[i + 1]
-        else if (flags[i] === '--task') taskId = flags[i + 1]
-        else throw new Error(`unknown option: ${flags[i]}`)
-      }
+      const parsed = parseRememberArgs(rest, env.MBOT_BOT || 'human')
+      let { taskId } = parsed
+      const { actor } = parsed
       validateRole(workspace, actor)
       checkActor(env, actor)
       if (isDefined(env, 'MBOT_ACTOR_ID')) {
         if (taskId && taskId !== env.MBOT_ACTOR_TASK) throw new Error('candidate task must match the delegated task')
         taskId = env.MBOT_ACTOR_TASK
       }
-      const rel = appendRememberCandidate(workspace, { fact, actor, taskId, runId, inRun, env })
+      const rel = appendRememberCandidate(workspace, { ...parsed, taskId, runId, inRun, env })
       process.stdout.write(`Remembered in ${rel}\n`)
       return
     }

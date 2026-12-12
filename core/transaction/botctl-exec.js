@@ -5,7 +5,7 @@ import { hasCurrentContract, hasWorkers, isDomainTurn, hasCandidates, hasDomainC
 import { lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { addBoardTask, appendRememberCandidate, appendTaskResult, setBoardTask, showBoard, showTask } from '../board/index.js'
+import { addBoardTask, appendRememberCandidate, appendTaskResult, parseRememberArgs, setBoardTask, showBoard, showTask } from '../board/index.js'
 import { safeRepoPathSync } from '../repo/index.js'
 import { withRepoLock } from '../repo/lock.js'
 import { loadWorkspace, renderBootContext, validateRole } from '../workspace/index.js'
@@ -228,23 +228,16 @@ export function runCoreBotctlCommand({
       throw new Error('usage: botctl task show|result <id>')
     }
     case 'remember': {
-      if (args.length < 1) throw new Error('usage: botctl remember "fact" [--as bot] [--task id]')
-      const [fact, ...flags] = args
-      let actor = auth.role
-      let taskId = ''
-      for (let i = 0; i < flags.length; i += 2) {
-        if (i + 1 >= flags.length) throw new Error('option requires a value')
-        if (flags[i] === '--as') actor = flags[i + 1]
-        else if (flags[i] === '--task') taskId = flags[i + 1]
-        else throw new Error(`unknown option: ${flags[i]}`)
-      }
+      const parsed = parseRememberArgs(args, auth.role)
+      let { taskId } = parsed
+      const { actor } = parsed
       validateRole(workspace, actor)
       if (auth.hasPermit && actor !== auth.role) throw new Error('author must match the managed role')
       if (auth.actor) {
         if (taskId && taskId !== auth.actor.taskId) throw new Error('candidate task must match the delegated task')
         taskId = auth.actor.taskId
       }
-      const rel = appendRememberCandidate(workspace, { fact, actor, taskId, runId: auth.runId, inRun: auth.inRun, env })
+      const rel = appendRememberCandidate(workspace, { ...parsed, taskId, runId: auth.runId, inRun: auth.inRun, env })
       return `Remembered in ${rel}\n`
     }
     default:

@@ -26,7 +26,7 @@ managed(agent) 查询是否已接入；dataLease(agent) 只在本轮活动期间
 
 原生 Bash 使用官方 Agent-scoped 前台组合，关闭 run_in_background 与超时转后台，保留已有 shell/sandbox/approval 能力。每次执行通过 shellEnv 收集 DSH_MBOT_WS/RUN_ID/PERMIT_TOKEN/BOTCTL；独立脚本将其映射为受控 MBOT 身份，不写 Host 的全局 process.env。Bash 准入早于组合就绪时拒绝执行旧定义。
 
-Runtime 在 tools/execute 记录前台调用，工具结果进入 Session 前脱敏凭据和许可的字面值。已知前台工具可执行；自定义工具需要可信 Host 的 foregroundTool(name) 声明，承诺返回前静止全部写者，调用方须将返回 disposer 绑定自己的 effect。声明引用计数避免一个插件撤销另一个插件仍持有的注册。这是协作契约，不是对恶意同进程插件的沙箱。
+Runtime 在 tools/execute 记录前台调用，工具结果进入 Session 前脱敏凭据和许可的字面值。所有者私人主 Session 的默认前台工具分为三类：受控工作区/调度工具（`botctl`、`schedule_*`）、本地工作区工具（`bash`/`read`/`read_image`/`write`/`edit`/`apply_patch`/`glob`/`grep`/`web_*`/`ask_user_question`）与只读 DSH 检查工具（`skill`、`session_search`/`session_event_search`/`session_trace`/`session_event_trace`/`session_event_read`）；`skill` 仅放行于所有者私人主 Session，Worker 继续仅限 scoped `botctl`，隔离域继续仅限 `domainToolSchema`。`botctl talk` 维持所有者独占、绝不在受管回合开放；DSH Agent Teams（`tool-agent-team`）为单一 Lead 下的子代理树，不作为跨 Bot 通信总线。自定义工具需要可信 Host 的 foregroundTool(name) 声明，承诺返回前静止全部写者，调用方须将返回 disposer 绑定自己的 effect。声明引用计数避免一个插件撤销另一个插件仍持有的注册。这是协作契约，不是对恶意同进程插件的沙箱。
 
 turn/end 后等待调用及事件写入，再 guard、审计并提交；结束消息本身是同步事件，后续 prompt 用 pending barrier 等待完成。期限及 lease.cancel 先取消真实 Agent（keepInbox=true），等待本轮 end 与写者，再结算。管道读期限留出完成阶段的时间，避免正常取消收尾被过早视为 Host 失联。干净的用户停止保留原故障计数，越权/已有执行故障仍递增，见 [turn outcome](turn-outcomes.md)。
 

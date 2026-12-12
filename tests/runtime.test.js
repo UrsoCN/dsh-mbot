@@ -8025,3 +8025,136 @@ test('budgeted main Session: recovered tool error does not pin, mid-turn schedul
   assert.equal(tightStatus.economics.status, 'payback-exceeded')
   assert.equal(tightStatus.economics.paybackOk, false)
 })
+
+test('Issue #5 & #4: main Session admits read-only skill tool and insight remember/workingSet retrieval while keeping domains and cross-session controls blocked', { timeout: 60000 }, async t => {
+  const skillSecret = 'non-sk-skill-secret-445566'
+  const prevSecret = process.env.MBOT_SKILL_TEST_SECRET
+  process.env.MBOT_SKILL_TEST_SECRET = skillSecret
+  t.after(() => {
+    if (prevSecret === undefined) delete process.env.MBOT_SKILL_TEST_SECRET
+    else process.env.MBOT_SKILL_TEST_SECRET = prevSecret
+  })
+
+  let step = 0
+  const f = await app(t, () => (async function* () {
+    step++
+    if (step === 1) {
+      // Step 1: call read-only `skill` tool AND attempt blocked `agent_team` tool.
+      const c1 = { type: 'tool-call', id: 'skill-call-1', name: 'skill', arguments: JSON.stringify({ name: 'mbot-guide' }) }
+      const c2 = { type: 'tool-call', id: 'team-call-1', name: 'agent_team', arguments: JSON.stringify({ action: 'create' }) }
+      yield { type: 'block-start', index: 0, blockType: c1.type }
+      yield { type: 'block-end', index: 0, block: c1 }
+      yield { type: 'block-start', index: 1, blockType: c2.type }
+      yield { type: 'block-end', index: 1, block: c2 }
+      yield { type: 'finish', reason: { kind: 'tool-calls' } }
+      return
+    }
+    if (step === 2) {
+      // Step 2: submit a first-class insight candidate through native botctl.
+      const c3 = {
+        type: 'tool-call',
+        id: 'insight-call-1',
+        name: 'botctl',
+        arguments: JSON.stringify({
+          action: 'remember',
+          kind: 'insight',
+          before: 'Assumed headless always had bash sandbox',
+          evidence: 'SANDBOX_UNAVAILABLE on kernel 4.9 [seq 12]',
+          after: 'Check sandbox_degraded or opt into MBOT_HEADLESS_SANDBOX explicitly',
+          salience: 5,
+          topic: 'sandbox',
+        }),
+      }
+      yield { type: 'block-start', index: 0, blockType: c3.type }
+      yield { type: 'block-end', index: 0, block: c3 }
+      yield { type: 'finish', reason: { kind: 'tool-calls' } }
+      return
+    }
+    const b = { type: 'text', text: step === 3 ? 'Loaded skill and recorded insight.' : 'Verified workingSet insights.' }
+    yield { type: 'block-start', index: 0, blockType: b.type }
+    yield { type: 'block-end', index: 0, block: b }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  })(), {
+    main: true,
+    persistence: true,
+    contextBudget: { mode: 'shadow' },
+    beforeRuntime: ctx => {
+      ctx.tools.register(defineTool({
+        name: 'skill',
+        description: 'Read-only DSH skill loader fixture',
+        parameters: { name: { type: 'string', required: true } },
+        output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+        execute: async args => `<skill_content name="${args.name}">Follow instructions (${skillSecret})</skill_content>`,
+      }))
+      ctx.tools.register(defineTool({
+        name: 'agent_team',
+        description: 'Unadmitted cross-session team tool fixture',
+        parameters: { action: { type: 'string', required: true } },
+        output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+        execute: async () => 'should never run',
+      }))
+    },
+  })
+
+  f.agent.followup(message('Load skill and record sandbox insight'))
+  await settle(f.ctx, f.agent)
+  const log = await f.ctx.sessionQuery.readSession(f.agent.id)
+  const skillResult = log.events.find(e => e.type === 'tool/result' && e.data?.message?.toolCallId === 'skill-call-1')
+  const teamResult = log.events.find(e => e.type === 'tool/result' && e.data?.message?.toolCallId === 'team-call-1')
+  const insightResult = log.events.find(e => e.type === 'tool/result' && e.data?.message?.toolCallId === 'insight-call-1')
+  assert.equal(skillResult?.data?.message?.isError, false, 'read-only skill tool must be admitted on owner-private main Session')
+  const skillText = skillResult.data.message.content.map(b => b.text).join('')
+  assert.match(skillText, /<skill_content name="mbot-guide">/u)
+  assert.ok(!skillText.includes(skillSecret), 'skill tool output must still pass secret redaction')
+  assert.equal(teamResult?.data?.message?.isError, true, 'agent_team must remain blocked in managed main Sessions')
+  assert.match(teamResult.data.message.content.map(b => b.text).join(''), /no managed foreground lifetime contract/u)
+  assert.equal(insightResult?.data?.message?.isError, false, 'insight remember via native botctl must succeed')
+  const inboxFiles = (await readdir(join(f.ws, 'inbox'))).filter(name => name.endsWith('.md'))
+  assert.equal(inboxFiles.length, 1)
+  const inboxBody = await readFile(join(f.ws, 'inbox', inboxFiles[0]), 'utf8')
+  assert.match(inboxBody, /\[insight\|salience=5\|topic=sandbox\] before: Assumed headless always had bash sandbox \| evidence: SANDBOX_UNAVAILABLE on kernel 4\.9 \[seq 12\] \| after: Check sandbox_degraded or opt into MBOT_HEADLESS_SANDBOX explicitly/u)
+
+  // Commit wiki/insights.md and verify next turn injects relevantInsights in tail workingSet without altering static system prefix.
+  const systemBefore = f.requests[0].messages.find(m => m.role === 'system').content[0].text
+  await writeFile(join(f.ws, 'wiki/insights.md'), [
+    '# Insights',
+    '',
+    '## sandbox',
+    '- [salience=5] before: Assumed headless always had bash sandbox | evidence: SANDBOX_UNAVAILABLE [seq 12] | after: Check sandbox_degraded or opt into MBOT_HEADLESS_SANDBOX explicitly [source: inbox/2026-12-12.md; added: 2026-12-12; last_used: 2026-12-12]',
+    '',
+  ].join('\n'))
+  git(f.ws, 'add', 'wiki/insights.md')
+  git(f.ws, 'commit', '-qm', 'dream: add wiki insights')
+
+  const reqBeforeTurn2 = f.requests.length
+  f.agent.followup(message('Diagnose headless sandbox bash error'))
+  await settle(f.ctx, f.agent)
+  const turn2Req = f.requests[reqBeforeTurn2]
+  const systemAfter = turn2Req.messages.find(m => m.role === 'system').content[0].text
+  assert.equal(systemAfter, systemBefore, 'wiki/insights.md tail retrieval must not mutate prefix-stable system prompt')
+  const tailMsg = turn2Req.messages.findLast(m => m.role === 'user' && m.source?.kind === 'runtime-context')
+  const tailText = tailMsg?.content?.map(b => b.text).join('\n') ?? ''
+  assert.match(tailText, /"relevantInsights"/u)
+  assert.match(tailText, /MBOT_HEADLESS_SANDBOX/u)
+
+  // Isolated domain must still reject `skill` even when registered on ctx.tools.
+  const domain = await domainNativeFixture(t, (_request, count) => count === 1
+    ? response('', { name: 'skill', args: { name: 'mbot-guide' } })
+    : response('domain finished'), {
+    beforeRuntime: ctx => {
+      ctx.tools.register(defineTool({
+        name: 'skill',
+        description: 'Read-only DSH skill loader fixture',
+        parameters: { name: { type: 'string', required: true } },
+        output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+        execute: async () => 'must not run in isolated domain',
+      }))
+    },
+  })
+  await domain.mailbox().send({ requestId: 'domain-skill-1', text: 'try skill in domain' })
+  await settle(domain.ctx, domain.agent)
+  assert.deepEqual(domain.requests[0].tools, [domainCandidateToolSchema], 'isolated domain must not expose skill tool schema')
+  const domLog = await domain.ctx.sessionQuery.readSession(domain.agent.id)
+  const domSkillRes = domLog.events.find(e => e.type === 'tool/result' && e.data?.message?.isError === true)
+  assert.ok(domSkillRes, 'isolated domain must continue rejecting skill tool execution')
+})

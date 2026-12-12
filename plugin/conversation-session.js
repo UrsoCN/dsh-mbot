@@ -15,6 +15,7 @@ import { conversationViewScope } from './conversation-view.js'
 import { conversationForSession } from './conversations.js'
 import { validateConversationMessage } from './conversation-messages.js'
 import { extractTaskStateUpdate, formatTailWorkingContext, readTaskState, writeTaskState } from '../core/conversation/task-state.js'
+import { extractHumanGoal } from '../core/conversation/decisions.js'
 import { captureSecrets } from '../core/transaction/render.js'
 
 export const runtimeRecordType = 'plugin:mbot/runtime-turn'
@@ -129,7 +130,7 @@ export class ConversationSession {
         if (bot.binding && bot.binding.state !== 'ready') throw new Error('MBot main Session binding needs /mbot repair before business turns')
         await this.confirmInput(record, signal)
         if (!this.domainScope && !this.worker && this.runtime.contextBudget?.mode !== 'off' && this.agent.id === bot.mainSessionId) {
-          record.tailWorkingContext = formatTailWorkingContext({ workspace: bot.workspacePath })
+          record.tailWorkingContext = formatTailWorkingContext({ workspace: bot.workspacePath, query: extractHumanGoal(record.messages) })
         }
         const request = record.messages.map(message => JSON.stringify({ id: message.id, source: message.source, content: message.content })).join('\n')
         record.lease = await this.runtime.ctx.mbot.beginTurn({ botId: this.botId, sessionId: this.agent.id, turn: record.turn, request,

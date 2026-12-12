@@ -80,7 +80,7 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
         || !value[field] || typeof value[field] !== 'object' || Array.isArray(value[field])) {
         throw new Error('Invalid management request')
       }
-      if (action === 'config' && Object.keys(value.updates).some(key => !['MBOT_MEMORY_MAX_LINES', 'MBOT_MEMORY_MAX_CHARS', 'MBOT_SOUL_MAX_CHARS', 'MBOT_WIKI_MAX_LINES', 'MBOT_BOARD_MAX_LINES', 'MBOT_TIMEOUT', 'MBOT_DREAM_MAX_BYTES', 'MBOT_GRANTS', 'MBOT_DSH', 'MBOT_PUSH_AFTER_DREAM', 'MBOT_PUSH_TIMEOUT'].includes(key)
+      if (action === 'config' && Object.keys(value.updates).some(key => !['MBOT_MEMORY_MAX_LINES', 'MBOT_MEMORY_MAX_CHARS', 'MBOT_SOUL_MAX_CHARS', 'MBOT_WIKI_MAX_LINES', 'MBOT_BOARD_MAX_LINES', 'MBOT_TIMEOUT', 'MBOT_DREAM_MAX_BYTES', 'MBOT_GRANTS', 'MBOT_DSH', 'MBOT_PUSH_AFTER_DREAM', 'MBOT_PUSH_TIMEOUT', 'MBOT_HEADLESS_SANDBOX'].includes(key)
         || value.updates[key] !== null && !['string', 'number'].includes(typeof value.updates[key]))) throw new Error('Invalid management request')
       if (action === 'model' && (Object.keys(value.selection).some(key => !['provider', 'model', 'reasoningEffort'].includes(key))
         || ['provider', 'model'].some(key => typeof value.selection[key] !== 'string' || !value.selection[key] || value.selection[key].length > 512 || /[\0\r\n]/u.test(value.selection[key]))
@@ -123,6 +123,11 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
           return jsxs('label', { key, children: [jsx('span', { children: t(`config_${key}`) }),
             key === 'MBOT_PUSH_AFTER_DREAM' ? jsxs('select', { ...props, children: [
               jsx('option', { value: '', children: t('configDefault') }), jsx('option', { value: '0', children: t('configOff') }), jsx('option', { value: '1', children: t('configOn') }),
+            ] }) : key === 'MBOT_HEADLESS_SANDBOX' ? jsxs('select', { ...props, children: [
+              jsx('option', { value: '', children: t('configDefault') }),
+              jsx('option', { value: 'workspace-write', children: 'workspace-write' }),
+              jsx('option', { value: 'read-only', children: 'read-only' }),
+              jsx('option', { value: 'danger-full-access', children: 'danger-full-access' }),
             ] }) : jsx('input', { ...props, type: typeof field.default === 'number' ? 'number' : 'text',
               ...(typeof field.default === 'number' ? { min: 1, max: 999999999, step: 1 } : {}),
               placeholder: String(field.default) || t('configDefault') }),
@@ -393,7 +398,8 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
           config_MBOT_MEMORY_MAX_LINES: '记忆行数上限', config_MBOT_MEMORY_MAX_CHARS: '记忆字符上限', config_MBOT_SOUL_MAX_CHARS: '人格字符上限',
           config_MBOT_WIKI_MAX_LINES: 'Wiki 行数上限', config_MBOT_BOARD_MAX_LINES: '看板行数上限', config_MBOT_TIMEOUT: '执行超时（秒）',
           config_MBOT_DREAM_MAX_BYTES: 'Dreaming 输入上限（字节）', config_MBOT_GRANTS: 'Headless 目录授权', config_MBOT_DSH: 'Headless DSH 程序',
-          config_MBOT_PUSH_AFTER_DREAM: 'Dreaming 后推送', config_MBOT_PUSH_TIMEOUT: '推送超时（秒）' },
+          config_MBOT_PUSH_AFTER_DREAM: 'Dreaming 后推送', config_MBOT_PUSH_TIMEOUT: '推送超时（秒）',
+          config_MBOT_HEADLESS_SANDBOX: 'Headless 沙箱模式' },
         en: { active: 'MBot is working', auditing: 'MBot is validating', committed: 'MBot validation completed', rejected: 'MBot turn did not pass validation',
           failed: 'MBot validation is incomplete', stopped: 'MBot stopped', receiptFailed: 'MBot audit committed; receipt save failed',
           turn: 'Turn {turn}', commit: 'Audit commit', queueRetained: 'Accepted queued inputs are retained.',
@@ -418,7 +424,8 @@ window.__ModuleLoader__.load({ id: 'dsh-mbot', factory: require => {
           config_MBOT_MEMORY_MAX_LINES: 'Memory line limit', config_MBOT_MEMORY_MAX_CHARS: 'Memory character limit', config_MBOT_SOUL_MAX_CHARS: 'Persona character limit',
           config_MBOT_WIKI_MAX_LINES: 'Wiki line limit', config_MBOT_BOARD_MAX_LINES: 'Board line limit', config_MBOT_TIMEOUT: 'Execution timeout (seconds)',
           config_MBOT_DREAM_MAX_BYTES: 'Dreaming input limit (bytes)', config_MBOT_GRANTS: 'Headless directory grants', config_MBOT_DSH: 'Headless DSH executable',
-          config_MBOT_PUSH_AFTER_DREAM: 'Push after Dreaming', config_MBOT_PUSH_TIMEOUT: 'Push timeout (seconds)' },
+          config_MBOT_PUSH_AFTER_DREAM: 'Push after Dreaming', config_MBOT_PUSH_TIMEOUT: 'Push timeout (seconds)',
+          config_MBOT_HEADLESS_SANDBOX: 'Headless sandbox mode' },
       }))
       scope.slots.inject('conversation.chat.node', () => scope.slots.register({ name: 'conversation.chat.node', key: auditKind, locale: NS }, AuditCard))
       scope.slots.inject('conversation.chat.node', () => scope.slots.register({ name: 'conversation.chat.node', key: commandKind, locale: NS }, CommandCard))

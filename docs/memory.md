@@ -19,8 +19,19 @@
 
 ```bash
 botctl -C /tmp/mbot-example remember "周报使用中文" --as chief
+botctl -C /tmp/mbot-example remember --kind insight \
+  --before "以为卡片占满上下文" \
+  --evidence "实测 reasoning 占 51.7% [seq 80]" \
+  --after "优先折叠旧 reasoning 和工具 IO" \
+  --salience 5 --topic context-budget --as chief
 mbot -C /tmp/mbot-example dream
 ```
+
+### 模型修正类候选（`insight`）
+
+`botctl remember`（CLI 及私人主 Session/Worker 原生 `botctl`，不改变隔离域 v5/v6 的严格 `action,text` 契约）支持 `--kind insight`（默认 `fact`），强校验四项必填字段：`before`（原信念）、`evidence`（反例/测量/`seq`/路径）、`after`（修正后判据）和 `salience`（1–5 整数），可选 `--topic` 标签，缺项直接拒绝。结构化候选仍以单行追加至 `inbox/YYYY-MM-DD.md`，沿用既有 Git 审计、脱敏、`git revert` 与增量字节游标。
+
+Dreaming 读取已提交的 `wiki/insights.md`（若存在）作为参考上下文，将 `insight` 整理并合并至 `wiki/insights.md`（受 `MBOT_WIKI_MAX_LINES` 预算约束，按 `## 主题` 分节，保留 `before`/`evidence`/`after`/`salience`/`source`/`added`/`last_used`），仅在 `MEMORY.md` 保留 1–3 条高显著性（≥4）一行指针，超限或长期未引用的旧条目按删除依据归档至 `wiki/insights-archive.md`。主 Session 启用上下文预算时，`core/conversation/insights.js` 在 `formatTailWorkingContext` 按当前用户请求/工作集目标与 `salience × recency` 匹配 top-3 `relevantInsights` 注入尾部 `mbot:turn`，不污染前缀稳定的 System Prompt。
 
 私人 Dreaming 按原始 Git 审计排除域 managed transcript，包括旧 checkpoint 的 pending；当前 metadata 删除或改写不能把既有域记录转成私人来源，缺失/歧义来源停止本次取材。域候选 JSONL 不属于其输入目录。
 

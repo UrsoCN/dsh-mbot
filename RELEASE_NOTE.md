@@ -4,6 +4,20 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 新增与优化：模型修正 `insight` 候选、只读 `skill` 放行与 Headless 沙箱降级诊断（Issues #4 / #5 / #6，2026-12-12）
+
+- **Issue #6 · Headless 沙箱显式配置与降级可观测**（`core/workspace/config.js`、`lib/config.sh`、`lib/lint.sh`、`plugin/client.js`、`core/transaction/render.js`、`core/headless/run.js`、`core/maintenance/dream.js`）：
+  - 新增 `MBOT_HEADLESS_SANDBOX` 工作区/环境/管理面板配置（枚举 `read-only` / `workspace-write` / `danger-full-access`，默认保持安全 `workspace-write`，不静默提权），同步透传给 headless DSH `--permission-mode`。
+  - `renderAudit` 检测 `SANDBOX_UNAVAILABLE` 及 DSH 无可用沙箱后端报错，在 `meta.json` 记录 `sandbox_mode`、`sandbox_degraded: true` 与 `sandbox_degraded_calls`，并在 headless CLI/cron 输出与 dream 报告 `## 宿主验收` 段打印显式降级告警，不再静默失去 bash 核对能力。
+- **Issue #5 · 前台工具分类与只读 `skill` 放行**（`plugin/gate-driver.js`、`docs/native-runtime.md`）：
+  - 将所有者私人主 Session 的 `foregroundTools` 显式拆分为受控工作区/调度工具（`scopedControlTools`）、本地工作区工具（`localWorkspaceTools`）与只读 DSH 检查工具（`readonlyDshTools`），并在只读组中放行原生 `skill` 工具（经脱敏与前景调用跟踪，对齐已放行的 `skill-catalog` / `skill-invocation` 消息）。
+  - Worker 继续仅限 scoped `botctl`，隔离域继续仅限 `domainToolSchema`；`botctl talk` 维持所有者独占、DSH Agent Teams 维持禁用，跨 Bot 通信继续按 [TODO](TODO.md) P1 异步 peer 信封推进。
+- **Issue #4 · `insight` 一等候选、Dream 整理与尾部按需召回**（`core/board/index.js`、`bin/botctl`、`bin/botctl-core.mjs`、`core/transaction/botctl-exec.js`、`core/conversation/tools.js`、`plugin/tool-definitions.js`、`core/maintenance/dream.js`、`prompts/dream.md`、`core/conversation/insights.js`、`core/conversation/task-state.js`、`plugin/conversation-session.js`）：
+  - 扩展 `botctl remember`（CLI 与私人主 Session/Worker 原生工具，不改隔离域 v5/v6 严格 `action,text` 契约）支持 `--kind insight`，强校验 `before` / `evidence` / `after` 与整数 `salience`（1–5），可选 `--topic`；结构化单行追加至 `inbox/YYYY-MM-DD.md`，沿用既有 Git 审计、脱敏、`git revert` 与增量游标。
+  - `prepareDream` 在存在 `wiki/insights.md` 时自动纳入参考上下文；`prompts/dream.md` 明确将 `insight` 整理至 `wiki/insights.md`（受 `MBOT_WIKI_MAX_LINES` 预算约束）、`MEMORY.md` 仅放高显著性（≥4）指针、超限/衰减迁入 `wiki/insights-archive.md`。
+  - 新增 `core/conversation/insights.js`，在 `formatTailWorkingContext` 按当前人类请求/工作集目标与 `salience × recency` 召回 top-3 `relevantInsights` 注入尾部 `mbot:turn`（不污染前缀稳定的 System Prompt，无 `wiki/insights.md` 时零变化）。
+- **验证（Node v22.23.2，DSH `0.2.2-rc.5`）**：`npm run check:types`、串行 `core`（72/72）+ `outbox` + `plugin` + `release-package` + `im-platform`（共 193/193）、`bash tests/run.sh`（64/64）、`tests/runtime.test.js`（Issue #3/#4/#5、预算、Worker、调度、overview、sleep/wake、SIGKILL 共 44/44）、`npm run test:install`（tarball/source/git/web-tarball 四类安装全部通过）、293 文件 `npm pack --dry-run` 与 `git diff --check` 全部通过。
+
 ### 优化：预算化上下文地板攒批、回本闸门、多段子区间折叠与历史 compact 兼容（Issue #3，2026-12-12）
 
 - **历史 compaction 证明兼容与禁止降级**（`core/conversation/legacy-decisions.js`、`core/conversation/compaction.js`、`plugin/compaction.js`）：冻结旧 v1 `reasoning` 抽取逻辑仅供 `verifyCompactionSources` 校验未带版本戳的历史 compaction proof；新 compaction input 写入 `foldSourceVersion: 2`，不再提升 `reasoning` 为摘要来源且拒绝降级或未知版本。

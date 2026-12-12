@@ -8,7 +8,10 @@ export const workspaceDefaults = Object.freeze({
   MBOT_WIKI_MAX_LINES: 200, MBOT_BOARD_MAX_LINES: 80, MBOT_TIMEOUT: 300,
   MBOT_DREAM_MAX_BYTES: 64000, MBOT_GRANTS: '', MBOT_DSH: 'dsh',
   MBOT_PUSH_AFTER_DREAM: 0, MBOT_PUSH_TIMEOUT: 30,
+  MBOT_HEADLESS_SANDBOX: 'workspace-write',
 })
+
+export const HEADLESS_SANDBOX_MODES = Object.freeze(['read-only', 'workspace-write', 'danger-full-access'])
 
 /** Static KEY=value data, never shell code. Preserve the CLI's first value wins rule. */
 export function parseConfig(text, { scope = 'workspace', file = '<config>' } = {}) {
@@ -92,6 +95,8 @@ export function resolveWorkspaceConfig(fileValues, environment = {}) {
     if (raw === undefined || raw === '') { raw = String(fallback); source = 'default' }
     if (key === 'MBOT_PUSH_AFTER_DREAM') {
       if (!/^[01]$/u.test(raw)) throw new Error('MBOT_PUSH_AFTER_DREAM must be 0 or 1')
+    } else if (key === 'MBOT_HEADLESS_SANDBOX') {
+      if (!HEADLESS_SANDBOX_MODES.includes(raw)) throw new Error(`MBOT_HEADLESS_SANDBOX must be one of ${HEADLESS_SANDBOX_MODES.join(', ')}`)
     } else if (typeof fallback === 'number') {
       if (!/^[1-9][0-9]{0,8}$/u.test(raw)) throw new Error(`${key} must be a positive integer`)
     } else if (key === 'MBOT_DSH' && (!raw || /[\r\n\0]/u.test(raw))) throw new Error('MBOT_DSH must be nonempty')

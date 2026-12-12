@@ -24,7 +24,32 @@ export function toolCommand(args) {
       ...(args.owner ? ['--owner', args.owner] : []), ...(args.reason ? ['--reason', requiredToolText(args.reason, 'reason')] : [])] }
     case 'task_show': return { program: 'botctl', argv: ['task', 'show', id()] }
     case 'task_result': return { program: 'botctl', argv: ['task', 'result', id(), ...(args.as ? ['--as', args.as] : [])], input: requiredToolText(args.text, 'text', false) }
-    case 'remember': return { program: 'botctl', argv: ['remember', text(), ...(args.as ? ['--as', args.as] : []), ...(args.task_id ? ['--task', id()] : [])] }
+    case 'remember': {
+      const kind = args.kind ?? 'fact'
+      if (!['fact', 'insight'].includes(kind)) throw new Error('kind must be fact or insight')
+      if (kind === 'insight') {
+        if (args.text !== undefined) throw new Error('insight remember uses before, evidence, after and salience instead of text')
+        const salience = args.salience
+        if (!Number.isSafeInteger(salience) || salience < 1 || salience > 5) throw new Error('salience must be an integer between 1 and 5')
+        return {
+          program: 'botctl',
+          argv: [
+            'remember', '--kind', 'insight',
+            '--before', requiredToolText(args.before, 'before'),
+            '--evidence', requiredToolText(args.evidence, 'evidence'),
+            '--after', requiredToolText(args.after, 'after'),
+            '--salience', String(salience),
+            ...(args.topic !== undefined ? ['--topic', requiredToolText(args.topic, 'topic')] : []),
+            ...(args.as ? ['--as', args.as] : []),
+            ...(args.task_id ? ['--task', id()] : []),
+          ],
+        }
+      }
+      if (args.before !== undefined || args.evidence !== undefined || args.after !== undefined || args.salience !== undefined || args.topic !== undefined) {
+        throw new Error('before/evidence/after/salience/topic require kind=insight')
+      }
+      return { program: 'botctl', argv: ['remember', text(), ...(args.as ? ['--as', args.as] : []), ...(args.task_id ? ['--task', id()] : [])] }
+    }
     default: throw new Error('unknown botctl action')
   }
 }
