@@ -6,6 +6,7 @@ import { applyRedactions } from '../transaction/reply-proof.js'
 import { validateDomainScope } from './profile.js'
 import { validateDomainMessage } from './message.js'
 import { isFoldedTurnEvent } from './surface-budget.js'
+import { legacyExtractDecisionsV1 } from './legacy-decisions.js'
 
 export const compactInputType = 'plugin:mbot/compact-input'
 export const compactOutputType = 'plugin:mbot/compact-output'
@@ -63,7 +64,15 @@ export function sourceKind(event) {
 }
 
 /** Reuse only already audited summaries; expand legacy/stale summaries to raw sources. */
-export function summarySources(events, shadowedSeqs, trusted, knowledgeVersion, conversation, authorized) {
+/**
+ * Fold-source derivation version stamped on new compaction inputs. Version 2
+ * never promotes reasoning text. Unstamped proofs predate the stamp and may have
+ * been built by the frozen v1 rule that also mined reasoning; they are verified
+ * against either historical derivation, while stamped proofs cannot downgrade.
+ */
+export const COMPACTION_FOLD_SOURCE_VERSION = 2
+
+export function summarySources(events, shadowedSeqs, trusted, knowledgeVersion, conversation, authorized, { legacyFoldDecisions = false } = {}) {
   if (conversation) validateDomainScope(conversation)
   const bySeq = new Map(events.map(event => [event.seq, event]))
   const calls = new Map(events.filter(event => event.type === 'tool/call').map(event => [event.data.callId, event]))
@@ -105,10 +114,33 @@ export function summarySources(events, shadowedSeqs, trusted, knowledgeVersion, 
     if (['system/message', 'developer/message'].includes(event.type) || !message) return
     if (event.type === 'user/message' && message.source?.kind === 'runtime-context') {
       if (isFoldedTurnEvent(event) && Array.isArray(event.sourceEventSeqs)) {
+        const beforeCount = sources.length
         const rawSeqs = foldedSources(event)
         visiting.add(seq)
         for (const sourceSeq of rawSeqs) walk(sourceSeq, depth + 1)
         visiting.delete(seq)
+        if (legacyFoldDecisions) {
+          // Verification-only reconstruction of unstamped v1 inputs.
+          const rawAssistants = rawSeqs.map(s => bySeq.get(s)).filter(ev => ev.type === 'assistant/message')
+          const existingText = sources.slice(beforeCount).map(item => item.text).join('\n')
+          for (const rawEv of rawAssistants) {
+            const reasoningBlocks = (rawEv.data?.message?.content ?? []).filter(b => b.type === 'reasoning' && typeof b.text === 'string' && b.text.trim())
+            if (!reasoningBlocks.length) continue
+            const synthetic = [{ seq: rawEv.seq, type: 'assistant/message', data: { message: { content: reasoningBlocks } } }]
+            const decision = legacyExtractDecisionsV1(synthetic, 320)
+            if (!decision || decision.startsWith('Completed turn actions')) continue
+            const coreClaim = decision.replace(/\s*\[seq \d+\]$/u, '').trim()
+            if (coreClaim && !existingText.includes(coreClaim)) {
+              authority(rawEv)
+              sources.push({
+                sourceEventSeqs: [rawEv.seq],
+                sourceKinds: [sourceKind(rawEv)],
+                text: `decision: ${decision}`,
+                source: 'model',
+              })
+            }
+          }
+        }
       }
       return
     }
@@ -262,7 +294,8 @@ export function sealCompactionAudit(meta, events, { standalone = false } = {}) {
       || !Array.isArray(input.candidateSpans) || !input.candidateSpans.length
       || !Array.isArray(input.sourceRefs) || !Array.isArray(input.reusedSummaries) || !Array.isArray(input.redactions)
       || !Number.isSafeInteger(input.throughSeq) || input.throughSeq < start.seq || input.throughSeq >= inputEvent.seq
-      || !/^[a-f0-9]{64}$/u.test(input.requestHash ?? '') || !/^[a-f0-9]{64}$/u.test(input.knowledgeVersion ?? ''))) throw new Error('Invalid compaction input proof')
+      || !/^[a-f0-9]{64}$/u.test(input.requestHash ?? '') || !/^[a-f0-9]{64}$/u.test(input.knowledgeVersion ?? ''))
+      || (input.foldSourceVersion !== undefined && input.foldSourceVersion !== COMPACTION_FOLD_SOURCE_VERSION)) throw new Error('Invalid compaction input proof')
     const summary = summaries[0], replacement = summary && events.find(event => event.seq === summary.seq + 1)
     if (output && (output.schemaVersion !== input.schemaVersion || output.compactionId !== id || !['completed', 'failed'].includes(output.mode)
       || !/^[a-f0-9]{64}$/u.test(output.rawOutputHash ?? ''))) throw new Error('Invalid compaction output proof')
@@ -295,10 +328,20 @@ export function verifyCompactionSources(proof, events, trusted, authorized) {
   if (input.mode === 'rejected') return
   const prefix = events.filter(event => event.seq <= input.throughSeq)
   if (!prefix.some(event => event.seq === input.nativeStartSeq && event.type === 'compaction/start')) throw new Error('Compaction input cut is missing')
-  const data = summarySources(prefix, input.sourceSpan, trusted, input.knowledgeVersion, input.conversation, authorized)
-  if (!isDeepStrictEqual(data.refs, input.sourceRefs) || !isDeepStrictEqual(data.reused, input.reusedSummaries)) throw new Error('Compaction source ancestry changed')
-  const clean = applyRedactions(JSON.stringify(data.sources), input.redactions)
-  if (contextHash(summaryRequest(input, clean)) !== input.requestHash) throw new Error('Compaction auxiliary request changed')
+  if (input.foldSourceVersion !== undefined && input.foldSourceVersion !== COMPACTION_FOLD_SOURCE_VERSION) throw new Error('Unsupported compaction fold source version')
+  const derive = legacyFoldDecisions => {
+    const data = summarySources(prefix, input.sourceSpan, trusted, input.knowledgeVersion, input.conversation, authorized, { legacyFoldDecisions })
+    if (!isDeepStrictEqual(data.refs, input.sourceRefs) || !isDeepStrictEqual(data.reused, input.reusedSummaries)) throw new Error('Compaction source ancestry changed')
+    const clean = applyRedactions(JSON.stringify(data.sources), input.redactions)
+    if (contextHash(summaryRequest(input, clean)) !== input.requestHash) throw new Error('Compaction auxiliary request changed')
+    return data
+  }
+  let data
+  try { data = derive(false) } catch (error) {
+    // Only unstamped historical inputs may be reconstructed with the frozen v1 rule.
+    if (input.foldSourceVersion !== undefined) throw error
+    try { data = derive(true) } catch { throw error }
+  }
   if (proof.output?.mode === 'completed') {
     validateSummaryItems(proof.output.items, data.sources)
     if (renderSummary(input, proof.output.items, events) !== proof.output.rendered) throw new Error('Compaction output lost its source attribution')

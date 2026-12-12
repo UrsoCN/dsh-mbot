@@ -168,7 +168,7 @@ export async function reconcileContext(ctx, agent, assembly, record, signal, { d
         ...plan.analysis,
         economics: plan.economics,
         applied: plan.applied,
-        foldedTurns: plan.applied ? plan.replacements.map(item => item.turn) : [],
+        foldedTurns: plan.applied ? [...new Set(plan.replacements.map(item => item.turn))] : [],
       })
       budgetReplacements = plan.replacements
     }

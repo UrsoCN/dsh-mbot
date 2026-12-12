@@ -162,7 +162,7 @@ Markdown 固定中文标题依赖、MEMORY/BOARD 硬预算和配置分散需逐�
 
 1. **五桶软预算与可观测性**：按 `cards` / `task-state` / `recent-full` / `recent-qa` / `folded` 分解 surface tokens 并记录折叠前后 `cache_read` 命中率，先有读数再演进默认策略。
 2. **稳定卡片层 + 独立工作集任务状态卡**：角色、协议、长期记忆和可选世界观/关系/事件卡位于稳定系统前缀；活跃看板与回合末薄 `task-state` 位于尾部，与长期 `Dreaming` 分离。目标只取人类意图，跳过定时提醒 JSON；工作集和折叠历史共用最终答复的决策抽取，最多两条完整结论及原生 seq，不从 reasoning 猜测。旧派生卡即时过滤，新 rollup 沿原始最终答复刷新决策。
-3. **高低水位批量折叠与跨回合工具治理**：保留最近 1–2 轮完整工作窗，同一回合保留完整工具输出；跨回合才将超长旧输出脱敏落盘。到高水位一次性折叠安全旧区间，剥离 reasoning、压缩工具链并保留最终结论和来源；高龄已 Dream/未 Dream 历史分别收束为 `mbot-dream-folded` / `mbot-overflow-rollup`。低水位是软目标，受保护历史无法替换时报告剩余超额、阻挡回合、节省量及缓存回本，不以循环改写或放宽配对强求达标。
+3. **高低水位批量折叠与跨回合工具治理**：保留最近 1–2 轮完整工作窗，同一回合保留完整工具输出；跨回合才将超长旧输出脱敏落盘。到高水位一次性折叠安全旧区间（回合中途插入 `next-step` 用户/通知消息时按各自工具配对自洽的子区间原子折叠并逐字保留中途消息；已恢复的中间工具报错不再误 pin），剥离 reasoning、压缩工具链并保留最终结论和来源；高龄已 Dream/未 Dream 历史分别收束为 `mbot-dream-folded` / `mbot-overflow-rollup`。低水位是软目标，受保护下界高于低水位时按 `minBatchTokens` 攒批并由 `maxPaybackTurns`（默认 8）自动跳过负收益折叠，报告剩余超额、受保护原因分解、节省量、回本与状态，不以循环改写或放宽配对强求达标；新 compaction input 以 `foldSourceVersion: 2` 拒绝重引入 reasoning，同时保留冻结的 v1 校验兼容历史证明。
 4. **深回忆与 Worker 外置协同**：优先复用已放行的 `session_search` / `session_event_search` / `session_event_read` 接通按需深回忆；并与 P1 的原生 Worker Bash/文件/PTC 写工具协同，从源头把重型事务移出主 Session。
 
 ### 验收与配套工程

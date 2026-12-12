@@ -80,7 +80,7 @@ Host 操作按显式 Bot → 调用 Session 的持久绑定 → profile 当前�
 
 独立 CLI 的目录优先级为 `-C` → `MBOT_WS` → XDG 用户配置 → `~/.mbot-ws`。长期使用可执行 `bash install.sh --workspace ~/.mbot-ws`，安装入口到 `~/.local/bin`。`.mbot/config` 使用静态 `KEY=value`，不执行 shell/插值，环境优先；独立 CLI 不读取 DSH profile YAML。
 
-主 Session 的 [上下文预算](docs/context-budgeting.md) 可通过 DSH 官方插件配置将 `mbot-runtime.contextBudget.mode` 设为 `shadow` 或 `active`（默认 `off`）。`/mbot overview` 显示五桶 token、缓存命中率、计划节省量和回本估算；受保护历史阻止达到低水位时明确提示。工作集目标跳过定时提醒 JSON，决策只取最终答复的完整结论并保留原生 `seq`。
+主 Session 的 [上下文预算](docs/context-budgeting.md) 可通过 DSH 官方插件配置将 `mbot-runtime.contextBudget.mode` 设为 `shadow` 或 `active`（默认 `off`）。`/mbot overview` 显示五桶 token、缓存命中率、计划节省量、回本估算与计划状态；受保护历史阻止达到低水位时明确提示原因分解，并按 `minBatchTokens` 与 `maxPaybackTurns`（默认 8）自动攒批并跳过负收益折叠。工作集目标跳过定时提醒 JSON，决策只取最终答复的完整结论并保留原生 `seq`。
 
 | 数据配置 | 默认值 |
 |---|---:|

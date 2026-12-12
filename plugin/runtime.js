@@ -40,7 +40,9 @@ const ContextBudgetConfig = z.object({
   lowTurns: z.number().step(1).min(0).max(10000).default(20).description('Target low unfolded closed-turn watermark after batch folding.'),
   keepRecentFullTurns: z.number().step(1).min(0).max(100).default(2).description('Number of recent closed turns kept full without folding.'),
   minSavedTokens: z.number().step(1).min(0).max(4000000).default(4000).description('Minimum tokens saved required to apply a batch fold.'),
+  minBatchTokens: z.number().step(1).min(0).max(4000000).description('Optional minimum tokens saved before folding a floor-limited session; omit to default to highTokens - lowTokens.'),
   missHitRatio: z.number().step(1).min(1).max(1000).default(50).description('Cache miss/hit cost ratio for payback estimation.'),
+  maxPaybackTurns: z.number().min(0).max(1000).default(8).description('Maximum estimated cache payback turns allowed to apply a fold in active mode (0 disables).'),
   maxSpillToolResultChars: z.number().step(1).min(0).max(4000000).default(0).description('Optional cross-turn threshold to spill oversized historical tool results to private artifacts (0 disables).'),
 })
 export const Config = z.object({ workers: z.boolean().default(true).description('Allow Chief Sessions to delegate task data operations to fresh Workers.'),

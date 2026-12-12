@@ -1,4 +1,6 @@
+import { readFileSync } from 'node:fs'
 import { restoreAgentClaims } from './dsh-adapter/agents.js'
+import { safeRepoPathSync } from '../core/repo/index.js'
 import { createConversationProfile } from '../core/conversation/profile.js'
 // Per-conversation session turn state machine.
 // Reserves explicit conversationKey/visibility/sessionId identity boundaries
@@ -237,12 +239,22 @@ export class ConversationSession {
             if (inTurn) turnEvents.push(ev)
             if (ev.type === 'turn/end' && ev.data?.turn === record.turn) break
           }
+          let taskOutcome = record.result?.outcome ?? (record.result?.success ? 'completed' : 'failed')
+          // A turn that finished natively without guard violations only fails MBot's
+          // audit outcome due to an execution fault (e.g. an earlier tool error). Let
+          // extractTaskStateUpdate inspect whether that error was recovered mid-turn.
+          if (taskOutcome !== 'completed' && record.reason?.kind === 'completed' && typeof record.result?.meta === 'string') {
+            try {
+              const meta = JSON.parse(readFileSync(safeRepoPathSync(workspace, record.result.meta), 'utf8'))
+              if (Array.isArray(meta?.violations) && meta.violations.length === 0) taskOutcome = 'completed'
+            } catch {}
+          }
           const nextState = extractTaskStateUpdate({
             previous: readTaskState(workspace),
             turn: record.turn,
             requestMessages: record.messages,
             events: turnEvents,
-            outcome: record.result?.outcome ?? (record.result?.success ? 'completed' : 'failed'),
+            outcome: taskOutcome,
           })
           writeTaskState(workspace, nextState, captureSecrets(workspace, process.env))
         } catch { /* Working-set task-state persistence never fails an audited turn. */ }

@@ -95,8 +95,13 @@ export function apply(ctx) {
                 lines.push(`    Surface (${cb.configuredMode}): ~${cb.totalTokens} tok [cards=${cb.buckets.cards} task=${cb.buckets.taskState} full=${cb.buckets.recentFull} qa=${cb.buckets.recentQa} folded=${cb.buckets.folded}] · cache=${hit}`)
                 const economics = cb.economics
                 if (economics) {
-                  lines.push(`    Fold plan: save ~${economics.plannedSavedTokens} tok → ~${economics.projectedTokens} tok · reprefill ~${economics.oneTimeReprefillTokens} tok · payback=${economics.estimatedPaybackTurns ?? 'n/a'} turns`)
-                  if (economics.floorLimited) lines.push(`    Low watermark unreachable by this plan: ~${economics.remainingExcessTokens} tok above target; protected ~${cb.protection?.protectedTokens ?? 0} tok (recent/open/pinned history, tool pairing, user text and cards).`)
+                  lines.push(`    Fold plan: save ~${economics.plannedSavedTokens} tok → ~${economics.projectedTokens} tok · reprefill ~${economics.oneTimeReprefillTokens} tok · payback=${economics.estimatedPaybackTurns ?? 'n/a'} turns · status=${economics.status}`)
+                  if (economics.floorLimited) {
+                    const reasonSummary = Object.entries(cb.protection?.reasons ?? {})
+                      .map(([reason, info]) => `${reason}=${info.turns}(~${info.tokens} tok)`)
+                      .join(', ')
+                    lines.push(`    Low watermark unreachable by this plan: ~${economics.remainingExcessTokens} tok above target; protected ~${cb.protection?.protectedTokens ?? 0} tok${reasonSummary ? ` [${reasonSummary}]` : ' (recent/open/pinned history, tool pairing, user text and cards)'}.`)
+                  }
                 }
               }
               if (item.hasTurnJournal || item.needsRepair) lines.push(`    Attention: ${item.hasTurnJournal ? 'pending turn journal (run /mbot recover)' : 'needs repair/resume'}`)

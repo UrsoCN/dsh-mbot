@@ -7515,7 +7515,7 @@ test('Issue #3 managed schedule/tool turns keep human goals and final decisions 
     yield { type: 'block-start', index: 1, blockType: block.type }
     yield { type: 'block-end', index: 1, block }
     yield { type: 'finish', reason: { kind: tool ? 'tool-calls' : 'stop' } }
-  })(), { main: true, persistence: true, contextBudget: { mode: 'active', highTokens: 500, lowTokens: 100, highTurns: 2, lowTurns: 1, keepRecentFullTurns: 1, minSavedTokens: 1 } })
+  })(), { main: true, persistence: true, contextBudget: { mode: 'active', highTokens: 500, lowTokens: 100, highTurns: 2, lowTurns: 1, keepRecentFullTurns: 1, minSavedTokens: 1, maxPaybackTurns: 0 } })
   const reminder = () => createUserMessage({ source: { kind: 'schedule' }, content: [
     { type: 'text', text: '[SCHEDULE REMINDER BATCH]\nreminders_json: [{"title":"nightly","prompt":"tick"}]' },
   ] })
@@ -7546,8 +7546,8 @@ test('Issue #3 managed schedule/tool turns keep human goals and final decisions 
   const executed = await f.ctx.commands.execute(f.agent, '/mbot overview', [], new AbortController().signal)
   const result = executed.result
   assert.equal(result.kind, 'success')
-  assert.match(result.text, /Fold plan: save ~\d+ tok.*reprefill.*payback=/u)
-  assert.match(result.text, /Low watermark unreachable by this plan:/u)
+  assert.match(result.text, /Fold plan: save ~\d+ tok.*reprefill.*payback=.*status=/u)
+  assert.match(result.text, /Low watermark unreachable by this plan:.*\[.*recent=1\(/u)
 })
 
 test('budgeted main Session: shadow/active folding, 8 continuity probes, spill, crash idempotency, compaction, declarative cards, and domain isolation', { timeout: 60000 }, async t => {
@@ -7618,7 +7618,7 @@ test('budgeted main Session: shadow/active folding, 8 continuity probes, spill, 
   await writeFile(join(shadowApp.ws, 'dream-reports/budget-exact-set.meta.json'), JSON.stringify({ success: true, checkpoint: { pending } }))
   git(shadowApp.ws, 'add', 'dream-reports/budget-exact-set.meta.json')
   git(shadowApp.ws, 'commit', '-m', 'dream: non-contiguous budget fixture')
-  const exactConfig = normalizeContextBudgetConfig({ mode: 'active', highTokens: 1000000, lowTokens: 999999, highTurns: 4, lowTurns: 3, keepRecentFullTurns: 0, minSavedTokens: 1 })
+  const exactConfig = normalizeContextBudgetConfig({ mode: 'active', highTokens: 1000000, lowTokens: 999999, highTurns: 4, lowTurns: 3, keepRecentFullTurns: 0, minSavedTokens: 1, maxPaybackTurns: 0 })
   const exactStatus = await shadowApp.ctx.mbotRuntime.contextBudgetStatus(shadowApp.agent, { config: exactConfig })
   assert.deepEqual(exactStatus.dreamConsumedTurns, [2])
   const exactRaw = await shadowApp.ctx.sessionQuery.readSession(shadowApp.agent.id)
@@ -7694,6 +7694,7 @@ test('budgeted main Session: shadow/active folding, 8 continuity probes, spill, 
       lowTokens: 100,
       keepRecentFullTurns: 1,
       minSavedTokens: 10,
+      maxPaybackTurns: 0,
       maxSpillToolResultChars: 120,
     },
     beforeRuntime: ctx => {
@@ -7794,7 +7795,7 @@ test('budgeted main Session: shadow/active folding, 8 continuity probes, spill, 
   await activeApp.owner.dispose()
   await activeApp.ctx.plugin(runtime, {
     workers: false,
-    contextBudget: { mode: 'active', highTurns: 4, lowTurns: 2, highTokens: 200, lowTokens: 100, keepRecentFullTurns: 1, minSavedTokens: 10 },
+    contextBudget: { mode: 'active', highTurns: 4, lowTurns: 2, highTokens: 200, lowTokens: 100, keepRecentFullTurns: 1, minSavedTokens: 10, maxPaybackTurns: 0 },
   })
   const reloadedStatus = await activeApp.ctx.mbotRuntime.contextBudgetStatus(activeApp.agent)
   assert.equal(reloadedStatus.turns.foldedClosed, foldedCountBefore)
@@ -7812,6 +7813,9 @@ test('budgeted main Session: shadow/active folding, 8 continuity probes, spill, 
   assert.ok(compactionSourcesSeen.some(item => item.text === 'Implemented.'), 'compaction retains raw text')
   assert.ok(!compactionSourcesSeen.some(item => item.text.includes('采用高低水位批量折叠')),
     'compaction must not reintroduce reasoning-only decision rationale')
+  const compactedLog = await activeApp.ctx.sessionQuery.readSession(activeApp.agent.id)
+  const compactInputEvent = compactedLog.events.findLast(ev => ev.type === 'plugin:mbot/compact-input')
+  assert.equal(compactInputEvent?.data?.foldSourceVersion, 2, 'new compaction inputs stamp foldSourceVersion: 2')
 
   // 5. Phase 3 declarative optional cards: committing WORLD.md & EVENTS.md updates knowledge.version,
   //    injects <mbot-card> into prefix-stable system prompt, and retires prior compaction summary.
@@ -7836,7 +7840,7 @@ test('budgeted surfaceOp flushed before checkpoint/Git commit survives real OS S
   const ws = join(root, `budget-sigkill-ws-${sequence}`)
   const sessionId = `budget-sigkill-main-${sequence}`
   const hostScript = fileURLToPath(new URL('./budget-sigkill-host.mjs', import.meta.url))
-  const budgetCfg = { mode: 'active', highTurns: 4, lowTurns: 2, highTokens: 200, lowTokens: 100, keepRecentFullTurns: 1, minSavedTokens: 10 }
+  const budgetCfg = { mode: 'active', highTurns: 4, lowTurns: 2, highTokens: 200, lowTokens: 100, keepRecentFullTurns: 1, minSavedTokens: 10, maxPaybackTurns: 0 }
 
   const child = spawn(process.execPath, [hostScript, ws, sessionRoot, sessionId, JSON.stringify(budgetCfg)], {
     env: { ...process.env },
@@ -7940,4 +7944,84 @@ test('budgeted surfaceOp flushed before checkpoint/Git commit survives real OS S
   const status2 = await ctx2.mbotRuntime.contextBudgetStatus(agent2)
   assert.ok(status2.cacheMetrics.recentCacheReadTokens > 0)
   assert.equal(git(ws, 'status', '--porcelain'), '')
+})
+
+test('budgeted main Session: recovered tool error does not pin, mid-turn schedule notice splits cleanly, and payback gate skips uneconomical folds', { timeout: 60000 }, async t => {
+  let stepIndex = 0
+  let agentRef
+  const f = await app(t, () => (async function* () {
+    stepIndex++
+    if (stepIndex === 1) {
+      // Turn 1 step 1: invoke botctl with a missing task -> isError: true, and inject a mid-turn [SCHEDULE CHANGE].
+      agentRef.inject(createUserMessage({
+        source: { kind: 'schedule' },
+        content: [{ type: 'text', text: '[SCHEDULE CHANGE] nightly task rescheduled' }],
+      }))
+      const r = { type: 'reasoning', text: 'step1 reasoning '.repeat(400) }
+      const c = { type: 'tool-call', id: 'err-call-1', name: 'botctl', arguments: JSON.stringify({ action: 'task_show', task_id: 'nonexistent-999' }) }
+      yield { type: 'block-start', index: 0, blockType: r.type }
+      yield { type: 'block-end', index: 0, block: r }
+      yield { type: 'block-start', index: 1, blockType: c.type }
+      yield { type: 'block-end', index: 1, block: c }
+      yield { type: 'finish', reason: { kind: 'tool-calls' } }
+      return
+    }
+    if (stepIndex === 2) {
+      // Turn 1 step 2 (after mid-turn [SCHEDULE CHANGE]): recover with a valid tool call.
+      const r = { type: 'reasoning', text: 'step2 reasoning '.repeat(400) }
+      const c = { type: 'tool-call', id: 'ok-call-2', name: 'botctl', arguments: JSON.stringify({ action: 'board_show' }) }
+      yield { type: 'block-start', index: 0, blockType: r.type }
+      yield { type: 'block-end', index: 0, block: r }
+      yield { type: 'block-start', index: 1, blockType: c.type }
+      yield { type: 'block-end', index: 1, block: c }
+      yield { type: 'finish', reason: { kind: 'tool-calls' } }
+      return
+    }
+    const text = stepIndex === 3
+      ? 'DECISION: 改用合法看板查询并保留中途调度通知。'
+      : `Turn reply ${stepIndex}.`
+    if (stepIndex === 4) {
+      const r = { type: 'reasoning', text: 'turn2 reasoning '.repeat(120) }
+      yield { type: 'block-start', index: 0, blockType: r.type }
+      yield { type: 'block-end', index: 0, block: r }
+    }
+    const b = { type: 'text', text }
+    yield { type: 'block-start', index: stepIndex === 4 ? 1 : 0, blockType: b.type }
+    yield { type: 'block-end', index: stepIndex === 4 ? 1 : 0, block: b }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  })(), {
+    main: true,
+    persistence: true,
+    contextBudget: { mode: 'active', highTokens: 400, lowTokens: 100, keepRecentFullTurns: 1, minSavedTokens: 10, maxPaybackTurns: 0 },
+  })
+  agentRef = f.agent
+
+  // Turn 1: fails tool call -> mid-turn [SCHEDULE CHANGE] -> recovers with successful tool call -> completes cleanly.
+  f.agent.followup(message('Check task status'))
+  await settle(f.ctx, f.agent)
+  const stateAfterTurn1 = readTaskState(f.ws)
+  assert.deepEqual(stateAfterTurn1.openTurns, [], 'recovered mid-turn tool error must not pin a completed turn')
+  assert.equal(stateAfterTurn1.lastError, null)
+
+  // Turn 2: recent full turn (keeps Turn 1 outside recentFull).
+  f.agent.followup(message('Confirm latest status'))
+  await settle(f.ctx, f.agent)
+
+  // Turn 3: pre-step folds Turn 1 around the mid-turn [SCHEDULE CHANGE] notice into 2 parts.
+  f.agent.followup(message('Verify split fold'))
+  await settle(f.ctx, f.agent)
+  const surface = (await f.ctx.sessionQuery.readSurface(f.agent.id)).events
+  const turn1Folds = surface.filter(e => e.data?.source?.form === 'mbot-folded-turn' && e.data.source.turn === 1)
+  assert.equal(turn1Folds.length, 2, 'Turn 1 must fold into 2 atomic sub-spans around mid-turn schedule notice')
+  assert.deepEqual(turn1Folds.map(e => [e.data.source.part, e.data.source.parts]), [[1, 2], [2, 2]])
+  assert.ok(surface.some(e => e.type === 'user/message' && e.data?.content?.[0]?.text?.includes('[SCHEDULE CHANGE] nightly task rescheduled')),
+    'mid-turn schedule notice must stay verbatim on surface')
+  assert.match(turn1Folds[1].data.content[0].text, /decision: 改用合法看板查询并保留中途调度通知。/u)
+
+  // Payback gate probe with strict maxPaybackTurns reports payback-exceeded when savings are small.
+  const tightStatus = await f.ctx.mbotRuntime.contextBudgetStatus(f.agent, {
+    config: { mode: 'active', highTokens: 100, lowTokens: 50, keepRecentFullTurns: 0, minSavedTokens: 1, minBatchTokens: 1, maxPaybackTurns: 0.01 },
+  })
+  assert.equal(tightStatus.economics.status, 'payback-exceeded')
+  assert.equal(tightStatus.economics.paybackOk, false)
 })

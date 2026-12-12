@@ -144,3 +144,10 @@ const ipcStatus: ipc.IpcStatus = ctx.mbotIpc.status()
 void ipcStatus
 const repositoryResult = ctx.mbotRuntime.repositoryMaintenance('example', { operation: 'archive-transcripts', beforeMonth: '2026-11', dryRun: true })
 void repositoryResult
+const budgetCfg: runtime.ContextBudgetConfig = { mode: 'shadow', minBatchTokens: 40000, maxPaybackTurns: 8 }
+const budgetStatus: Promise<runtime.ContextBudgetStatus> = ctx.mbotRuntime.contextBudgetStatus(managedAgent, { config: budgetCfg })
+budgetStatus.then(s => {
+  const statusKind: 'under-watermark' | 'no-eligible-savings' | 'insufficient-savings' | 'batch-pending' | 'payback-exceeded' | 'planned' = s.economics.status
+  const reasonCount: number | undefined = s.protection.reasons.interleaved?.turns
+  void [statusKind, reasonCount]
+})

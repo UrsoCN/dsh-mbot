@@ -32,7 +32,7 @@ import { runHeadless } from '../core/headless/run.js'
 import { extractDecisionEntries } from '../core/conversation/decisions.js'
 import { analyzeSurfaceBudget, planSurfaceBudget, extractDecisions, isFoldedTurnEvent, isRollupEvent } from '../core/conversation/surface-budget.js'
 import { extractTaskStateUpdate, formatTailWorkingContext, readDreamConsumedBeforeSeq, readDreamConsumedTurns, readTaskState, spillToolArtifact, writeTaskState } from '../core/conversation/task-state.js'
-import { summarySources } from '../core/conversation/compaction.js'
+import { COMPACTION_FOLD_SOURCE_VERSION, summaryRequest, summarySources, verifyCompactionSources } from '../core/conversation/compaction.js'
 import { foldSurface } from '@deepseek-ai/dsh-session'
 import { readOptionalCardsAtCommit } from '../core/conversation/cards.js'
 import { conversationSections } from '../core/conversation/context.js'
@@ -1665,7 +1665,7 @@ test('context budget analyzer, shadow/active watermark batch folding, decision/u
     surfaceEvents,
     rawEvents,
     currentTurn: 6,
-    config: { mode: 'active', highTurns: 4, lowTurns: 2, highTokens: 500, lowTokens: 100, keepRecentFullTurns: 1, minSavedTokens: 10 },
+    config: { mode: 'active', highTurns: 4, lowTurns: 2, highTokens: 500, lowTokens: 100, keepRecentFullTurns: 1, minSavedTokens: 10, maxPaybackTurns: 0 },
     openTurns: [2],
   })
   assert.equal(active.applied, true)
@@ -1697,7 +1697,7 @@ test('context budget analyzer, shadow/active watermark batch folding, decision/u
     surfaceEvents: nextSurface,
     rawEvents,
     currentTurn: 6,
-    config: { mode: 'active', highTurns: 4, lowTurns: 2, highTokens: 500, lowTokens: 100, keepRecentFullTurns: 1, minSavedTokens: 10 },
+    config: { mode: 'active', highTurns: 4, lowTurns: 2, highTokens: 500, lowTokens: 100, keepRecentFullTurns: 1, minSavedTokens: 10, maxPaybackTurns: 0 },
     openTurns: [2],
   })
   assert.equal(replay.replacements.length, 0, 'already-folded turns must never be folded twice')
@@ -1778,7 +1778,7 @@ test('Issue #3 budget reports protected floors, pairing/interleaving blockers an
     append('assistant/message', { turn, message: { content: [{ type: 'text', text: 'DECISION: Keep the verified native record.' }] } }, true)
     append('turn/end', { turn })
   }
-  const config = { mode: 'active', highTokens: 500, lowTokens: 100, keepRecentFullTurns: 1, minSavedTokens: 1 }
+  const config = { mode: 'active', highTokens: 500, lowTokens: 100, keepRecentFullTurns: 1, minSavedTokens: 1, maxPaybackTurns: 0 }
   const plan = planSurfaceBudget({ surfaceEvents, rawEvents, config, openTurns: [4] })
   assert.deepEqual(plan.replacements.map(item => item.turn), [1])
   assert.deepEqual(plan.analysis.protection.turns.map(item => [item.turn, item.reason]), [[2, 'toolPairing'], [3, 'interleaved'], [4, 'pinned'], [5, 'recent']])
@@ -1986,7 +1986,7 @@ test('context budget fixes: assistant/message usage, keepRecentFullTurns=0, reas
     rawEvents: hugeRaw,
     currentTurn: 501,
     dreamConsumedTurns: dreamTurns,
-    config: { mode: 'active', highTokens: 120000, lowTokens: 80000, highTurns: 36, lowTurns: 20, keepRecentFullTurns: 2, minSavedTokens: 4000 },
+    config: { mode: 'active', highTokens: 120000, lowTokens: 80000, highTurns: 36, lowTurns: 20, keepRecentFullTurns: 2, minSavedTokens: 4000, maxPaybackTurns: 0 },
   })
   assert.ok(rollupPlan.analysis.totalTokens > 120000, `expected >120k tokens, got ${rollupPlan.analysis.totalTokens}`)
   assert.equal(rollupPlan.applied, true, '500 folded turns over highTokens must trigger Stage 2 rollup')
@@ -2012,7 +2012,7 @@ test('context budget fixes: assistant/message usage, keepRecentFullTurns=0, reas
     rawEvents: hugeRaw,
     currentTurn: 501,
     dreamConsumedTurns: dreamTurns,
-    config: { mode: 'active', highTokens: 120000, lowTokens: 80000, highTurns: 36, lowTurns: 20, keepRecentFullTurns: 2, minSavedTokens: 4000 },
+    config: { mode: 'active', highTokens: 120000, lowTokens: 80000, highTurns: 36, lowTurns: 20, keepRecentFullTurns: 2, minSavedTokens: 4000, maxPaybackTurns: 0 },
   })
   assert.ok(afterRollup.analysis.totalTokens <= 80000)
   assert.equal(afterRollup.replacements.length, 0)
@@ -2021,7 +2021,7 @@ test('context budget fixes: assistant/message usage, keepRecentFullTurns=0, reas
 test('context budget repeated rollups bound 200 growing turns and preserve ranges, decisions, native attribution and compact ancestry', () => {
   const rawEvents = [], assistants = new Map(), users = new Map()
   let surfaceEvents = [], repeatedRollups = 0
-  const config = { mode: 'active', highTokens: 1200, lowTokens: 800, highTurns: 36, lowTurns: 2, keepRecentFullTurns: 0, minSavedTokens: 1 }
+  const config = { mode: 'active', highTokens: 1200, lowTokens: 800, highTurns: 36, lowTurns: 2, keepRecentFullTurns: 0, minSavedTokens: 1, minBatchTokens: 0, maxPaybackTurns: 0 }
   const append = (type, data, opts = {}) => {
     const event = { seq: rawEvents.length, type, data, time: '2026-12-09T00:00:00Z', ...opts }
     rawEvents.push(event)
@@ -2114,4 +2114,232 @@ test('context budget exact non-contiguous Dream set overrides legacy prefix for 
     source: { kind: 'runtime-context', form: 'mbot-overflow-rollup', turns: [1, 2], seqRange: [1, 4] },
   } }
   assert.equal(analyzeSurfaceBudget({ ...input, surfaceEvents: [rollup, folded[2]], dreamedBeforeSeq: 8 }).rollupEligible[0].dreamConsumed, false, 'a partially consumed rollup remains pending Dream')
+})
+
+test('compaction proof verification preserves unstamped v1 reasoning proofs while rejecting v2 downgrade', () => {
+  const knowledgeVersion = 'a'.repeat(64)
+  const raw = [
+    { seq: 0, type: 'turn/start', data: { turn: 1 } },
+    { seq: 1, type: 'user/message', data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'choose strategy' }] } },
+    { seq: 2, type: 'assistant/message', data: { turn: 1, step: 1, message: { role: 'assistant', source: { kind: 'model' }, content: [
+      { type: 'reasoning', text: 'DECISION: 选择方案 A 而非方案 B，避免重试风暴。' },
+      { type: 'text', text: 'Done.' },
+    ] } } },
+    { seq: 3, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+    { seq: 4, type: 'user/message', data: { role: 'user', source: { kind: 'runtime-context', form: 'mbot-folded-turn', version: 1, turn: 1, seqRange: [2, 2] }, content: [{ type: 'text', text: '[MBOT FOLDED TURN #1 | seq 2..2]' }] }, sourceEventSeqs: [2] },
+    { seq: 5, type: 'compaction/start', data: { turn: null, compactionId: 'cmp-1' } },
+  ]
+  const buildProof = ({ foldSourceVersion, legacyFoldDecisions }) => {
+    const data = summarySources(raw, [1, 4], new Map(), knowledgeVersion, undefined, undefined, { legacyFoldDecisions })
+    const input = {
+      schemaVersion: 1,
+      mode: 'accepted',
+      botId: 'bot-1',
+      sessionId: 'sess-1',
+      turn: null,
+      maintenance: true,
+      knowledgeVersion,
+      compactionId: 'cmp-1',
+      nativeStartSeq: 5,
+      throughSeq: 5,
+      sourceSpan: [1, 4],
+      sourceRefs: data.refs,
+      reusedSummaries: data.reused,
+      redactions: [],
+      options: { provider: 'mock', model: 'mock' },
+      ...(foldSourceVersion === undefined ? {} : { foldSourceVersion }),
+    }
+    input.requestHash = contextHash(summaryRequest(input, JSON.stringify(data.sources)))
+    return { proof: { schemaVersion: 1, input }, data }
+  }
+
+  // Unstamped historical proof built under frozen v1 reasoning-inclusion rule verifies cleanly.
+  const legacyV1 = buildProof({ foldSourceVersion: undefined, legacyFoldDecisions: true })
+  assert.ok(legacyV1.data.sources.some(s => s.text.includes('选择方案 A')))
+  assert.doesNotThrow(() => verifyCompactionSources(legacyV1.proof, raw, new Map()))
+
+  // Stamped v2 proof excludes reasoning and verifies cleanly.
+  const currentV2 = buildProof({ foldSourceVersion: COMPACTION_FOLD_SOURCE_VERSION, legacyFoldDecisions: false })
+  assert.ok(!currentV2.data.sources.some(s => s.text.includes('选择方案 A')))
+  assert.doesNotThrow(() => verifyCompactionSources(currentV2.proof, raw, new Map()))
+
+  // Stamped v2 proof MUST NOT downgrade to v1 reasoning derivation.
+  const downgradedV2 = buildProof({ foldSourceVersion: COMPACTION_FOLD_SOURCE_VERSION, legacyFoldDecisions: true })
+  assert.throws(() => verifyCompactionSources(downgradedV2.proof, raw, new Map()), /auxiliary request changed/u)
+
+  // Unsupported foldSourceVersion is rejected.
+  const unknownVersion = buildProof({ foldSourceVersion: 99, legacyFoldDecisions: false })
+  assert.throws(() => verifyCompactionSources(unknownVersion.proof, raw, new Map()), /Unsupported compaction fold source version/u)
+})
+
+test('task-state pins only non-completed turns or unresolved trailing tool errors', () => {
+  // 1. Mid-turn tool error followed by a successful recovery tool call in a completed turn does NOT pin.
+  const recovered = extractTaskStateUpdate({
+    previous: { schemaVersion: 1, openTurns: [1], lastError: 'old error [seq 1]' },
+    turn: 2,
+    requestText: 'Debug and fix build',
+    outcome: 'completed',
+    events: [
+      { seq: 10, type: 'tool/result', data: { message: { toolCallId: 'c1', isError: true, content: [{ type: 'text', text: 'first command failed' }] } } },
+      { seq: 12, type: 'tool/result', data: { message: { toolCallId: 'c2', isError: false, content: [{ type: 'text', text: 'tests passed' }] } } },
+    ],
+  })
+  assert.deepEqual(recovered.openTurns, [])
+  assert.equal(recovered.lastError, null)
+
+  // 2. Trailing unresolved tool error still pins even when turn outcome is completed.
+  const trailingErr = extractTaskStateUpdate({
+    previous: null,
+    turn: 3,
+    requestText: 'Run migration',
+    outcome: 'completed',
+    events: [
+      { seq: 20, type: 'tool/result', data: { message: { toolCallId: 'c3', isError: false, content: [{ type: 'text', text: 'ok' }] } } },
+      { seq: 22, type: 'tool/result', data: { message: { toolCallId: 'c4', isError: true, content: [{ type: 'text', text: 'still failing' }] } } },
+    ],
+  })
+  assert.deepEqual(trailingErr.openTurns, [3])
+  assert.match(trailingErr.lastError, /still failing \[seq 22\]/u)
+
+  // 3. Non-completed turn pins even without tool errors.
+  const failedTurn = extractTaskStateUpdate({
+    previous: null,
+    turn: 4,
+    requestText: 'Interrupted task',
+    outcome: 'failed',
+    events: [],
+  })
+  assert.deepEqual(failedTurn.openTurns, [4])
+})
+
+test('context budget splits step-boundary interleaved turns into atomic sub-spans, preserves notices verbatim and rolls up cleanly', () => {
+  const rawEvents = [], surfaceEvents = []
+  const append = (type, data, opts = {}, visible = false) => {
+    const event = { seq: rawEvents.length, type, data, time: '2026-12-10T00:00:00Z', ...opts }
+    rawEvents.push(event)
+    if (visible) surfaceEvents.push(event)
+    return event
+  }
+  append('system/message', { message: { role: 'system', content: [{ type: 'text', text: 'cards' }] } }, { surfaceOp: 'append' }, true)
+  // Turn 1: two self-contained assistant+tool runs separated by a mid-turn [SCHEDULE CHANGE] user message.
+  append('turn/start', { turn: 1 })
+  const u1 = append('user/message', { id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Investigate pipeline' }] }, { surfaceOp: 'append' }, true)
+  append('assistant/message', { turn: 1, step: 1, message: { role: 'assistant', content: [
+    { type: 'reasoning', text: 'step1 reasoning '.repeat(300) },
+    { type: 'tool-call', id: 'c1', name: 'bash', arguments: '{"command":"ls"}' },
+  ] } }, { surfaceOp: 'append' }, true)
+  append('tool/result', { message: { toolCallId: 'c1', content: [{ type: 'text', text: 'dir-listing '.repeat(200) }] } }, { surfaceOp: 'append' }, true)
+  const midNotice = append('user/message', { id: 'sched-notice', role: 'user', source: { kind: 'schedule' }, content: [{ type: 'text', text: '[SCHEDULE CHANGE] task updated' }] }, { surfaceOp: 'append' }, true)
+  append('assistant/message', { turn: 1, step: 2, message: { role: 'assistant', content: [
+    { type: 'reasoning', text: 'step2 reasoning '.repeat(300) },
+    { type: 'tool-call', id: 'c2', name: 'bash', arguments: '{"command":"cat a.log"}' },
+  ] } }, { surfaceOp: 'append' }, true)
+  append('tool/result', { message: { toolCallId: 'c2', content: [{ type: 'text', text: 'log-body '.repeat(200) }] } }, { surfaceOp: 'append' }, true)
+  const a1Final = append('assistant/message', { turn: 1, step: 3, message: { role: 'assistant', content: [
+    { type: 'text', text: 'DECISION: 改用分段折叠并保留中途通知。' },
+  ] } }, { surfaceOp: 'append' }, true)
+  append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+  // Turn 2: a user message splits tool-call from its tool/result -> must remain protected as 'interleaved'.
+  append('turn/start', { turn: 2 })
+  append('user/message', { id: 'u2', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Broken split' }] }, { surfaceOp: 'append' }, true)
+  append('assistant/message', { turn: 2, step: 1, message: { role: 'assistant', content: [
+    { type: 'tool-call', id: 'c3', name: 'bash', arguments: '{}' },
+  ] } }, { surfaceOp: 'append' }, true)
+  append('user/message', { id: 'mid-split', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'interrupt' }] }, { surfaceOp: 'append' }, true)
+  append('tool/result', { message: { toolCallId: 'c3', content: [{ type: 'text', text: 'ok' }] } }, { surfaceOp: 'append' }, true)
+  append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+
+  // Turn 3: recent full turn.
+  append('turn/start', { turn: 3 })
+  append('user/message', { id: 'u3', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Latest turn' }] }, { surfaceOp: 'append' }, true)
+  append('assistant/message', { turn: 3, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: 'OK.' }] } }, { surfaceOp: 'append' }, true)
+  append('turn/end', { turn: 3, reason: { kind: 'completed' } })
+
+  const cfg = { mode: 'active', highTokens: 500, lowTokens: 100, keepRecentFullTurns: 1, minSavedTokens: 10, maxPaybackTurns: 0 }
+  const plan = planSurfaceBudget({ surfaceEvents, rawEvents, currentTurn: 4, config: cfg })
+  assert.equal(plan.applied, true)
+  assert.equal(plan.replacements.length, 2, 'Turn 1 must split into 2 part replacements around the mid-turn notice')
+  assert.deepEqual(plan.replacements.map(r => [r.turn, r.source.part, r.source.parts]), [[1, 1, 2], [1, 2, 2]])
+  assert.equal(plan.economics.plannedTurnCount, 1)
+  assert.match(plan.replacements[0].text, /part 1\/2/u)
+  assert.ok(!plan.replacements[0].text.includes('decision:'), 'earlier parts must not duplicate turn decision')
+  assert.match(plan.replacements[1].text, /part 2\/2/u)
+  assert.match(plan.replacements[1].text, new RegExp(`decision: 改用分段折叠并保留中途通知。 \\[seq ${a1Final.seq}\\]`, 'u'))
+  assert.equal(plan.analysis.protection.reasons.interleaved.turns, 1)
+  assert.equal(plan.analysis.protection.reasons.recent.turns, 1)
+
+  // Apply replacements and verify mid-turn notice stays verbatim + foldSurface matches + replay is idempotent.
+  const nextSurface = [...surfaceEvents]
+  for (let i = plan.replacements.length - 1; i >= 0; i--) {
+    const rep = plan.replacements[i]
+    const ev = append('user/message', { role: 'user', source: rep.source, content: [{ type: 'text', text: rep.text }] }, {
+      surfaceOp: { op: 'replace', startSeq: rep.startSeq, endSeq: rep.endSeq }, sourceEventSeqs: rep.sourceEventSeqs,
+    })
+    nextSurface.splice(rep.startIdx, rep.endIdx - rep.startIdx + 1, ev)
+  }
+  assert.ok(nextSurface.some(e => e.seq === u1.seq), 'original user message preserved')
+  assert.ok(nextSurface.some(e => e.seq === midNotice.seq), 'mid-turn schedule notice preserved verbatim')
+  assert.deepEqual(foldSurface(rawEvents).nodes, nextSurface.map(e => e.seq), 'official foldSurface validates split replacements')
+  const replay = planSurfaceBudget({ surfaceEvents: nextSurface, rawEvents, currentTurn: 4, config: cfg })
+  assert.equal(replay.replacements.length, 0, 'split-folded turn is idempotent on replay')
+  assert.ok(analyzeSurfaceBudget({ surfaceEvents: nextSurface, rawEvents, currentTurn: 4, config: cfg }).rollupEligible.some(item => item.turn === 1),
+    'split-folded turn remains eligible for Stage 2 rollup')
+})
+
+test('context budget enforces floor-aware batch hysteresis and default maxPaybackTurns gate', () => {
+  const rawEvents = [], surfaceEvents = []
+  const append = (type, data, visible = false) => {
+    const event = { seq: rawEvents.length, type, data }
+    rawEvents.push(event)
+    if (visible) surfaceEvents.push(event)
+  }
+  // Turn 1: huge pinned/protected floor (~4000 tokens).
+  append('turn/start', { turn: 1 })
+  append('user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: 'pinned floor' }] }, true)
+  append('assistant/message', { turn: 1, step: 1, message: { content: [{ type: 'reasoning', text: 'floor '.repeat(2400) }, { type: 'text', text: 'Pinned.' }] } }, true)
+  append('turn/end', { turn: 1 })
+  // Turn 2: small foldable turn (~250 tokens).
+  append('turn/start', { turn: 2 })
+  append('user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: 'small turn' }] }, true)
+  append('assistant/message', { turn: 2, step: 1, message: { content: [{ type: 'reasoning', text: 'small '.repeat(140) }, { type: 'text', text: 'Small.' }] } }, true)
+  append('turn/end', { turn: 2 })
+  // Turn 3: recent full turn.
+  append('turn/start', { turn: 3 })
+  append('user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: 'latest' }] }, true)
+  append('assistant/message', { turn: 3, step: 1, message: { content: [{ type: 'text', text: 'Latest.' }] } }, true)
+  append('turn/end', { turn: 3 })
+
+  // Floor (~4000) > lowTokens (500); highTokens - lowTokens = 500 > saved (~200) -> batch-pending.
+  const batchPending = planSurfaceBudget({
+    surfaceEvents, rawEvents, currentTurn: 4, openTurns: [1],
+    config: { mode: 'active', highTokens: 1000, lowTokens: 500, keepRecentFullTurns: 1, minSavedTokens: 10, maxPaybackTurns: 0 },
+  })
+  assert.equal(batchPending.economics.floorLimited, true)
+  assert.equal(batchPending.economics.meetsBatch, false)
+  assert.equal(batchPending.economics.status, 'batch-pending')
+  assert.equal(batchPending.applied, false)
+  assert.deepEqual(batchPending.replacements, [])
+
+  // Lowering minBatchTokens allows batching, but default maxPaybackTurns (8) blocks poor cache payback.
+  const paybackBlocked = planSurfaceBudget({
+    surfaceEvents, rawEvents, currentTurn: 4, openTurns: [1],
+    config: { mode: 'active', highTokens: 1000, lowTokens: 500, keepRecentFullTurns: 1, minSavedTokens: 10, minBatchTokens: 50 },
+  })
+  assert.equal(paybackBlocked.economics.maxPaybackTurns, 8)
+  assert.equal(paybackBlocked.economics.meetsBatch, true)
+  assert.equal(paybackBlocked.economics.paybackOk, false)
+  assert.equal(paybackBlocked.economics.status, 'payback-exceeded')
+  assert.equal(paybackBlocked.applied, false)
+  assert.deepEqual(paybackBlocked.replacements, [])
+
+  // Explicit maxPaybackTurns: 0 disables the payback gate and applies the batch.
+  const bypassed = planSurfaceBudget({
+    surfaceEvents, rawEvents, currentTurn: 4, openTurns: [1],
+    config: { mode: 'active', highTokens: 1000, lowTokens: 500, keepRecentFullTurns: 1, minSavedTokens: 10, minBatchTokens: 50, maxPaybackTurns: 0 },
+  })
+  assert.equal(bypassed.economics.paybackOk, true)
+  assert.equal(bypassed.economics.status, 'planned')
+  assert.equal(bypassed.applied, true)
+  assert.deepEqual(bypassed.replacements.map(r => r.turn), [2])
 })

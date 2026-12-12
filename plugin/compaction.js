@@ -6,7 +6,7 @@ import { validateProfileSnapshot } from '../core/conversation/profile.js'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session'
 import { isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import { withRepoLock } from '../core/repo/lock.js'
-import { compactInputType, compactOutputType, summaryPurpose, summarySources, summaryRequest,
+import { COMPACTION_FOLD_SOURCE_VERSION, compactInputType, compactOutputType, summaryPurpose, summarySources, summaryRequest,
   validateSummaryItems, renderSummary, sealCompactionAudit, verifyCompactionSources, summaryPolicyFor } from '../core/conversation/compaction.js'
 import { validateDomainRequest, turnContext } from './dsh-adapter/prompt.js'
 import { contextHash, freezeContext } from './context-state.js'
@@ -134,7 +134,8 @@ async function* runManagedCompactionBody(state, cell, options, scope) {
   input = { schemaVersion: state.domainScope ? 2 : 1, mode: 'rejected',
     ...(state.domainScope ? { conversation: state.domainScope } : {}), botId: state.botId, sessionId: state.agent.id,
     turn: scope.turn, ...(scope.standalone ? { maintenance: true } : {}), runId: scope.runId, memoryCommit: scope.memoryCommit,
-    knowledgeVersion: scope.knowledgeVersion, compactionId: start.data.compactionId, nativeStartSeq: start.seq }
+    knowledgeVersion: scope.knowledgeVersion, compactionId: start.data.compactionId, nativeStartSeq: start.seq,
+    foldSourceVersion: COMPACTION_FOLD_SOURCE_VERSION }
   input.policyHash = contextHash(summaryPolicyFor(input))
   try {
     const surface = await state.runtime.ctx.sessionQuery.readSurface(state.agent.id)

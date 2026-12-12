@@ -84,7 +84,9 @@ export function extractTaskStateUpdate({ previous = null, turn, requestText = ''
   const evidence = [...(prev.evidence ?? [])]
   const openQuestions = [...(prev.openQuestions ?? [])]
   let lastError = outcome === 'completed' ? null : (prev.lastError ?? null)
-
+  // Only the turn's final tool observation decides whether an error remains
+  // unresolved; errors followed by a successful tool result were recovered.
+  let trailingError = null
   let minSeq = Infinity, maxSeq = -1
   for (const event of events) {
     if (!event || typeof event !== 'object') continue
@@ -105,22 +107,25 @@ export function extractTaskStateUpdate({ previous = null, turn, requestText = ''
         }
       }
     }
-    if (event.type === 'tool/result' && event.data?.message?.isError) {
+    if (event.type === 'tool/result') {
+      if (!event.data?.message?.isError) { trailingError = null; continue }
       const errText = (event.data.message.content ?? [])
         .filter(b => b.type === 'text' && typeof b.text === 'string')
         .map(b => b.text)
         .join(' ')
-      if (errText.trim()) lastError = `${truncate(errText, 180)} [seq ${event.seq}]`
+      trailingError = `${truncate(errText.trim() || 'tool error', 180)} [seq ${event.seq}]`
     }
   }
+  if (trailingError) lastError = trailingError
 
   decisions.push(...extractDecisionEntries(events))
   if (Number.isSafeInteger(turn) && minSeq <= maxSeq) {
     evidence.push(`turn#${turn}:seq ${minSeq}..${maxSeq}`)
   }
 
-  // Pin turn if it ended with an error or unresolved tool error; clear openTurns once a clean turn completes.
-  const openTurns = outcome !== 'completed' || lastError
+  // Pin a turn only when it did not complete or its last tool observation is an
+  // unresolved error; a clean completed turn clears earlier pins.
+  const openTurns = outcome !== 'completed' || trailingError
     ? [...new Set([...(prev.openTurns ?? []), ...(Number.isSafeInteger(turn) ? [turn] : [])])].slice(-4)
     : []
 

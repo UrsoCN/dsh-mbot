@@ -4,6 +4,14 @@
 
 ## 待发布：开发分支（2026-11-28 起）
 
+### 优化：预算化上下文地板攒批、回本闸门、多段子区间折叠与历史 compact 兼容（Issue #3，2026-12-12）
+
+- **历史 compaction 证明兼容与禁止降级**（`core/conversation/legacy-decisions.js`、`core/conversation/compaction.js`、`plugin/compaction.js`）：冻结旧 v1 `reasoning` 抽取逻辑仅供 `verifyCompactionSources` 校验未带版本戳的历史 compaction proof；新 compaction input 写入 `foldSourceVersion: 2`，不再提升 `reasoning` 为摘要来源且拒绝降级或未知版本。
+- **窄化工作集错误 pin**（`core/conversation/task-state.js`、`plugin/conversation-session.js`）：`extractTaskStateUpdate` 仅在回合未正常结束、存在 guard 违规或末尾工具结果仍为未恢复错误时写入 `openTurns`；多步调试中早先报错但后续工具成功恢复且原生正常结束的回合不再误锁（不影响 MBot 审计 `execution_fault` 与故障计数规则）。
+- **步边界插入消息多段原子折叠与阻挡分解**（`core/conversation/surface-budget.js`、`plugin/dsh-adapter/prompt.js`）：闭合回合中途若在步边界插入 `next-step` 用户/审批/`[SCHEDULE CHANGE]` 消息，按各自工具配对自洽的连续 `assistant/message` + `tool/result` 切片拆分为多段原子折叠（`part i/n`，仅最终段写入全回合 `decision:`），逐字保留中途消息并支持后续 Stage 2 rollup；仅当插入消息拆开未闭合工具调用对时整回合标为 `interleaved`。`protection.reasons` 按原因聚合受保护回合数与 token。
+- **地板感知批处理与自动回本闸门**（`core/conversation/surface-budget.js`、`plugin/runtime.js`、`plugin/runtime.d.ts`、`plugin/commands.js`）：新增 `minBatchTokens`（默认 `highTokens - lowTokens`，`floorLimited` 时未攒够一批返回 `status: 'batch-pending'`，防止每轮折单回合打穿前缀缓存）与 `maxPaybackTurns`（默认 `8`，设为 `0` 关闭；超出时记录 `status: 'payback-exceeded'` 并跳过改写）。`/mbot overview` 的 `Fold plan` 与低水位提示同步展示 `status` 及受保护原因分解。
+- **验证（Node v22.23.2，DSH `0.2.2-rc.5`）**：`npm run check:types`、串行 `core`（70/70）+ `outbox` + `plugin` + `release-package` + `im-platform`（共 191/191）、`bash tests/run.sh`（64/64）、`tests/runtime.test.js` 摘要/调度/预算/SIGKILL 专项（64/64 通过、1 项真实 API 跳过；其中 Issue #3 与预算专项 8/8）、`npm run test:install`（tarball/source/git/web-tarball 四类安装全部通过）、292 文件 `npm pack --dry-run` 与 `git diff --check` 全部通过（本环境未安装 Playwright，未运行 `test:gui-runtime`）。
+
 ### 修复：上下文工作集与折叠决策质量、低水位诊断（Issue #3，2026-12-10）
 
 - 完整读取 Issue 的 9 条讨论评论，按 u/源新增反馈修复目标与决策噪声。Host 以原生消息来源提取人类目标，跳过 schedule/reminder JSON；自动化回合保留已有有效目标，无人类目标时留空。

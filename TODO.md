@@ -14,7 +14,7 @@
 
 ## 上下文预算化与卡片化（主 Session，见 [Issue #3](https://github.com/UrsoCN/dsh-mbot/issues/3)）
 
-- [ ] 在 Issue #3 已回报的 u/源 shadow 基线上，继续验证修复后的提醒目标、最终答复决策和 seq 追问质量；采集五桶 token、`cacheHitRatio`、`plannedSavedTokens`、`estimatedPaybackTurns`、`floorLimited` 及受保护回合原因，再切换 `active` 校准水位并评估默认策略/每 Bot 独立策略。按需评估 `dsh-experimental-session-search` 检索质量与原生 `seq` 可信度（当前以精确 `seq` 配合 `session_event_read` 兜底），见 [预算化主 Session 上下文](docs/context-budgeting.md)。
+- [ ] 在 Issue #3 已回报的 u/源 shadow 基线上，继续验证修复后的提醒目标、最终答复决策、多段子区间折叠、窄化错误 pin、地板攒批/回本闸门与 seq 追问质量；采集五桶 token、`cacheHitRatio`、`plannedSavedTokens`、`estimatedPaybackTurns`、`floorLimited`、`economics.status` 及受保护原因分解，再切换 `active` 校准水位与 `maxPaybackTurns` 并评估默认策略/每 Bot 独立策略。按需评估 `dsh-experimental-session-search` 检索质量与原生 `seq` 可信度（当前以精确 `seq` 配合 `session_event_read` 兜底），见 [预算化主 Session 上下文](docs/context-budgeting.md)。
 
 ## P1：对话域、消息与写者扩展
 

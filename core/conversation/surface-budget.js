@@ -11,7 +11,9 @@ export const CONTEXT_BUDGET_DEFAULTS = Object.freeze({
   lowTurns: 20,
   keepRecentFullTurns: 2,
   minSavedTokens: 4000,
+  minBatchTokens: null,
   missHitRatio: 50,
+  maxPaybackTurns: 8,
   maxFoldedAssistantChars: 1200,
   maxDecisionChars: 400,
   maxToolSummaryChars: 600,
@@ -33,7 +35,13 @@ export function normalizeContextBudgetConfig(input = {}) {
   const lowTurns = Math.min(highTurns, nonNegInt(src.lowTurns, CONTEXT_BUDGET_DEFAULTS.lowTurns))
   const keepRecentFullTurns = nonNegInt(src.keepRecentFullTurns, CONTEXT_BUDGET_DEFAULTS.keepRecentFullTurns)
   const minSavedTokens = nonNegInt(src.minSavedTokens, CONTEXT_BUDGET_DEFAULTS.minSavedTokens)
+  const minBatchTokens = src.minBatchTokens === undefined || src.minBatchTokens === null
+    ? CONTEXT_BUDGET_DEFAULTS.minBatchTokens
+    : nonNegInt(src.minBatchTokens, CONTEXT_BUDGET_DEFAULTS.minBatchTokens)
   const missHitRatio = posInt(src.missHitRatio, CONTEXT_BUDGET_DEFAULTS.missHitRatio, 1)
+  const maxPaybackTurns = typeof src.maxPaybackTurns === 'number' && Number.isFinite(src.maxPaybackTurns) && src.maxPaybackTurns >= 0
+    ? src.maxPaybackTurns
+    : CONTEXT_BUDGET_DEFAULTS.maxPaybackTurns
   const maxFoldedAssistantChars = posInt(src.maxFoldedAssistantChars, CONTEXT_BUDGET_DEFAULTS.maxFoldedAssistantChars, 100)
   const maxDecisionChars = posInt(src.maxDecisionChars, CONTEXT_BUDGET_DEFAULTS.maxDecisionChars, 80)
   const maxToolSummaryChars = posInt(src.maxToolSummaryChars, CONTEXT_BUDGET_DEFAULTS.maxToolSummaryChars, 80)
@@ -46,7 +54,9 @@ export function normalizeContextBudgetConfig(input = {}) {
     lowTurns,
     keepRecentFullTurns,
     minSavedTokens,
+    minBatchTokens,
     missHitRatio,
+    maxPaybackTurns,
     maxFoldedAssistantChars,
     maxDecisionChars,
     maxToolSummaryChars,
@@ -180,6 +190,10 @@ export function formatFoldedTurn({
   maxDecisionChars = CONTEXT_BUDGET_DEFAULTS.maxDecisionChars,
   maxToolSummaryChars = CONTEXT_BUDGET_DEFAULTS.maxToolSummaryChars,
   spilledArtifacts = new Map(),
+  part = null,
+  parts = null,
+  includeDecision = true,
+  decisionOverride = null,
 }) {
   const startSeq = spanEvents[0].seq
   const endSeq = spanEvents.at(-1).seq
@@ -204,12 +218,16 @@ export function formatFoldedTurn({
     }
   }
   const finalText = finalAssistantText(spanEvents)?.text ?? ''
-  const decision = extractDecisions(spanEvents, maxDecisionChars)
   const lines = [
-    `[MBOT FOLDED TURN #${turn} | seq ${startSeq}..${endSeq} | raw via session_event_read]`,
+    `[MBOT FOLDED TURN #${turn}${part ? ` part ${part}/${parts}` : ''} | seq ${startSeq}..${endSeq} | raw via session_event_read]`,
   ]
   if (toolEntries.length) lines.push(`tools: ${truncateText(toolEntries.join('; '), maxToolSummaryChars)}`)
-  lines.push(`decision: ${decision || '(none recorded)'}`)
+  // Earlier parts of a split turn carry tool notes only; the part holding the
+  // turn's final reply records its decision.
+  if (includeDecision) {
+    const decision = decisionOverride ?? extractDecisions(spanEvents, maxDecisionChars)
+    lines.push(`decision: ${decision || '(none recorded)'}`)
+  }
   if (finalText) lines.push(`assistant: ${truncateText(finalText, maxAssistantChars)}`)
   return lines.join('\n')
 }
@@ -483,27 +501,49 @@ export function analyzeSurfaceBudget({
       continue
     }
     if (!entry.assistantToolEvents.length) { protect(entry, 'noAssistantTool'); continue }
-    // Find contiguous slices of assistant/message + tool/result belonging to this turn
-    // (never absorbing any user/message node!).
+    // Split this turn's assistant/message + tool/result nodes into maximal
+    // contiguous surface runs. Mid-turn injected user messages (schedule
+    // notices, approval replies, ...) stay verbatim between the runs; every run
+    // must be independently tool-paired and the whole turn folds atomically.
     const indices = entry.assistantToolEvents.map(e => surfaceIndex.get(e.seq)).filter(i => i !== undefined).sort((a, b) => a - b)
     if (!indices.length) continue
-    const firstIdx = indices[0], lastIdx = indices.at(-1)
-    const span = surfaceEvents.slice(firstIdx, lastIdx + 1)
-    if (span.some(e => e.type !== 'assistant/message' && e.type !== 'tool/result')) { protect(entry, 'interleaved'); continue }
-    if (!isSelfContainedToolSpan(span)) { protect(entry, 'toolPairing'); continue }
-    const spanTokens = span.reduce((sum, e) => sum + (nodeTokens.get(e.seq) ?? 0), 0)
-    const maxSourceSeq = Math.max(...span.map(e => e.seq))
+    const runs = [[indices[0]]]
+    for (const idx of indices.slice(1)) {
+      if (idx === runs.at(-1).at(-1) + 1) runs.at(-1).push(idx)
+      else runs.push([idx])
+    }
+    const gapsAreUserMessages = runs.slice(1).every((run, i) => surfaceEvents.slice(runs[i].at(-1) + 1, run[0])
+      .every(e => e.type === 'user/message' && !isFoldedTurnEvent(e) && !isCompactCheckpointEvent(e)))
+    if (!gapsAreUserMessages) { protect(entry, 'interleaved'); continue }
+    const parts = runs.map(run => {
+      const span = surfaceEvents.slice(run[0], run.at(-1) + 1)
+      return { startIdx: run[0], endIdx: run.at(-1), startSeq: span[0].seq, endSeq: span.at(-1).seq, spanEvents: span,
+        spanTokens: span.reduce((sum, e) => sum + (nodeTokens.get(e.seq) ?? 0), 0) }
+    })
+    const spanEvents = parts.flatMap(part => part.spanEvents)
+    if (parts.some(part => !isSelfContainedToolSpan(part.spanEvents))) {
+      protect(entry, runs.length > 1 && isSelfContainedToolSpan(spanEvents) ? 'interleaved' : 'toolPairing')
+      continue
+    }
+    const maxSourceSeq = Math.max(...spanEvents.map(e => e.seq))
     const dreamConsumed = isDreamConsumed(entry.turn, entry.endTurn, maxSourceSeq)
     eligible.push({
       turn: entry.turn,
-      startIdx: firstIdx,
-      endIdx: lastIdx,
-      startSeq: span[0].seq,
-      endSeq: span.at(-1).seq,
-      spanEvents: span,
-      spanTokens,
+      startIdx: parts[0].startIdx,
+      endIdx: parts.at(-1).endIdx,
+      startSeq: parts[0].startSeq,
+      endSeq: parts.at(-1).endSeq,
+      spanEvents,
+      spanTokens: parts.reduce((sum, part) => sum + part.spanTokens, 0),
       dreamConsumed,
+      parts,
     })
+  }
+  const reasons = {}
+  for (const item of protectedTurns) {
+    reasons[item.reason] ??= { turns: 0, tokens: 0 }
+    reasons[item.reason].turns++
+    reasons[item.reason].tokens += item.tokens
   }
 
   const unfoldedClosed = closedList.filter(t => !t.alreadyFolded).length
@@ -538,6 +578,7 @@ export function analyzeSurfaceBudget({
       protectedTokens: Math.max(0, totalTokens - eligible.reduce((sum, item) => sum + item.spanTokens, 0)
         - rollupEligible.reduce((sum, item) => sum + item.spanTokens, 0)),
       turns: protectedTurns,
+      reasons,
     },
     eligible,
     rollupEligible,
@@ -639,40 +680,47 @@ export function planSurfaceBudget({
           }
         }
       }
-      const text = formatFoldedTurn({
+      const parts = candidate.parts ?? [candidate]
+      const turnDecision = parts.length > 1 ? extractDecisions(candidate.spanEvents, config.maxDecisionChars) : null
+      const texts = parts.map((part, i) => formatFoldedTurn({
         turn: candidate.turn,
-        spanEvents: candidate.spanEvents,
+        spanEvents: part.spanEvents,
         maxAssistantChars: config.maxFoldedAssistantChars,
         maxDecisionChars: config.maxDecisionChars,
         maxToolSummaryChars: config.maxToolSummaryChars,
         spilledArtifacts,
-      })
-      const replacementTokens = estimateTextTokens(text) + 4
+        ...(parts.length > 1 ? { part: i + 1, parts: parts.length, includeDecision: i === parts.length - 1, decisionOverride: turnDecision } : {}),
+      }))
+      const replacementTokens = texts.reduce((sum, text) => sum + estimateTextTokens(text) + 4, 0)
       const saved = candidate.spanTokens - replacementTokens
+      // A split turn folds atomically: a partially folded turn could never roll up.
       if (saved <= 0) continue
-      const source = {
-        kind: 'runtime-context',
-        form: 'mbot-folded-turn',
-        version: 1,
-        extractionVersion: TASK_EXTRACTION_VERSION,
-        turn: candidate.turn,
-        seqRange: [candidate.startSeq, candidate.endSeq],
-        ...(candidate.dreamConsumed ? { dreamConsumed: true } : {}),
-      }
-      planned.push({
-        turn: candidate.turn,
-        startIdx: candidate.startIdx,
-        endIdx: candidate.endIdx,
-        startSeq: candidate.startSeq,
-        endSeq: candidate.endSeq,
-        sourceEventSeqs: candidate.spanEvents.map(e => e.seq),
-        originalTokens: candidate.spanTokens,
-        replacementTokens,
-        savedTokens: saved,
-        dreamConsumed: candidate.dreamConsumed,
-        type: 'user/message',
-        text,
-        source,
+      parts.forEach((part, i) => {
+        const partTokens = estimateTextTokens(texts[i]) + 4
+        planned.push({
+          turn: candidate.turn,
+          startIdx: part.startIdx,
+          endIdx: part.endIdx,
+          startSeq: part.startSeq,
+          endSeq: part.endSeq,
+          sourceEventSeqs: part.spanEvents.map(e => e.seq),
+          originalTokens: part.spanTokens,
+          replacementTokens: partTokens,
+          savedTokens: part.spanTokens - partTokens,
+          dreamConsumed: candidate.dreamConsumed,
+          type: 'user/message',
+          text: texts[i],
+          source: {
+            kind: 'runtime-context',
+            form: 'mbot-folded-turn',
+            version: 1,
+            extractionVersion: TASK_EXTRACTION_VERSION,
+            turn: candidate.turn,
+            seqRange: [part.startSeq, part.endSeq],
+            ...(parts.length > 1 ? { part: i + 1, parts: parts.length } : {}),
+            ...(candidate.dreamConsumed ? { dreamConsumed: true } : {}),
+          },
+        })
       })
       projectedTokens -= saved
       projectedUnfolded -= 1
@@ -795,7 +843,25 @@ export function planSurfaceBudget({
     ? Number(((config.missHitRatio * oneTimeReprefillTokens) / (plannedSavedTokens * Math.max(1, cacheMetrics.avgStepsPerTurn))).toFixed(2))
     : null
   const meetsMinSavings = planned.length > 0 && plannedSavedTokens >= config.minSavedTokens
-  const applied = config.mode === 'active' && meetsMinSavings
+  // Floor-aware batching: when protected history keeps the surface above the low
+  // watermark, each new turn would otherwise fold a single aged turn and break the
+  // prefix cache every turn. Accumulate until one batch is worth a re-prefill.
+  const plannedTurns = new Set()
+  for (const item of planned) {
+    if (Array.isArray(item.turns)) {
+      for (let t = item.turns[0]; t <= item.turns[1]; t++) plannedTurns.add(t)
+    } else {
+      plannedTurns.add(item.turn)
+    }
+  }
+  const stage1FoldedTurns = turns.unfoldedClosed - projectedUnfolded
+  const batchTokens = config.minBatchTokens ?? Math.max(0, config.highTokens - config.lowTokens)
+  const batchTurns = Math.max(1, config.highTurns - config.lowTurns)
+  const meetsTokenBatch = projectedTokens <= config.lowTokens || plannedSavedTokens >= batchTokens
+  const meetsTurnBatch = projectedUnfolded <= config.lowTurns || stage1FoldedTurns >= batchTurns
+  const meetsBatch = planned.length > 0 && ((overTokenWatermark && meetsTokenBatch) || (overTurnWatermark && meetsTurnBatch))
+  const paybackOk = config.maxPaybackTurns === 0 || estimatedPaybackTurns === null || estimatedPaybackTurns <= config.maxPaybackTurns
+  const applied = config.mode === 'active' && meetsMinSavings && meetsBatch && paybackOk
 
   const publicAnalysis = {
     mode: analysis.mode,
@@ -811,18 +877,25 @@ export function planSurfaceBudget({
     overTokenWatermark,
     overTurnWatermark,
     plannedFoldCount: planned.length,
+    plannedTurnCount: plannedTurns.size,
     plannedSavedTokens,
     projectedTokens: planned.length ? projectedTokens : totalTokens,
     oneTimeReprefillTokens,
     estimatedPaybackTurns,
     minSavedTokens: config.minSavedTokens,
     meetsMinSavings,
+    batchTokens,
+    meetsBatch,
+    maxPaybackTurns: config.maxPaybackTurns,
+    paybackOk,
     lowWatermarkReached: projectedTokens <= config.lowTokens,
     remainingExcessTokens: Math.max(0, projectedTokens - config.lowTokens),
     floorLimited: overTokenWatermark && projectedTokens > config.lowTokens,
     status: !(overTokenWatermark || overTurnWatermark) ? 'under-watermark'
       : !planned.length ? 'no-eligible-savings'
-        : !meetsMinSavings ? 'insufficient-savings' : 'planned',
+        : !meetsMinSavings ? 'insufficient-savings'
+          : !meetsBatch ? 'batch-pending'
+            : !paybackOk ? 'payback-exceeded' : 'planned',
   }
 
   return {
