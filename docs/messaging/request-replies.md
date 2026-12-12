@@ -1,6 +1,6 @@
 # 按请求查回已审计回答
 
-当前基线 `0.2.0-rc.1`。所有者 `ownerMailbox.receipt(requestId)` 和 [本地 CLI](host-ipc.md) 提供按请求核验的结果查询，复用原生 Session 与 Git，不增加模型消费者。已支持契约的中断由 [Runtime 恢复](../runtime/runtime-recovery.md) 结算；IM 回复投递/ack 与其他写者恢复仍待交付。
+当前基线 `0.2.0`。所有者 `ownerMailbox.receipt(requestId)` 和 [本地 CLI](host-ipc.md) 提供按请求核验的结果查询，复用原生 Session 与 Git，不增加模型消费者。已支持契约的中断由 [Runtime 恢复](../runtime/runtime-recovery.md) 结算；IM 回复投递/ack 与其他写者恢复仍待交付。
 
 ## 使用与结果
 

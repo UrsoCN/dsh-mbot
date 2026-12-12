@@ -1,6 +1,6 @@
 # botctl 本地宿主入口
 
-当前基线 `0.2.0-rc.1`。`botctl` 通过 profile 私有端点接入 [所有者消息准入](message-admission.md)、实际主 Session 和 Runtime，支持本地对话、查询及 compact/sleep/wake/overview。IM、独立 Bot 通信、隔离对话域与回复 outbox/ack 尚未交付。
+当前基线 `0.2.0`。`botctl` 通过 profile 私有端点接入 [所有者消息准入](message-admission.md)、实际主 Session 和 Runtime，支持本地对话、查询及 compact/sleep/wake/overview。IM、独立 Bot 通信、隔离对话域与回复 outbox/ack 尚未交付。
 
 ## 使用
 

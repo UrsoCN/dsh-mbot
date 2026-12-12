@@ -1,6 +1,6 @@
 # 受管理的 Bot Session 与统一入口（设计）
 
-当前基线 `0.2.0-rc.1`。本文件维护主 Session、conversation、上下文、入口与睡眠的详细目标契约；当前实现和未开放能力见下文及第 8 节。架构与规划大纲以根 [DESIGN](../../DESIGN.md) 为准，执行事项见 [TODO](../../TODO.md)。DSH 持有原生事件/Inbox/执行，MBot Runtime 管理业务上下文、准入和维护。
+当前基线 `0.2.0`。本文件维护主 Session、conversation、上下文、入口与睡眠的详细目标契约；当前实现和未开放能力见下文及第 8 节。架构与规划大纲以根 [DESIGN](../../DESIGN.md) 为准，执行事项见 [TODO](../../TODO.md)。DSH 持有原生事件/Inbox/执行，MBot Runtime 管理业务上下文、准入和维护。
 
 一个 Bot 默认有一个私人主 Session，多窗口是它的客户端；MBot Runtime 统一管理业务上下文和生命周期，botctl 是工具/CLI 门面。不同可见域的 conversation、独立 Bot 异步信封、IM/peer/outbox 和 Worker 写工具仍属后续扩展，不能通过 ownerMailbox 冒充所有者接入。
 

@@ -1,6 +1,6 @@
 # 所有者消息准入与原生收据
 
-当前基线 `0.2.0-rc.1`。可信 Host 的所有者私聊入口复用实际主 Session、DSH Inbox 与事件存储，已接入 [本地 CLI IPC](host-ipc.md) 和 [sleep/wake](../context/sleep-wake.md)。真实 IM、独立 Bot 通信、隔离 conversation 与回复 outbox 尚未开放；入口设计见 [Session Runtime](../sessions/session-runtime.md)。
+当前基线 `0.2.0`。可信 Host 的所有者私聊入口复用实际主 Session、DSH Inbox 与事件存储，已接入 [本地 CLI IPC](host-ipc.md) 和 [sleep/wake](../context/sleep-wake.md)。真实 IM、独立 Bot 通信、隔离 conversation 与回复 outbox 尚未开放；入口设计见 [Session Runtime](../sessions/session-runtime.md)。
 
 ## 宿主能力与身份边界
 

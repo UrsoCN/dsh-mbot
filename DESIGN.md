@@ -1,10 +1,10 @@
 # 架构与规划
 
-本文件是 `dsh-mbot` 的架构与规划大纲。已发布基线为 **0.2.0-rc.1 / `v0.2.0-rc.1`（2026-11-28）**，当前开发分支已完成核心重构与单所有者主 Session 收口，进入 **`0.2.0` 发布准备阶段**。新增方向、依赖和边界先在这里确定，可执行事务拆入 [TODO](TODO.md)，按版本归并的交付摘要见 [RELEASE_NOTE](RELEASE_NOTE.md)，用户操作见 [README](README.md)，插件集成见 [PLUGIN](PLUGIN.md)，模块契约与验证记录见 [文档索引](docs/README.md)。
+本文件是 `dsh-mbot` 的架构与规划大纲，当前版本基线为 **0.2.0（2026-12-12）**。新增方向、依赖和边界先在这里确定，可执行事务拆入 [TODO](TODO.md)，按版本归并的交付摘要见 [RELEASE_NOTE](RELEASE_NOTE.md)，用户操作见 [README](README.md)，插件集成见 [PLUGIN](PLUGIN.md)，模块契约与验证记录见 [文档索引](docs/README.md)。
 
 ## 当前基线
 
-| 领域 | `0.2.0` 候选（含 rc.1）已就绪 | 后续规划与未交付边界 |
+| 领域 | `0.2.0` 已实现（含 rc.1） | 后续规划与未交付边界 |
 |---|---|---|
 | 实例与原生实体 | 稳定 Bot 登记（registry v3）、独立数据、原生工作区/主 Session 绑定/修复（含陈旧 `workspaceRegistry` 成员缓存自愈）、主动只读诊断、安全注销与旧 Session 退役 | 公开对话域实体激活 |
 | 核心架构与执行 | 无 DSH/Cordis 依赖的纯 Node `core/`、`HostWriteProxy`、纯 Node 双 CLI、`plugin/dsh-adapter/`、统一持久 `mbot-journal` v1、冻结 `history/` reader、单 ABI drain+重启交接、scoped `botctl` 原生 Worker、只读 `skill` 与受限 `schedule_*` 工具 | Worker Bash/文件/PTC 写工具与 compaction；Bash 写者范围 SDK 缺口（Discussion #14809）及全进程扫描器清理暂缓 |
@@ -87,7 +87,7 @@ sleep 固定 cutoff，独立 Dreaming 后按需 compact/checkpoint，再持久�
 | P1 阶段 3b | 独立 Bot 异步 peer 信封、目标权限、correlation/causation 与 hops/TTL（回应 Issue #5，复用公开域与已交付 `replyOutbox`） | 回复只回原路线，A/B 互相请求不持锁死锁 |
 | P1 阶段 4 | 原生 Worker 目录 grants、受沙箱约束的文件/worktree/Bash/PTC 写工具、Worker compaction 与扩展 Writer 恢复 | 与上下文预算协同外置重型工具 IO；Bash 全进程扫描器清理继续等待上游 SDK 缺口 |
 | R5 规模演进与配套（中长期） | 数万轮/数百 MiB `bench:runtime` 压测与冷日志/纯对话分层评估；版本化 Markdown 结构标记；Polaris Hermes 剩余凭据格式与 50–100 条记忆评测 | 增长数据可复现，优化保持审计/恢复等价；全来源/Git blob 通过后再部署真实备份 |
-| P2 完整管理 | 数据（`config-v1`）/Runtime（`runtime-v1`）/原主 Session 模型（`model-v1`）编辑、凭据引用与完整 Chromium 全流程 | **已在 0.2.0 候选交付**，见 [管理面板](docs/sessions/management.md) |
+| P2 完整管理 | 数据（`config-v1`）/Runtime（`runtime-v1`）/原主 Session 模型（`model-v1`）编辑、凭据引用与完整 Chromium 全流程 | **已在 `0.2.0` 交付**，见 [管理面板](docs/sessions/management.md) |
 
 ### 对话域与外部消息
 
@@ -117,7 +117,7 @@ DSH Plugins → MBot 已复用 `dsh.client`、lazy-CJS factory、Plugins 槽位�
 
 2026-12-08 实际运行实测（[Issue #3](https://github.com/UrsoCN/dsh-mbot/issues/3)）表明：仅依赖 DSH `dsh-compaction-basic` 的被动 0.8× 窗口阈值时，主 Session 在 20 轮即可膨胀至 256k–473k tokens，其中历史 `assistant reasoning`（51.7%，由 `dsh-llm-deepseek` 按 `surface` 上行重放）与工具 IO（43.9%）合计占约 95.6%，而 `SOUL`/`AGENTS`/`MEMORY` 等设定卡片合计不足 0.3%，导致成本上升与模型注意力偏离人格与长期目标。
 
-`0.2.0` 候选已在 MBot 层（复用 DSH 原生 `surfaceOp: { op: 'replace', startSeq, endSeq }`，不改写原始 append-only 日志或 LLM 中间件，保留 `dsh-compaction-basic` 兜底）交付 **opt-in 预算化 surface 构造**（默认 `mode: 'off'`，支持 `off` / `shadow` / `active`），详细契约见 [预算化主 Session 上下文](docs/context/context-budgeting.md)：
+`0.2.0` 已在 MBot 层（复用 DSH 原生 `surfaceOp: { op: 'replace', startSeq, endSeq }`，不改写原始 append-only 日志或 LLM 中间件，保留 `dsh-compaction-basic` 兜底）交付 **opt-in 预算化 surface 构造**（默认 `mode: 'off'`，支持 `off` / `shadow` / `active`），详细契约见 [预算化主 Session 上下文](docs/context/context-budgeting.md)：
 
 1. **五桶软预算与可观测性**：按 `cards` / `task-state` / `recent-full` / `recent-qa` / `folded` 分解 surface tokens 并记录折叠前后 `cache_read` 命中率，先有读数再演进默认策略。
 2. **稳定卡片层 + 独立工作集任务状态卡与 `insight` 召回**：角色、协议、长期记忆和可选世界观/关系/事件卡位于稳定系统前缀；活跃看板、回合末薄 `task-state` 与从 `wiki/insights.md` 召回的 top-3 `relevantInsights`（[Issue #4](https://github.com/UrsoCN/dsh-mbot/issues/4)）位于尾部，与长期 `Dreaming` 分离。目标只取人类意图，跳过定时提醒 JSON；工作集和折叠历史共用最终答复的决策抽取，最多两条完整结论及原生 `seq`，不从 `reasoning` 猜测。

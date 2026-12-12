@@ -1,6 +1,6 @@
 # 原生 Worker 与主 Session 的上下文边界
 
-当前基线 `0.2.0-rc.1`。在 [角色/任务许可](worker-leases.md) 上接入真实 DSH fresh 子 Agent，默认开启 scoped botctl 并支持 v3 恢复。Worker 不继承主 Session 历史；独立 Bot 通信仍按 [统一入口设计](../sessions/session-runtime.md) 规划，Bash/文件/PTC 与 Worker compaction 尚未交付。
+当前基线 `0.2.0`。在 [角色/任务许可](worker-leases.md) 上接入真实 DSH fresh 子 Agent，默认开启 scoped botctl 并支持 v3 恢复。Worker 不继承主 Session 历史；独立 Bot 通信仍按 [统一入口设计](../sessions/session-runtime.md) 规划，Bash/文件/PTC 与 Worker compaction 尚未交付。
 
 ## 启用与使用
 

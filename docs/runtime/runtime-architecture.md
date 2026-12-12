@@ -1,6 +1,6 @@
 # Runtime 模块解耦与规模性能基线
 
-当前基线 `0.2.0-rc.1`（开发分支已完成核心架构重构 Phase 0–4）。R2 将原单文件 Runtime 拆成四层，开发分支进一步将无 DSH/Cordis 依赖的业务、事务、上下文预算/摘要、维护、journal 与 outbox 下沉至 `core/`，将宿主执行与持久层访问收口至 `plugin/dsh-adapter/`，并统一为 `mbot-journal` v1 与单 ABI drain+重启交接。下文维护分层边界与 2026-11-28 的 R2/R5 规模基准。
+当前基线 `0.2.0`。R2 将原单文件 Runtime 拆成四层，开发分支进一步将无 DSH/Cordis 依赖的业务、事务、上下文预算/摘要、维护、journal 与 outbox 下沉至 `core/`，将宿主执行与持久层访问收口至 `plugin/dsh-adapter/`，并统一为 `mbot-journal` v1 与单 ABI drain+重启交接。下文维护分层边界与 2026-11-28 的 R2/R5 规模基准。
 
 ## 核心与宿主分层
 

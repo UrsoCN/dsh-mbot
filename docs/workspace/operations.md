@@ -1,6 +1,6 @@
 # 运维与持续运行
 
-当前基线 `0.2.0-rc.1`。cron、备份、clone 冷启动和人工观察工具已交付；**至少 7 天真实调度观察尚未完成**。主 Session 的维护生命周期见 [sleep/wake](../context/sleep-wake.md)，事务中断见 [Runtime 恢复](../runtime/runtime-recovery.md)。
+当前基线 `0.2.0`。cron、备份、clone 冷启动和人工观察工具已交付；**至少 7 天真实调度观察尚未完成**。主 Session 的维护生命周期见 [sleep/wake](../context/sleep-wake.md)，事务中断见 [Runtime 恢复](../runtime/runtime-recovery.md)。
 
 ## 定时运行与日志
 

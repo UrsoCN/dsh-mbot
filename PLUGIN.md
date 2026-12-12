@@ -1,6 +1,6 @@
 # Cordis 插件集成与验证
 
-当前已发布基线 `dsh-mbot@0.2.0-rc.1`（开发分支进入 `0.2.0` 发布准备），支持 Linux/WSL、Node 24.9+，实测 DSH `0.2.2-rc.5`。本文件维护插件安装、公开入口、生命周期和验证方式；用户操作见 [README](README.md)，架构/规划见 [DESIGN](DESIGN.md)，版本记录见 [RELEASE_NOTE](RELEASE_NOTE.md)。
+当前版本 `dsh-mbot@0.2.0`（2026-12-12），支持 Linux/WSL、Node 24.9+，实测 DSH `0.2.2-rc.5`。本文件维护插件安装、公开入口、生命周期和验证方式；用户操作见 [README](README.md)，架构/规划见 [DESIGN](DESIGN.md)，版本记录见 [RELEASE_NOTE](RELEASE_NOTE.md)。
 
 2026-12-07 [SDK/安全核验矩阵](docs/verification/sdk-compatibility.md) 确认 rc.5 的 `undici@8.11.2` 尚有 24 条未修复公告；alpha.2 和 alpha.4 仍固定 `8.12.4`（13 条未修复），而当前修复要求为 `8.14.1`（alpha 还要求 Node `^24.22.3 || >=26.13.1`）。本仓库保留 rc.5 的兼容声明，alpha 候选不进入 peers/engines/CI 支持范围。受维护的 [Host 安全安装层](docs/patches/host-security-install.md)（导入宿主前调用修复版 `undici.install()`）与 [Host 原语补丁](docs/patches/host-primitives.md)（原生持久暂停、无消息 cold wake、每 Session 贡献者排除）已分别独立验收；两层组合产物、ARM64 与公开域完整流程仍列于 [TODO](TODO.md)，不能以开发 override 或单层证据替代。
 
@@ -18,7 +18,7 @@ dsh plugin --profile web add "$PWD"
 
 # 或使用发布包
 npm pack --pack-destination /tmp
-dsh plugin --profile web add /tmp/dsh-mbot-0.2.0-rc.1.tgz
+dsh plugin --profile web add /tmp/dsh-mbot-0.2.0.tgz
 ```
 
 `web` 可替换为目标 profile；也可安装远端可见 tag/commit。安装不运行 build/prepare，共享 `core/`、Host ESM、公开 `.d.ts`、lazy-CJS client、纯 Node 双 CLI、`lib/` 薄桥、模板、prompts/patches、ops/cron/locale、skills 与 `docs/` 随包分发。需要 Bash 4.3+、Git、jq、flock、awk、GNU coreutils 和 C.UTF-8；插件不安装系统依赖。

@@ -1,6 +1,6 @@
 # Bot 实例登记与选择
 
-当前基线 `0.2.0-rc.1`。profile 内保存稳定 Bot 身份、目录和选择，已接入原生 Runtime、[主会话创建/修复](main-session.md)、[checkpoint](../context/context-checkpoints.md) 与 [sleep/wake/最小面板](../context/sleep-wake.md)。额外对话域、IM/peer 和完整配置编辑仍在 [TODO](../../TODO.md)。
+当前基线 `0.2.0`。profile 内保存稳定 Bot 身份、目录和选择，已接入原生 Runtime、[主会话创建/修复](main-session.md)、[checkpoint](../context/context-checkpoints.md) 与 [sleep/wake/最小面板](../context/sleep-wake.md)。额外对话域、IM/peer 和完整配置编辑仍在 [TODO](../../TODO.md)。
 
 ## 当前接口
 

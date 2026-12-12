@@ -1,6 +1,6 @@
 # Worker 委派的数据许可
 
-当前基线 `0.2.0-rc.1`。共享父事务下的角色/任务许可为 [原生 Worker](native-workers.md) 提供数据基础；Chief 默认启用 scoped botctl Worker，捕获 foreground-workers 契约和 journal v3，关闭 workers 或非 Chief 使用前台 v2。本页 Host API 只派生数据许可，不自行创建 Agent；完整上下文设计见 [Session Runtime](../sessions/session-runtime.md)。
+当前基线 `0.2.0`。共享父事务下的角色/任务许可为 [原生 Worker](native-workers.md) 提供数据基础；Chief 默认启用 scoped botctl Worker，捕获 foreground-workers 契约和 journal v3，关闭 workers 或非 Chief 使用前台 v2。本页 Host API 只派生数据许可，不自行创建 Agent；完整上下文设计见 [Session Runtime](../sessions/session-runtime.md)。
 
 ## 一份事务，不同角色
 

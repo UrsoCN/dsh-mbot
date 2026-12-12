@@ -1,6 +1,6 @@
 # 原生 Agent Runtime 接入
 
-当前基线 `0.2.0-rc.1`。事务桥接入真实 DSH Agent，通过 [主会话绑定](../sessions/main-session.md) 建立原生工作区/主 Session；已接通前台/Worker 恢复、所有者消息/CLI、checkpoint、自动/手动摘要及 sleep/wake。完整对话域和其他写者按 [TODO](../../TODO.md) 推进，职责与目标契约见 [DESIGN](../../DESIGN.md) 和 [Session Runtime](../sessions/session-runtime.md)。
+当前基线 `0.2.0`。事务桥接入真实 DSH Agent，通过 [主会话绑定](../sessions/main-session.md) 建立原生工作区/主 Session；已接通前台/Worker 恢复、所有者消息/CLI、checkpoint、自动/手动摘要及 sleep/wake。完整对话域和其他写者按 [TODO](../../TODO.md) 推进，职责与目标契约见 [DESIGN](../../DESIGN.md) 和 [Session Runtime](../sessions/session-runtime.md)。
 
 ## Host 接口
 

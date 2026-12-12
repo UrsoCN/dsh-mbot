@@ -1,6 +1,6 @@
 # 受管理的 turn 事务桥
 
-当前基线 `0.2.0-rc.1`。本模块维护事务桥和 data-subprocesses 恢复契约；真实 Agent 通过 [原生 Runtime](native-runtime.md) 接入，Agent/Worker 与维护中断分别沿 [Runtime 恢复](runtime-recovery.md)、[Worker 恢复](worker-recovery.md) 和持久维护 journal 协调，独立数据恢复的范围不随之扩大。
+当前基线 `0.2.0`。本模块维护事务桥和 data-subprocesses 恢复契约；真实 Agent 通过 [原生 Runtime](native-runtime.md) 接入，Agent/Worker 与维护中断分别沿 [Runtime 恢复](runtime-recovery.md)、[Worker 恢复](worker-recovery.md) 和持久维护 journal 协调，独立数据恢复的范围不随之扩大。
 
 ## Host 接口与数据边界
 

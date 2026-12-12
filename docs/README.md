@@ -1,6 +1,6 @@
 # 文档索引
 
-当前发布基线为 `0.2.0-rc.1`，开发分支已进入 **`0.2.0` 发布准备阶段**。根目录 [README](../README.md) 面向日常操作，[DESIGN](../DESIGN.md) 维护架构与规划大纲，[TODO](../TODO.md) 只列未完成事项与近期主线，[PLUGIN](../PLUGIN.md) 维护集成与验证入口，[RELEASE_NOTE](../RELEASE_NOTE.md) 按版本归并交付摘要。
+当前版本为 `0.2.0`（2026-12-12）。根目录 [README](../README.md) 面向日常操作，[DESIGN](../DESIGN.md) 维护架构与规划大纲，[TODO](../TODO.md) 只列未完成事项与近期主线，[PLUGIN](../PLUGIN.md) 维护集成与验证入口，[RELEASE_NOTE](../RELEASE_NOTE.md) 按版本归并交付摘要。
 
 本目录按稳定职责分层组织：**现行模块契约**分置于 `workspace/`、`sessions/`、`context/`、`runtime/`、`messaging/`、`patches/`，**验证记录与机器可读证据**独立存于 `verification/`，**历史验收与已完成方案**独立存于 `archive/`。
 

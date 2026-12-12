@@ -1,6 +1,6 @@
 # 独立 headless 工作流
 
-当前基线 `0.2.0-rc.1`（开发分支已迁至纯 Node 核心）。本模块说明独立 headless `run/tick/archive` 与任务工具；受管理主 Session 的执行与恢复见 [原生 Runtime](../runtime/native-runtime.md)。两种入口保留各自契约，独立运行不会创建或替代主 Session。
+当前基线 `0.2.0`。本模块说明独立 headless `run/tick/archive` 与任务工具；受管理主 Session 的执行与恢复见 [原生 Runtime](../runtime/native-runtime.md)。两种入口保留各自契约，独立运行不会创建或替代主 Session。
 
 ## 数据工具
 

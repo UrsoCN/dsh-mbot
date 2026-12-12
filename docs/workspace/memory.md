@@ -1,6 +1,6 @@
 # 长期记忆与 Dreaming
 
-当前基线 `0.2.0-rc.1`。Markdown/Git 是长期记忆真相源；本模块维护记忆写者、增量取材和回滚契约。Session 的近期摘要是派生工作状态，见 [checkpoint](../context/context-checkpoints.md) 与 [自动/手动摘要](../context/managed-compaction.md)。
+当前基线 `0.2.0`。Markdown/Git 是长期记忆真相源；本模块维护记忆写者、增量取材和回滚契约。Session 的近期摘要是派生工作状态，见 [checkpoint](../context/context-checkpoints.md) 与 [自动/手动摘要](../context/managed-compaction.md)。
 
 ## 归属与预算
 

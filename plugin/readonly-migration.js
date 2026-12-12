@@ -5,6 +5,7 @@ import { join } from 'node:path'
 
 const readonlyActions = new Set(['boot', 'status', 'lint', 'board_show', 'task_show'])
 const fields = new Set(['action', 'bot', 'task_id', 'text', 'state', 'owner', 'reason', 'as'])
+const schemaFields = new Set([...fields, 'kind', 'before', 'evidence', 'after', 'salience', 'topic'])
 
 /** Only completed core read operations can replace a missing old writer contract. */
 export function readonlyLegacy(journal, input) {
@@ -24,7 +25,7 @@ export function readonlyLegacy(journal, input) {
       const expectedActions = ['boot', 'status', 'lint', 'board_show', 'board_add', 'board_set', 'task_show', 'task_result', 'remember'].sort()
       if (definitions.length !== 1 || core?.type !== 'object' || !core.required?.includes('action')
         || JSON.stringify([...(core.properties?.action?.enum ?? [])].sort()) !== JSON.stringify(expectedActions)
-        || Object.keys(core.properties ?? {}).some(key => !fields.has(key))) throw new Error('Native request header does not identify the core botctl contract')
+        || Object.keys(core.properties ?? {}).some(key => !schemaFields.has(key))) throw new Error('Native request header does not identify the core botctl contract')
       calls.set(call.callId, { callId: call.callId, action: args.action, callSeq: event.seq })
     }
     if (event.type === 'tool/result') {

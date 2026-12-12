@@ -1,6 +1,6 @@
 # 插件发布与兼容检查
 
-当前包版本 `0.2.0-rc.1`，已有完整版本标签 `v0.1.0`、`v0.1.1`、`v0.2.0-rc.1`。本文件维护发布核对流程，安装与验证入口见根 [PLUGIN](../../PLUGIN.md)，已交付版本见 [RELEASE_NOTE](../../RELEASE_NOTE.md)。不移动既有标签，不将本地提交、Git tag、GitHub Release 与 npm 发布混为一项。
+当前包版本 `0.2.0`（发版准备就绪，待授权创建/推送 `v0.2.0`），已有完整版本标签 `v0.1.0`、`v0.1.1`、`v0.2.0-rc.1`。本文件维护发布核对流程，安装与验证入口见根 [PLUGIN](../../PLUGIN.md)，已交付版本见 [RELEASE_NOTE](../../RELEASE_NOTE.md)。不移动既有标签，不将本地提交、Git tag、GitHub Release 与 npm 发布混为一项。
 
 ## 包与入口
 

@@ -1,6 +1,6 @@
 # 原生工作区与主 Session
 
-当前基线 `0.2.0-rc.1`。Web profile 自动创建/修复原生工作区与主 Session，接入 [Runtime](../runtime/native-runtime.md)、scoped botctl Worker/恢复、所有者信封和 CLI IPC，以及 [摘要](../context/managed-compaction.md)/[sleep/wake](../context/sleep-wake.md)。额外对话域与 Worker 写工具仍在 [TODO](../../TODO.md)，完整目标见 [Session Runtime](session-runtime.md)。
+当前基线 `0.2.0`。Web profile 自动创建/修复原生工作区与主 Session，接入 [Runtime](../runtime/native-runtime.md)、scoped botctl Worker/恢复、所有者信封和 CLI IPC，以及 [摘要](../context/managed-compaction.md)/[sleep/wake](../context/sleep-wake.md)。额外对话域与 Worker 写工具仍在 [TODO](../../TODO.md)，完整目标见 [Session Runtime](session-runtime.md)。
 
 ```text
 /mbot init /absolute/new/data-directory

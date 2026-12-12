@@ -4145,8 +4145,10 @@ test('cold legacy readonly recovery proves the native tool contract and refuses 
   assert.deepEqual(readonlyLegacy(journal, input).tools.map(tool => tool.action), ['boot', 'board_show'])
   for (const mutate of [
     value => { value.events.find(event => event.type === 'tool/call').data.arguments = JSON.stringify({ action: 'remember', text: 'writer' }) },
+    value => { value.events.find(event => event.type === 'tool/call').data.arguments = JSON.stringify({ action: 'boot', bot: 'chief', kind: 'insight' }) },
     value => { value.events = value.events.filter(event => event.type !== 'tool/result') },
     value => { value.events = value.events.filter(event => event.type !== 'request/header') },
+    value => { value.events.find(event => event.type === 'request/header').data.header.tools.find(tool => tool.name === 'botctl').parameters.properties.extra = { type: 'string' } },
     value => { value.events.find(event => event.type === 'tool/call').data.name = 'bash' },
     value => { value.events.find(event => event.type === 'tool/result').data.message.isError = true },
     value => { value.events.find(event => event.type === 'tool/call').data.turn = journal.turn + 1 },
