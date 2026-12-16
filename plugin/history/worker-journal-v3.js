@@ -34,10 +34,12 @@ export function workerRecoveryContract(journal) {
 }
 
 function completionInput(actor, log, journal) {
-  const messages = new Map(log.events.filter(event => event.type === 'agent/inbox/spliced')
-    .flatMap(event => event.data.inserted ?? []).filter(message => message.source.kind === 'user').map(message => [message.id, message]))
-  if (messages.size > 1) throw new Error('Worker recovery found unbound user input')
-  const initialMessageId = [...messages.keys()][0]
+  const inserted = log.events.filter(event => event.type === 'agent/inbox/spliced')
+    .flatMap(event => event.data.inserted ?? [])
+  const userMessages = new Map(inserted.filter(message => message.source.kind === 'user').map(message => [message.id, message]))
+  if (userMessages.size > 1) throw new Error('Worker recovery found unbound user input')
+  const parentMessages = inserted.filter(message => message.source?.kind === 'agent-message' && message.source.senderSessionId === journal.sessionId)
+  const initialMessageId = [...userMessages.keys()][0] ?? parentMessages[0]?.id
   const result = workerCompletion(log.events)
   return { quiescent: true, startupFailed: !initialMessageId,
     ...(initialMessageId ? { initialMessageId } : {}), result: initialMessageId ? result : { ...result, stopReason: actor.native?.stopReason ?? 'error' },

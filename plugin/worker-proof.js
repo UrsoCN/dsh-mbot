@@ -57,11 +57,16 @@ export function workerProof(actor, snapshot, events, input, ownership) {
     if (event.seq !== seq || typeof event.type !== 'string' || !event.data) throw new Error('Worker native events are incomplete')
     if (event.type === 'turn/start') { if (turn !== undefined) throw new Error('Worker turns overlap'); turn = event.data.turn; turns.push(turn) }
     if (event.data.turn !== undefined && event.data.turn !== turn && event.type !== 'turn/start') throw new Error('Worker event has an inconsistent turn')
+    const isInitialSource = source => source?.kind === 'user' || (source?.kind === 'agent-message' && source.senderSessionId === input.parentSessionId)
     if (event.type === 'user/message' && event.data.source?.kind === 'user') {
       if (event.data.id !== input.initialMessageId || initial) throw new Error('Worker received unbound user input')
       initial = true
     }
-    if (event.type === 'agent/inbox/spliced' && event.data.inserted?.some(message => message.id === input.initialMessageId && message.source.kind === 'user')) accepted = true
+    if (event.type === 'user/message' && event.data.id === input.initialMessageId && event.data.source?.kind === 'agent-message' && event.data.source.senderSessionId === input.parentSessionId) {
+      if (initial) throw new Error('Worker received unbound user input')
+      initial = true
+    }
+    if (event.type === 'agent/inbox/spliced' && event.data.inserted?.some(message => message.id === input.initialMessageId && isInitialSource(message.source))) accepted = true
     if (event.type === 'user/message' && event.data.source?.kind === 'agent-message'
       && event.data.source.senderSessionId !== input.parentSessionId) throw new Error('Worker input came from outside its creator')
     if (event.type === 'assistant/message') {

@@ -45,7 +45,7 @@ registry 通过官方 ConfigEditor 按 profile 原子保存 `schemaVersion/revis
 - **纯 Node 共享核心（`core/`）**：将配置、outcome、Git 批处理/双锁、workspace/lint/脱敏、board/task/remember、`ConversationProfile`、预算/决策/卡片/`insight`/摘要算法、纯 Node 事务核（`turn-engine` / `guard` / `render`）与 `HostWriteProxy`（`turn-proxy.sock`）、维护控制流/月归档/GC、headless `run/tick/dream`、统一 `mbot-journal` v1 与 `outbox` 存储全部下沉为无 DSH/Cordis 依赖的模块，Host 与纯 Node 双 CLI（`bin/botctl`、`bin/mbot`）共享同一套内核。
 - **宿主适配收口（`plugin/dsh-adapter/`）**：集中封装 `sessions`、`agents`、`tools`、`llm`、`prompt`、`storage`、`compat`、`turn-outcome` 与 `maintenance-evidence`；`lib/` 仅保留人工 `ops` 与过渡薄桥，旧 Shell 事务/模型桥与无生产调用者的 helper 均已退役。
 - **统一 journal、冻结历史 reader 与重启交接**：新回合与维护写入统一 `mbot-journal` v1（`lifecycle`/`policy`/`proofs`、原生 `plugin:mbot/journal-contract` 标记、维护 `current.contract.json` 锚点，见 [统一 journal](docs/runtime/unified-journal.md)）；旧 turn v1–v6 与 maintenance v1–v3 冻结在 `core/history/` 与 `plugin/history/` 仅供只读解释与原版本收尾。代码更新收敛为单 ABI drain + 实际 Host 重启，跨 ABI 原位热重载已退役。
-- **暂缓边界与受维护补丁层**：固定 DSH `0.2.2-rc.5` 缺失 Bash 受管范围生命周期与冷恢复公开接口（见 [已知缺陷](docs/runtime/native-runtime.md#bash-写者归属的-sdk-依赖) 与上游 [Discussion #14809](https://github.com/deepseek-ai/deepseek-harness/discussions/14809)），故 `bin/turn-writers.mjs` 扫描器清理暂缓，现有扫描与恢复边界保留。针对 rc.5 缺失的原生暂停/无消息 cold wake/每 Session 贡献者排除与 `undici@8.14.1` 安全修复，以及 Telegram/QQ 外部消费与 QQ SDK `drain()`，仓库已分别独立验收 [Host 原语](docs/patches/host-primitives.md)、[Host 安全层](docs/patches/host-security-install.md) 与 [IM 补丁](docs/patches/im-platform-contracts.md)，与上游官方能力明确区分；两层 Host 补丁组合与 ARM64 验收列于 [TODO](TODO.md)。
+- **暂缓边界与受维护补丁层**：DSH `0.3.0-rc.2`（及既有 `0.2.2-rc.5` 基线）仍缺失 Bash 受管范围生命周期与冷恢复公开接口（见 [已知缺陷](docs/runtime/native-runtime.md#bash-写者归属的-sdk-依赖) 与上游 [Discussion #14809](https://github.com/deepseek-ai/deepseek-harness/discussions/14809)），故 `bin/turn-writers.mjs` 扫描器清理暂缓，现有扫描与恢复边界保留。针对上游缺失的原生暂停/无消息 cold wake/每 Session 贡献者排除与 `undici@8.14.1` 安全修复（`0.3.0-rc.2` 仍固定 `undici@8.12.4`），以及 Telegram/QQ 外部消费与 QQ SDK `drain()`，仓库已在 `0.2.2-rc.5` 基线分别独立验收 [Host 原语](docs/patches/host-primitives.md)、[Host 安全层](docs/patches/host-security-install.md) 与 [IM 补丁](docs/patches/im-platform-contracts.md)，与上游官方能力明确区分；将两层 Host 补丁移植至 `0.3.0-rc.2` 并完成组合与 ARM64 验收列于 [TODO](TODO.md)。
 
 | 路径 | 职责 |
 |---|---|
@@ -126,7 +126,7 @@ DSH Plugins → MBot 已复用 `dsh.client`、lazy-CJS factory、Plugins 槽位�
 
 ### 验收与配套工程
 
-仓库 CI 使用 Node 24.9.0 / 24 两档，执行类型、串行 Host/Runtime、Bash 与 source/tarball/Git/Web tarball 安装矩阵，完整版本 tag 另生成 `release-artifact`；R5 规模基准由人类按阶段运行，真实 API/GUI 单独验收。对齐 `engines`、固定 peers 与实测版本，不把声明范围当兼容证明；详见 [发布检查](docs/verification/plugin-standard-review.md) 与 [0.2 阶段验收](docs/verification/0.2-acceptance.md)。
+仓库 CI 使用 Node 24.22.3 / 24 两档（DSH `0.3.0-rc.2`），执行类型、串行 Host/Runtime、Bash 与 source/tarball/Git/Web tarball 安装矩阵，完整版本 tag 另生成 `release-artifact`；R5 规模基准由人类按阶段运行，真实 API/GUI 单独验收。对齐 `engines`、固定 peers 与实测版本，不把声明范围当兼容证明；详见 [发布检查](docs/verification/plugin-standard-review.md) 与 [0.2 阶段验收](docs/verification/0.2-acceptance.md)。
 
 已交付 `skills/mbot/SKILL.md` 随包分发、`maintain` transcript 月归档/GC 与联合恢复入口；剩余配套包括 Polaris 真实 Hermes 备份的剩余凭据格式收敛与 50–100 条私有记忆评测（建立评测后再决定全文索引/检索方案，Markdown/Git 继续是真相源）。
 

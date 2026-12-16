@@ -29,7 +29,14 @@ export function maskForeignDomainContexts(ctx, cell, assembled) {
 
 export function validateDomainAssembly(assembly, snapshot, turnText) {
   const expected = { sections: domainSections(snapshot), contexts: [{ name: 'mbot:turn', text: turnText, interpolate: false }], variables: {} }
-  if (!isDeepStrictEqual({ sections: assembly.sections, contexts: assembly.contexts, variables: assembly.variables }, expected)
+  const normalizedSections = Array.isArray(assembly.sections) ? assembly.sections.map(section => {
+    if (!section || typeof section !== 'object') return section
+    if (!('order' in section)) return section
+    if (typeof section.order !== 'number' || !Number.isFinite(section.order)) return section
+    const { order: _order, ...rest } = section
+    return rest
+  }) : assembly.sections
+  if (!isDeepStrictEqual({ sections: normalizedSections, contexts: assembly.contexts, variables: assembly.variables }, expected)
     || !isDeepStrictEqual(assembly.tools, [domainSchema(snapshot)])) throw new Error('Domain prompt or tool declarations contain unsupported contributions')
 }
 
@@ -65,8 +72,33 @@ export function validateDomainSurface(surface, state, record, turnText) {
     || state.inheritedEventCount !== 0) throw new Error('Domain history has foreign Session ownership')
   for (const event of surface.events) {
     if (event.type === 'system/message') {
-      const expected = domainSections(record.lease.snapshot).map(section => section.text).join('\n\n')
-      if (![expected, ''].some(text => isDeepStrictEqual(event.data.message.content, [{ type: 'text', text }]))) {
+      const sections = domainSections(record.lease.snapshot)
+      const byName = new Map(sections.map(section => [section.name, section]))
+      const joined = sections.map(section => section.text).join('\n\n'), trimmedJoined = sections.map(section => section.text.trim()).filter(Boolean).join('\n\n')
+      const blocks = sections.map(section => ({ type: 'text', text: section.text.trim() }))
+      const content = event.data.message.content
+      const matchesWhole = [ [{ type: 'text', text: joined }], [{ type: 'text', text: trimmedJoined }], [{ type: 'text', text: '' }], blocks ].some(expected => isDeepStrictEqual(content, expected))
+      const matchesStructured = (() => {
+        const source = event.data.message.source
+        if (source?.kind !== 'system-prompt' || !Array.isArray(source.sections) || !source.sections.length || !Array.isArray(content)) return false
+        const covered = new Set()
+        for (const entry of source.sections) {
+          const expected = byName.get(entry?.name)
+          if (!expected || entry.state !== 'active' || !Number.isInteger(entry.contentIndex)) return false
+          if (covered.has(entry.contentIndex) || !isDeepStrictEqual(content[entry.contentIndex], { type: 'text', text: expected.text.trim() })) return false
+          covered.add(entry.contentIndex)
+          if (entry.noticeIndex !== undefined) {
+            if (!Array.isArray(entry.noticeIndex)) return false
+            const noticeText = `The following replaces the earlier instructions from ${entry.name}.`
+            for (const idx of entry.noticeIndex) {
+              if (!Number.isInteger(idx) || covered.has(idx) || !isDeepStrictEqual(content[idx], { type: 'text', text: noticeText })) return false
+              covered.add(idx)
+            }
+          }
+        }
+        return covered.size === content.length
+      })()
+      if (!matchesWhole && !matchesStructured) {
         throw new Error('Domain history contains a foreign system prompt')
       }
       continue

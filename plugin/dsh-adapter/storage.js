@@ -13,7 +13,7 @@ export function defaultSessionRoot(env = process.env) {
 /** Resolve the installed Harness, without evaluating shell text or profile code. */
 export async function nativeSdk(command = process.env.MBOT_DSH || 'dsh') {
   const resolved = await resolveDshPackage(command)
-  if (!resolved.verified) throw new Error('Readonly migration currently requires the verified Harness 0.2.2-rc.5 SDK')
+  if (!resolved.verified) throw new Error(`Readonly migration requires a verified Harness SDK (${resolved.version} is not verified)`)
   return resolved.require
 }
 
@@ -24,7 +24,7 @@ export async function openNativeRead(sessionId, options = {}) {
   const require = await nativeSdk(options.dsh)
   const [{ Context }, Sessions, Persistence] = await Promise.all([
     import(pathToFileURL(require.resolve('@deepseek-ai/cordis')).href),
-    import(pathToFileURL(require.resolve('@deepseek-ai/dsh-session')).href),
+    import(pathToFileURL((() => { try { return require.resolve('@deepseek-ai/dsh-session-store') } catch { return require.resolve('@deepseek-ai/dsh-session') } })()).href),
     import(pathToFileURL(require.resolve('@deepseek-ai/dsh-session-persistence-jsonl')).href),
   ])
   const ctx = new Context()
@@ -46,9 +46,10 @@ export async function openNativeRead(sessionId, options = {}) {
 // Prefer the Host peer SDK; standalone readers fall back only on exact missing-package.
 let sessionSdk
 export async function nativeSessionSdk() {
-  return sessionSdk ??= import('@deepseek-ai/dsh-session').catch(async error => {
-    if (error.code !== 'ERR_MODULE_NOT_FOUND' || !error.message.includes("package '@deepseek-ai/dsh-session'")) throw error
+  return sessionSdk ??= import('@deepseek-ai/dsh-session-store').catch(async error => {
+    if (error.code !== 'ERR_MODULE_NOT_FOUND' || !error.message.includes("package '@deepseek-ai/dsh-session-store'")) throw error
     const sdk = await nativeSdk()
-    return import(pathToFileURL(sdk.resolve('@deepseek-ai/dsh-session')).href)
+    const target = (() => { try { return sdk.resolve('@deepseek-ai/dsh-session-store') } catch { return sdk.resolve('@deepseek-ai/dsh-session') } })()
+    return import(pathToFileURL(target).href)
   })
 }

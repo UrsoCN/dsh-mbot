@@ -1,15 +1,15 @@
 # Cordis 插件集成与验证
 
-当前版本 `dsh-mbot@0.2.0`（2026-12-12），支持 Linux/WSL、Node 24.9+，实测 DSH `0.2.2-rc.5`。本文件维护插件安装、公开入口、生命周期和验证方式；用户操作见 [README](README.md)，架构/规划见 [DESIGN](DESIGN.md)，版本记录见 [RELEASE_NOTE](RELEASE_NOTE.md)。
+当前版本 `dsh-mbot@0.2.0`（2026-12-17 适配 DSH `0.3.0-rc.2`），支持 Linux/WSL、Node `^24.22.3 || >=26.13.1`，实测 DSH `0.3.0-rc.2`。本文件维护插件安装、公开入口、生命周期和验证方式；用户操作见 [README](README.md)，架构/规划见 [DESIGN](DESIGN.md)，版本记录见 [RELEASE_NOTE](RELEASE_NOTE.md)。
 
-2026-12-07 [SDK/安全核验矩阵](docs/verification/sdk-compatibility.md) 确认 rc.5 的 `undici@8.11.2` 尚有 24 条未修复公告；alpha.2 和 alpha.4 仍固定 `8.12.4`（13 条未修复），而当前修复要求为 `8.14.1`（alpha 还要求 Node `^24.22.3 || >=26.13.1`）。本仓库保留 rc.5 的兼容声明，alpha 候选不进入 peers/engines/CI 支持范围。受维护的 [Host 安全安装层](docs/patches/host-security-install.md)（导入宿主前调用修复版 `undici.install()`）与 [Host 原语补丁](docs/patches/host-primitives.md)（原生持久暂停、无消息 cold wake、每 Session 贡献者排除）已分别独立验收；两层组合产物、ARM64 与公开域完整流程仍列于 [TODO](TODO.md)，不能以开发 override 或单层证据替代。
+2026-12-17 [SDK/安全核验矩阵](docs/verification/sdk-compatibility.md) 记录插件已升级至 DSH `0.3.0-rc.2`（`engines.dsh: 0.3.0-rc.2`、`engines.node: ^24.22.3 || >=26.13.1`，并新增 `@deepseek-ai/dsh-session-store` peer）。DSH `0.3.0-rc.2` 的 `@deepseek-ai/dsh-http-proxy` 仍固定 `undici@8.12.4`（仍低于 `8.14.1` 修复要求），且上游仍未提供原生暂停 / 无消息 cold wake / 每 Session `agent-instructions` 排除；现有受维护的 [Host 安全安装层](docs/patches/host-security-install.md) 与 [Host 原语补丁](docs/patches/host-primitives.md) 仍只针对历史 `0.2.2-rc.5` 基线验收，尚未移植至 `0.3.0-rc.2`（列于 [TODO](TODO.md)），普通单所有者主 Session 使用官方 `0.3.0-rc.2` 无需这些补丁。
 
 ## 安装与资源
 
 `dsh plugin` 调用 pnpm；npm 安装的 DSH 不会自动提供它。首次准备命令行安装环境可运行以下命令；已有 DSH 时只补缺失的 pnpm，并确认两者都在 PATH 中：
 
 ```bash
-npm install --global --ignore-scripts @deepseek-ai/dsh@0.2.2-rc.5 pnpm@12.23.0
+npm install --global --ignore-scripts @deepseek-ai/dsh@0.3.0-rc.2 pnpm@12.23.0
 ```
 
 ```bash
@@ -72,7 +72,7 @@ npm run bench:runtime
 
 `test:install` 使用真实 DSH installer，验证元数据、服务/工具/命令、主 Session、统一 journal/恢复/checkpoint、预算化上下文、内部域 v4/v5/v6 与独立手动域 compact、域 mailbox 收信去重与公开模型拒绝、全 Bot 睡眠 cutoff/唤醒及未物化预留保持、bin/skills/资源及卸载；不使用真实用户 profile。域摘要安装夹具显式关闭全局 `agent-instructions`，公开激活仍需依赖组合后的受维护 Host 或上游每域排除能力。安装、启动或卸载失败时输出对应日志末尾并保留原退出码。
 
-仓库已配置 `.github/workflows/ci.yml`（随包镜像见 [ops/ci.yml.example](ops/ci.yml.example)），在 tag push、PR 和手动运行时在 Node 24.9.0 / 24 上各执行串行回归与四种安装模式（显式安装 DSH `0.2.2-rc.5` 和 pnpm `12.23.0`）。完整版本 tag（`refs/tags/v*`）在全部矩阵通过后运行 `release-artifact` 生成 `tgz`、`SHA256SUMS` 与 `release.json`（保留 30 天，不自动发布 npm 或创建 GitHub Release）。兼容与发布流程见 [发布检查](docs/verification/plugin-standard-review.md)。
+仓库已配置 `.github/workflows/ci.yml`（随包镜像见 [ops/ci.yml.example](ops/ci.yml.example)），在 tag push、PR 和手动运行时在 Node 24.22.3 / 24 上各执行串行回归与四种安装模式（显式安装 DSH `0.3.0-rc.2` 和 pnpm `12.23.0`）。完整版本 tag（`refs/tags/v*`）在全部矩阵通过后运行 `release-artifact` 生成 `tgz`、`SHA256SUMS` 与 `release.json`（保留 30 天，不自动发布 npm 或创建 GitHub Release）。兼容与发布流程见 [发布检查](docs/verification/plugin-standard-review.md)。
 
 ## 浏览器验收
 

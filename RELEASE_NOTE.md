@@ -2,6 +2,14 @@
 
 按实际版本归并交付与验收摘要；架构与规划以 [DESIGN](DESIGN.md) 为准，未完成事项见 [TODO](TODO.md)，详细功能契约由 [模块文档](docs/README.md) 维护，逐阶段测试日志与机器可读证据保存在 [0.2 阶段验收](docs/verification/0.2-acceptance.md) 与 [0.1 历史档案](docs/archive/0.1-acceptance.md)。
 
+## Unreleased · DSH `0.3.0-rc.2` 兼容升级（2026-12-17，[Issue #9](https://github.com/UrsoCN/dsh-mbot/issues/9)）
+
+- **引擎与 SDK 对齐**：将 `engines.dsh` 与 19 项 `@deepseek-ai/dsh-*` peers 升级至 `0.3.0-rc.2`（新增 `@deepseek-ai/dsh-session-store`，对齐 `cordis@~4.2.0`、`schemastery@~3.20.0` 与 `engines.node: ^24.22.3 || >=26.13.1`），CI 矩阵同步更新至 Node `24.22.3` / `24` 与 DSH `0.3.0-rc.2`。
+- **DSH 0.3.0 运行时适配**：迁移 `Session` / `SessionStore` / `appendPluginRecord` / `foldSurface` 至 `@deepseek-ai/dsh-session-store`；在 `system-prompt/assemble` 与域展示中保留 `AssembledSection.order`，支持 0.3.0 多块及结构化增量 `system/message` 校验，并在 `gate-driver.js` 改用 `layers.peek(agent)` 做精确 Agent 作用域冲突检测（避免误拦 Web preset 祖先层的 `deployment:persona-prefix`）；兼容 0.3.0 compaction 提示前缀、`provider.continuable === true` 与子 Agent `agent-message` 初始来源；测试与打包回归同步适配 `PersistedSessionDataService`、`NativeToolRegistry` 与 `dsh --dump-config-schema` 内置部分投影退出码。
+- **验证与未移植边界**：本地通过 `npm run check:types`、全量串行 `npm test`（Node 481 通过 / 1 跳过 / 0 失败；Bash 64/64 通过），并在隔离 `@deepseek-ai/dsh@0.3.0-rc.2` 上通过 `tarball` / `source` / `git` / `web-tarball` 四类完整安装、运行与卸载验收（含真实 Web Controller 绑定与管理配置探针）。需注意：`@deepseek-ai/dsh-http-proxy@0.3.0-rc.2` 仍固定 `undici@8.12.4`（低于 `8.14.1`），现有 `patches/host-primitives` 与 `ops/host-security` 仍限定于历史 `0.2.2-rc.5` 基线尚未移植至 `0.3.0-rc.2`，普通单所有者主 Session 使用官方 `0.3.0-rc.2` 无需这些可选补丁，见 [SDK 兼容记录](docs/verification/sdk-compatibility.md)。
+
+---
+
 ## 0.2.0（2026-12-12）
 
 单所有者受管主 Session 稳定里程碑（基于 `v0.2.0-rc.1` 增量收口；待授权创建/推送 `v0.2.0` 标签并在远端 CI 核验 Node 24.9.0 / 24 矩阵与候选产物）。本版本完成了核心架构重构 Phase 0–4、统一持久 journal、完整 P2 配置编辑与管理面板、opt-in 预算化主 Session 上下文、`insight` 记忆修正、内置调度/只读 `skill`/权限通知准入、可信 Host outbox、多项稳定性修复及受维护 Host/IM 补丁层。

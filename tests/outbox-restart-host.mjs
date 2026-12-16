@@ -6,7 +6,8 @@ import { createInterface } from 'node:readline'
 import { join } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { Context, Service } from '@deepseek-ai/cordis'
-import Sessions from '@deepseek-ai/dsh-session'
+import Sessions from '@deepseek-ai/dsh-session-store'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import * as Persistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import Agents from '@deepseek-ai/dsh-agent'
@@ -15,7 +16,8 @@ import Llm, { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import Query from '@deepseek-ai/dsh-session-query'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools from '@deepseek-ai/dsh-tools'
-import * as executor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import PersistedPersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import LocalSubprocess from '@deepseek-ai/dsh-subprocess-local'
 const [mode, configPath] = process.argv.slice(2)
 const config = JSON.parse(await readFile(configPath, 'utf8'))
@@ -33,9 +35,9 @@ const wait = async () => { await commands.next() }
 const report = (stage, data = {}) => new Promise((resolve, reject) => process.stdout.write(JSON.stringify({ stage, pid: process.pid, ...data }) + '\n', e => e ? reject(e) : resolve()))
 const ctx = new Context()
 ctx.on('agent/error', ({ error }) => process.stderr.write(String(error.stack ?? error) + '\n'))
-await ctx.plugin(Sessions); await ctx.plugin(Persistence, { root: config.storage, compression: 'none' })
+await ctx.plugin(PersistedSessionDataService); await ctx.plugin(Sessions); await ctx.plugin(Persistence, { root: config.storage, compression: 'none' })
 await ctx.plugin(Projections); await ctx.plugin(Agents); await ctx.plugin(Llm); await ctx.plugin(SystemPrompt)
-await ctx.plugin(Tools); await ctx.plugin(executor); await ctx.plugin(LocalSubprocess); await ctx.plugin(Query)
+await ctx.plugin(Tools); await ctx.plugin(NativeToolRegistry); await ctx.plugin(LocalSubprocess); await ctx.plugin(Query)
 await ctx.plugin(host, { workspace: config.workspace, registry: config.registry })
 await ctx.plugin(AgentLoop, { agents: [] })
 class Policy extends Service {

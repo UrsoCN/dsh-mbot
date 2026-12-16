@@ -10,7 +10,8 @@
 |---|---|---|---:|---|
 | `0.2.2-rc.5` | `>=24.9.0` | `8.11.2` | 24 | 原兼容基线保留，漏洞修复尚未满足 |
 | `0.2.3-alpha.2` | `^24.22.3 \|\| >=26.13.1` | `8.12.4` | 13 | 核验候选，不加入支持范围 |
-| `0.2.3-alpha.4` | `^24.22.3 \|\| >=26.13.1` | `8.12.4` | 13 | 当前候选，不加入支持范围 |
+| `0.2.3-alpha.4` | `^24.22.3 \|\| >=26.13.1` | `8.12.4` | 13 | 历史核验候选，未加入支持范围 |
+| `0.3.0-rc.2` | `^24.22.3 \|\| >=26.13.1` | `8.12.4` | 13 | **当前兼容目标（2026-12-17 适配）**；安全层与 Host 原语补丁待移植 |
 
 直接依赖链为 `@deepseek-ai/dsh` → 同版本 `@deepseek-ai/dsh-http-proxy` → 精确版本 `undici`。官方 [rc.5](https://registry.npmjs.org/@deepseek-ai/dsh-http-proxy/0.2.2-rc.5)、[alpha.2](https://registry.npmjs.org/@deepseek-ai/dsh-http-proxy/0.2.3-alpha.2)、[alpha.4](https://registry.npmjs.org/@deepseek-ai/dsh-http-proxy/0.2.3-alpha.4) 发布元数据可复核；不是本插件自己选择的 HTTP 实现。undici 所列版本的 Node 要求均为 `>=22.19.0`，alpha Host 更严格的要求来自 DSH 本身。
 
@@ -72,3 +73,16 @@ flock /home/u/code/open_source/dsh-mbot/.issueq/validation.lock \
 3. 在符合 Node engines 的隔离 Host 上复跑本验收及 source/tarball/git/web-tarball 的 MBot 完整安装矩阵；接入新契约后再验收多域 sleep/维护/恢复和公开准入。只有通过这些验收才更新 peers、SDK、engines 与 CI，并在另外授权的发布阶段开放域。
 
 漏洞修复升级和 P1 公共域原生依赖目前均有外部阻塞；本次完成的是证据与可复跑核验，不代表上游修复或域激活已交付。
+
+---
+
+## 2026-12-17 补充：DSH `0.3.0-rc.2` 适配与边界（[Issue #9](https://github.com/UrsoCN/dsh-mbot/issues/9)）
+
+- **依赖与原生能力核查**：通过独立 `/tmp/dsh-030-verify` 安装官方 `@deepseek-ai/dsh@0.3.0-rc.2` 实测，`engines.node` 为 `^24.22.3 || >=26.13.1`，`@deepseek-ai/dsh-http-proxy@0.3.0-rc.2` 仍精确依赖并安装 `undici@8.12.4`（仍低于 `8.14.1` 修复基线）；`@deepseek-ai/dsh-agent` 与 `@deepseek-ai/dsh-agent-instructions` 的公开声明仍未提供原生 `pause()` / 无消息 `wake()` 或每 Session 指令排除接口。
+- **本仓库插件已适配的 0.3.0 变更**：
+  1. `@deepseek-ai/dsh-session-store` 拆出 `Session` / `SessionStore` / `appendPluginRecord` / `foldSurface`，并由 `PersistedSessionDataService` / `ArraySessionData` / `NativeToolRegistry` 承载存储与工具注册。
+  2. `@deepseek-ai/dsh-system-prompt` 的 `AssembledSection` 强制 `order`、`system/message` 支持多块与结构化增量更新，且 `section()` 允许同作用域覆盖；`plugin/gate-driver.js` 改为通过 `layers.peek(agent)` 仅检查 Agent 自身精确作用域冲突，保留祖先 preset 层（如 Web preset 的 `deployment:persona-prefix`）的合法遮蔽。
+  3. `@deepseek-ai/dsh-compaction-basic` 采用新 `COMPACTION_INSTRUCTION` 前缀；`@deepseek-ai/dsh-subagent` 改为声明式 `provider.continuable === true` 且子 Agent 初始消息使用 `source.kind === agent-message`。
+  4. `dsh --dump-config-schema` 在任何内置插件（如 `@deepseek-ai/dsh-upstream-skills` 的 `skillsUrls` transform）为 `partial` 时返回退出码 `1`；安装验收改为严格校验全部 `dsh-mbot` 条目为完整 `schema` / 零诊断。
+- **隔离实测结果（2026-12-17）**：全量 `npm test`（类型检查 + Node 481/481 实跑通过、1 项真实 API 跳过 + Bash 64/64）全部通过；使用隔离 `@deepseek-ai/dsh@0.3.0-rc.2` 执行 `tests/install-plugin.sh tarball source git web-tarball` 四模式安装、运行、绑定/配置探针与卸载全部通过。
+- **未移植边界**：`patches/host-primitives`（4 份 patch 对 `0.3.0-rc.2` `git apply --check` 均不适用）与 `ops/host-security` 仍严格限定于 `0.2.2-rc.5`；普通单所有者主 Session 在官方 `0.3.0-rc.2` 上正常运行不依赖这两层补丁，后续向 `0.3.0-rc.2` 的移植与组合验收记录在 [TODO](../../TODO.md)。

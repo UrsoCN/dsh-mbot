@@ -54,7 +54,7 @@ try {
   assert.ok(executable, 'Installed DSH CLI is required')
   const requireCli = createRequire(executable)
   const packageInfo = JSON.parse(await readFile(requireCli.resolve('@deepseek-ai/dsh-api-session-controller/package.json')))
-  assert.equal(packageInfo.version, '0.2.2-rc.5')
+  assert.equal(packageInfo.version, '0.3.0-rc.2')
   const sdk = {}
   for (const name of ['dsh-api-session-controller', 'dsh-api-workspace-controller', 'dsh-agent', 'dsh-session-persistence-jsonl']) {
     const specifier = `@deepseek-ai/${name}`

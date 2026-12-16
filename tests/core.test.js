@@ -38,7 +38,7 @@ import { prepareDream } from '../core/maintenance/dream.js'
 import { COMPACTION_FOLD_SOURCE_VERSION, isRetiredSummaryEvent, parseManagedSummaryMessage, retiredSummaryForm, summaryRequest, summarySources, validateDomainSummary, verifyCompactionSources } from '../core/conversation/compaction.js'
 import { planContextReplacements } from '../core/conversation/reconcile.js'
 import { sessionFormatCatalog } from '@deepseek-ai/dsh-session-format-catalog'
-import { foldSurface } from '@deepseek-ai/dsh-session'
+import { foldSurface } from '@deepseek-ai/dsh-session-store'
 import { readOptionalCardsAtCommit } from '../core/conversation/cards.js'
 import { conversationSections } from '../core/conversation/context.js'
 import { readKnowledgeAtScope, createConversationKnowledgeReader } from '../core/conversation/knowledge.js'
@@ -494,7 +494,7 @@ test('conversation profile, git batch reader, reply redaction spans, process ide
   assert.ok(await processStart(process.pid))
 
   // DSH adapter capability probe
-  assert.ok(VERIFIED_DSH_VERSIONS.includes('0.2.2-rc.5'))
+  assert.ok(VERIFIED_DSH_VERSIONS.includes('0.3.0-rc.2') && VERIFIED_DSH_VERSIONS.includes('0.2.2-rc.5'))
   const caps = probeHostCapabilities({ get: name => (name === 'agents' || name === 'tools' ? {} : null) })
   assert.equal(caps.agents, true)
   assert.equal(caps.tools, true)

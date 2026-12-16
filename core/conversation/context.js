@@ -68,7 +68,7 @@ export function turnContext(record) {
 export function domainPresentation(assembled, snapshot, turnText) {
   const sections = domainSections(snapshot), names = new Set(sections.map(item => item.name))
   // Preserve omission/complete-provider failures for final assembly validation.
-  return { sections: assembled.sections.filter(item => names.has(item.name)).map(item => sections.find(expected => expected.name === item.name)),
+  return { sections: assembled.sections.filter(item => names.has(item.name)).map(item => { const expected = sections.find(candidate => candidate.name === item.name); return typeof item.order === 'number' ? { ...expected, order: item.order } : expected }),
     contexts: assembled.contexts.filter(item => item.name === 'mbot:turn').map(() => ({ name: 'mbot:turn', text: turnText, interpolate: false })),
     variables: {} }
 }

@@ -1,7 +1,7 @@
 import { journalNativeType } from '../core/journal/native.js'
 import { domainHistoryAuthority } from '../core/conversation/compaction.js'
 import { conversationContextFields, validateProfileSnapshot } from '../core/conversation/profile.js'
-import { appendPluginRecord, foldSurface } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord, foldSurface } from '@deepseek-ai/dsh-session-store'
 import { contextSnapshotType, contextHash, contextReferences, validateKnowledge } from './context-state.js'
 import { verifyWorkerAudit } from './worker-recovery-proof.js'
 import { readContextEvidence, contextEvidence } from './context-restore.js'

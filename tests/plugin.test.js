@@ -17,11 +17,14 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import LocalSubprocess from '@deepseek-ai/dsh-subprocess-local'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools from '@deepseek-ai/dsh-tools'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import Commands from '@deepseek-ai/dsh-commands'
-import { Session, appendPluginRecord, foldSurface, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { Session, appendPluginRecord, foldSurface } from '@deepseek-ai/dsh-session-store'
+import { ArraySessionData, SessionDataService } from '@deepseek-ai/dsh-session-data'
+import SessionProjection from '@deepseek-ai/dsh-session-projection'
 import { createUserMessage, createAssistantMessage, createToolResultMessage } from '@deepseek-ai/dsh-llm'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
-import * as nativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import * as plugin from '../plugin/index.js'
 import * as tools from '../plugin/tools.js'
 import * as commands from '../plugin/commands.js'
@@ -64,9 +67,11 @@ async function app(t) {
     resolve() { return { mode, workspaceRoot: root } }
   }
   await ctx.plugin(Policy)
+  await ctx.plugin(SessionDataService)
+  await ctx.plugin(SessionProjection)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(Tools)
-  await ctx.plugin(nativeExecutor)
+  await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(Commands)
   const ws = join(root, `workspace ${++seq}`)
   const owner = ctx.plugin(plugin, { workspace: ws })
@@ -78,6 +83,10 @@ async function app(t) {
   return { ctx, ws, owner, mode: value => { mode = value } }
 }
 
+function createSession(id, events = [], header) {
+  const sessionHeader = header ?? { version: SESSION_FORMAT_VERSION, id, createdAt: Date.now(), cwd: process.cwd(), isSeeded: false }
+  return Session.fromData(new ArraySessionData({ header: sessionHeader, inheritedEventCount: 0, events }, undefined), { mode: 'create' })
+}
 function git(ws, ...args) { return execFileSync('git', ['-C', ws, ...args], { encoding: 'utf8' }).trim() }
 async function call(ctx, args, extra = {}) {
   const batch = await ctx.tools.execute({ calls: [{ type: 'tool-call', id: `mbot-test-${++seq}`, name: 'botctl', arguments: JSON.stringify(args) }],
@@ -295,7 +304,7 @@ test('slash commands execute without a model and treat request text literally', 
 
 test('commands.execute persists native lifecycle events without model-visible content', async t => {
   const { ctx } = await app(t)
-  const session = Session.create('mbot-command-lifecycle')
+  const session = createSession('mbot-command-lifecycle')
   const agent = { session }
   const signal = new AbortController().signal
   for (const line of ['/mbot status', '/mbot unknown', '/mbot help']) {
@@ -314,7 +323,7 @@ test('commands.execute persists native lifecycle events without model-visible co
 
 test('command lifecycle exposes running work and settles cancellation as a visible error', async t => {
   const { ctx } = await app(t)
-  const session = Session.create('mbot-cancel-command')
+  const session = createSession('mbot-cancel-command')
   const controller = new AbortController()
   const entered = Promise.withResolvers()
   ctx.mbot.execute = (_program, _args, { signal }) => new Promise((_resolve, reject) => {
@@ -364,7 +373,7 @@ test('init selects a canonical Unicode directory and failed init keeps the previ
   const { ctx, ws, owner } = await app(t)
   const editor = await configEditor(ctx, owner, ws)
   const directory = join(root, '文档', 'bot with spaces')
-  const agent = { session: Session.create('mbot-init-command') }
+  const agent = { session: createSession('mbot-init-command') }
   const signal = new AbortController().signal
   const result = await ctx.commands.execute(agent, `/mbot init ${directory}/../bot with spaces`, [], signal)
   assert.equal(result.result.kind, 'success', result.result.text)
@@ -434,7 +443,7 @@ test('import preserves an existing dirty repository and deduplicates canonical d
   assert.equal(git(ws, 'rev-parse', 'HEAD'), head)
   assert.equal(git(ws, 'status', '--porcelain'), status)
   assert.deepEqual(await readFile(join(ws, 'MEMORY.md')), memory)
-  const imported = await ctx.commands.execute({ session: Session.create('headless-import') }, `/mbot import ${alias}`, [], new AbortController().signal)
+  const imported = await ctx.commands.execute({ session: createSession('headless-import') }, `/mbot import ${alias}`, [], new AbortController().signal)
   assert.equal(imported.result.kind, 'success')
   assert.match(imported.result.text, /Native main Session is unavailable/u)
   assert.equal(ctx.mbot.registry().revision, revision)
@@ -540,7 +549,7 @@ test('reserved conversation cannot invoke data tools or owner commands without a
   await configEditor(ctx, owner, ws)
   const bot = await ctx.mbot.importBot(ws)
   const conversation = await ctx.mbot.reserveConversation(bot.botId, { source: groupSource(), allowedSenders: ['alice'], replyRoute: 'route' })
-  const agent = { id: conversation.sessionId, session: Session.create(conversation.sessionId) }
+  const agent = { id: conversation.sessionId, session: createSession(conversation.sessionId) }
   const signal = new AbortController().signal, head = git(ws, 'rev-parse', 'HEAD')
   await assert.rejects(ctx.mbot.beginTurn({ botId: bot.botId, sessionId: agent.id, turn: 1, request: 'must not start' }), /visibility filtering/u)
   await assert.rejects(ctx.mbot.execute('botctl', ['boot', 'chief'], { sessionId: agent.id }), /no data tool/u)
@@ -777,7 +786,7 @@ async function domainTurn(t, { failures, prepare, mailbox = false, ownership = d
   const binding = conversationMessageBinding(record, { ...record.source, senderId: 'alice', replyRoute: record.replyRoute })
   const user = mailbox ? conversationMessage(binding, { requestId: 'domain-event-1', text: 'test-only domain transaction input', correlationId: 'correlation-1' })
     : createUserMessage({ content: [{ type: 'text', text: 'test-only domain transaction input' }], source: { kind: 'user' } })
-  const session = Session.create(record.sessionId, [], { version: SESSION_FORMAT_VERSION, id: record.sessionId, createdAt: Date.now(), cwd: ws, isSeeded: false })
+  const session = createSession(record.sessionId, [], { version: SESSION_FORMAT_VERSION, id: record.sessionId, createdAt: Date.now(), cwd: ws, isSeeded: false })
   session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [user] })
   const start = session.append('turn/start', { turn: 1 })
   const options = { botId: bot.botId, sessionId: record.sessionId, turn: 1, request: 'isolated transaction fixture',
@@ -1282,7 +1291,7 @@ test('bound commands and native tools stay on A when another window selects B', 
     bots: current.registry.bots.map(bot => bot.botId === a.botId ? { ...bot, workspaceId: 'workspace-A', mainSessionId: 'session-A' } : bot) } }))
   assert.equal(ctx.mbot.workspace(), b.workspacePath)
   assert.equal(ctx.mbot.workspace({ sessionId: 'session-A' }), ws)
-  const agent = { id: 'session-A', session: Session.create('session-A') }
+  const agent = { id: 'session-A', session: createSession('session-A') }
   const signal = new AbortController().signal
   const status = await ctx.commands.execute(agent, '/mbot status', [], signal)
   assert.ok(status.result.text.includes(`Bot: A (${a.botId})`))
@@ -1417,7 +1426,7 @@ test('removal checks revision, requires an explicit identity and shows native co
   await assert.rejects(ctx.mbot.removeBot(''), /explicit/u)
   await assert.rejects(ctx.mbot.removeBot(bot.botId, { revision: before.revision - 1 }), /changed/u)
   assert.deepEqual(ctx.mbot.registry(), before)
-  const session = Session.create('remove-command-feedback')
+  const session = createSession('remove-command-feedback')
   const invocation = { session }
   const result = await ctx.commands.execute(invocation, `/mbot remove ${bot.botId}`, [], new AbortController().signal)
   assert.equal(result.result.kind, 'success')
@@ -2864,7 +2873,7 @@ exit 1
     if (prevDsh === undefined) delete process.env.MBOT_DSH
     else process.env.MBOT_DSH = prevDsh
   })
-  const execution = await ctx.commands.execute({ session: Session.create('headless-dream-error') }, '/mbot dream', [], new AbortController().signal)
+  const execution = await ctx.commands.execute({ session: createSession('headless-dream-error') }, '/mbot dream', [], new AbortController().signal)
   assert.equal(execution.result.kind, 'error')
   assert.match(execution.result.text, /Error \(MISSING_CREDENTIAL\): llm-deepseek: no API key for provider route "deepseek-official"/u)
   assert.match(execution.result.text, /dream .*: success=0; record=/u)

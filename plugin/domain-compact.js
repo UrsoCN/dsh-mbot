@@ -2,7 +2,7 @@ import { runMaintenanceLifecycle, recoverMaintenanceLifecycle } from '../core/ma
 import { resolveNativeAgent } from './dsh-adapter/sessions.js'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { appendPluginRecord } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { maintenanceConnection, domainMaintenanceOwner } from './domain-maintenance.js'
 import { readMaintenanceJournal } from '../core/maintenance/journal.js'
 import { processStart, currentBootId } from './recovery.js'

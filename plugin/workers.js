@@ -1,6 +1,6 @@
 import { restoreAgentClaims } from './dsh-adapter/agents.js'
 import { randomUUID, createHash } from 'node:crypto'
-import { appendPluginRecord } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { registerBotctl } from './tools.js'
 import { MessageIndex, operationalSource } from './messages.js'
 import { workerAssignmentType } from './worker-proof.js'
@@ -125,7 +125,7 @@ export class WorkerManager {
   constructor(runtime, ctx) { this.runtime = runtime; this.ctx = ctx; this.members = new Map(); this.closed = false }
   provider() {
     const provider = this.ctx.subagents.getProvider('spawn')
-    if (!provider || provider.inheritsParentContext || typeof provider.prepareContinuable !== 'function') throw new Error('Managed Workers require the native fresh spawn provider')
+    if (!provider || provider.inheritsParentContext || (provider.continuable !== true && typeof provider.prepareContinuable !== 'function')) throw new Error('Managed Workers require the native fresh spawn provider')
     return provider
   }
   async start(parent, record, args, signal) {

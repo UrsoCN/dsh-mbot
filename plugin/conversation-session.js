@@ -5,7 +5,7 @@ import { createConversationProfile } from '../core/conversation/profile.js'
 // Per-conversation session turn state machine.
 // Reserves explicit conversationKey/visibility/sessionId identity boundaries
 // while preserving current single owner-private main conversation admission.
-import { appendPluginRecord } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { workerTools } from './workers.js'
 import { redact } from './redact.js'
 import { MessageIndex, nextStepSource, requestIdentity, validateSource } from './messages.js'

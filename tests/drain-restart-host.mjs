@@ -7,7 +7,9 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Context, Service } from '@deepseek-ai/cordis'
-import Sessions, { foldSurface } from '@deepseek-ai/dsh-session'
+import Sessions, { foldSurface } from '@deepseek-ai/dsh-session-store'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import * as Persistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import Agents from '@deepseek-ai/dsh-agent'
@@ -16,7 +18,6 @@ import Llm, { LlmAdapter, createUserMessage } from '@deepseek-ai/dsh-llm'
 import Query from '@deepseek-ai/dsh-session-query'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools, { defineTool } from '@deepseek-ai/dsh-tools'
-import * as executor from '@deepseek-ai/dsh-tool-executor-native'
 import LocalSubprocess from '@deepseek-ai/dsh-subprocess-local'
 const [mode, configFile, storage, packedRoot] = process.argv.slice(2)
 const packageRoot = packedRoot ?? fileURLToPath(new URL('../', import.meta.url))
@@ -38,14 +39,13 @@ const hash = value => createHash('sha256').update(JSON.stringify(value)).digest(
 const message = text => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
 const ctx = new Context()
 ctx.on('agent/error', ({ error }) => process.stderr.write(String(error.stack ?? error) + '\n'))
-await ctx.plugin(Sessions)
+await ctx.plugin(PersistedSessionDataService); await ctx.plugin(Sessions)
 await ctx.plugin(Persistence, { root: storage, compression: 'none' })
 await ctx.plugin(Projections)
 await ctx.plugin(Agents)
 await ctx.plugin(Llm)
 await ctx.plugin(SystemPrompt)
-await ctx.plugin(Tools)
-await ctx.plugin(executor)
+await ctx.plugin(Tools); await ctx.plugin(NativeToolRegistry)
 await ctx.plugin(LocalSubprocess)
 await ctx.plugin(Query)
 const hostOwner = ctx.plugin(host, config); await hostOwner

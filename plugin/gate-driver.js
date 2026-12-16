@@ -213,7 +213,7 @@ export function installGates(agent, cell) {
         return domainPresentation(assembled, record.lease.snapshot, turnContext(record))
       }
       const owned = new Map(botSections(record.lease.snapshot, { worker: state.worker === true }).map(section => [section.name, section]))
-      return { ...assembled, sections: assembled.sections.map(section => owned.get(section.name) ?? section),
+      return { ...assembled, sections: assembled.sections.map(section => { const nextSection = owned.get(section.name); return nextSection ? { ...section, ...nextSection } : section }),
         contexts: assembled.contexts.map(context => context.name === 'mbot:turn' ? { ...context, text: turnContext(record) } : context) }
     } catch (error) {
       if (state.domainScope) state.parkInput(record, input.signal)
@@ -375,6 +375,10 @@ export function installGates(agent, cell) {
     const disposers = []
     cell.driver = driver
     try {
+      const ownLayer = ctx.systemPrompt?.layers?.peek?.(agent)
+      if (ownLayer && (layout.some(section => ownLayer.sections?.has(section.name)) || ownLayer.contexts?.has('mbot:turn'))) {
+        throw new Error('Conflicting scoped system prompt provider already registered')
+      }
       for (const register of registrations) disposers.push(register())
       ctx.effect(() => () => { cell.state = undefined; cell.disposed = true })
       cell.sectionSignature = signature

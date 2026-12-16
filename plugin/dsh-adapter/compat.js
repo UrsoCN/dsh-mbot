@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import { createHash } from 'node:crypto'
 
 // API/reader compatibility baseline; this is not a vulnerability certification.
-export const VERIFIED_DSH_VERSIONS = Object.freeze(['0.2.2-rc.5'])
+export const VERIFIED_DSH_VERSIONS = Object.freeze(['0.3.0-rc.2', '0.2.2-rc.5'])
 
 // These are required public contracts, not guesses based on method names.
 // rc.5, alpha.2 and alpha.4 expose maintenance and send(message, ..., wakeup),

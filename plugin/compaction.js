@@ -3,7 +3,7 @@ import { runMaintenanceLifecycle, recoverMaintenanceLifecycle } from '../core/ma
 import { AuxiliaryResponse } from './dsh-adapter/llm.js'
 import { resolveNativeAgent } from './dsh-adapter/sessions.js'
 import { validateProfileSnapshot } from '../core/conversation/profile.js'
-import { appendPluginRecord } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { isAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import { withRepoLock } from '../core/repo/lock.js'
 import { COMPACTION_FOLD_SOURCE_VERSION, compactInputType, compactOutputType, summaryPurpose, summarySources, summaryRequest,
@@ -24,7 +24,7 @@ import { runtimeCells as cells } from './runtime-cells.js'
 function nativeRegion(agent, surface, options) {
   const final = options.messages.at(-1)
   if (isAgentLoopRequest(options) || final?.role !== 'user' || final.source !== undefined || final.content.length !== 1
-    || !final.content[0].text?.startsWith('You are now acting as a compaction engine for this AI coding assistant.')) throw new Error('Unsupported native compaction request contract')
+    || !['You are performing a CONTEXT CHECKPOINT COMPACTION.', 'You are now acting as a compaction engine for this AI coding assistant.'].some(prefix => final.content[0].text?.startsWith(prefix))) throw new Error('Unsupported native compaction request contract')
   let messages = options.messages.slice(0, -1)
   const derived = surface.events.map(event => agent.session.deriveEventMessage(event))
   if (derived[0]?.role === 'system') {

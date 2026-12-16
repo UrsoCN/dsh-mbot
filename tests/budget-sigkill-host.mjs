@@ -1,7 +1,8 @@
 // Child Host fixture for testing real OS SIGKILL crash idempotency after budgeted surfaceOp flush.
 import { Context, Service } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
-import Sessions from '@deepseek-ai/dsh-session'
+import Sessions from '@deepseek-ai/dsh-session-store'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import * as SessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import Agents from '@deepseek-ai/dsh-agent'
@@ -10,8 +11,9 @@ import Llm, { LlmAdapter, createUserMessage } from '@deepseek-ai/dsh-llm'
 import Query from '@deepseek-ai/dsh-session-query'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools from '@deepseek-ai/dsh-tools'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import PersistedPersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import LocalSubprocess from '@deepseek-ai/dsh-subprocess-local'
-import * as executor from '@deepseek-ai/dsh-tool-executor-native'
 import * as mbot from '../plugin/index.js'
 import * as botTools from '../plugin/tools.js'
 import * as runtime from '../plugin/runtime.js'
@@ -20,14 +22,13 @@ const [ws, sessionRoot, sessionId, budgetJson] = process.argv.slice(2)
 const budgetCfg = JSON.parse(budgetJson)
 
 const ctx = new Context()
-await ctx.plugin(Sessions)
+await ctx.plugin(PersistedSessionDataService); await ctx.plugin(Sessions)
 await ctx.plugin(SessionPersistence, { root: sessionRoot, compression: 'none' })
 await ctx.plugin(Projections)
 await ctx.plugin(Agents)
 await ctx.plugin(Llm)
 await ctx.plugin(SystemPrompt)
-await ctx.plugin(Tools)
-await ctx.plugin(executor)
+await ctx.plugin(Tools); await ctx.plugin(NativeToolRegistry)
 await ctx.plugin(LocalSubprocess)
 class Policy extends Service {
   constructor(c) { super(c, 'sandboxPolicy') }

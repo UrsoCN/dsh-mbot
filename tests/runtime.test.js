@@ -16,7 +16,10 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Context, Service } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
-import Sessions from '@deepseek-ai/dsh-session'
+import Sessions from '@deepseek-ai/dsh-session-store'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import PersistedPersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import * as SessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import Agents, { installModelSelection } from '@deepseek-ai/dsh-agent'
@@ -36,7 +39,6 @@ import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import * as ShellEnv from '@deepseek-ai/dsh-shell-env'
 import * as nativeBash from '@deepseek-ai/dsh-tool-bash'
 import LocalSubprocess from '@deepseek-ai/dsh-subprocess-local'
-import * as executor from '@deepseek-ai/dsh-tool-executor-native'
 import * as mbot from '../plugin/index.js'
 import * as botTools from '../plugin/tools.js'
 import * as runtime from '../plugin/runtime.js'
@@ -44,7 +46,8 @@ import Commands from '@deepseek-ai/dsh-commands'
 import * as botCommands from '../plugin/commands.js'
 import { MessageIndex } from '../plugin/messages.js'
 import { runtimeCells } from '../plugin/runtime-cells.js'
-import { appendPluginRecord, interruptedTurnClosers } from '@deepseek-ai/dsh-session'
+import { interruptedTurnClosers } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { workerProof, workerCompletion } from '../plugin/worker-proof.js'
 import * as ipc from '../plugin/ipc.js'
 import { ipcLocation, profileLocation, requestHost, maxFrameBytes } from '../plugin/ipc-protocol.js'
@@ -159,14 +162,13 @@ function* response(text, tool) {
 async function app(t, script, options = {}) {
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
-  await ctx.plugin(Sessions)
+  await ctx.plugin(PersistedSessionDataService); await ctx.plugin(Sessions)
   if (options.persistence) await ctx.plugin(SessionPersistence, { root: options.sessionRoot ?? join(root, `native-sessions-${++sequence}`), compression: options.sessionCompression ?? 'none' })
   await ctx.plugin(Projections)
   await ctx.plugin(Agents)
   await ctx.plugin(Llm)
   await ctx.plugin(SystemPrompt)
-  await ctx.plugin(Tools)
-  await ctx.plugin(executor)
+  await ctx.plugin(Tools); await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(LocalSubprocess)
   if (options.bash || options.workers) { await ctx.plugin(Fs); await ctx.plugin(WorkingDirectory) }
   if (options.bash) {
@@ -1773,7 +1775,12 @@ test('domain compaction cancellation joins the summary writer and preserves late
   assert.equal(git(f.ws, 'rev-list', '--count', `${before}..HEAD`), '1')
   const meta = JSON.parse(git(f.ws, 'show', `HEAD:${record.result.meta}`))
   assert.equal(meta.runtime.compactions[0].native.replacementSeq, null)
-  assert.equal((await f.mailbox().receipt('cancel-summary')).result.status, 'cancelled')
+  const cancelReceipt = await f.mailbox().receipt('cancel-summary')
+  if (f.agent.inbox.nextTurn.some(input => input.content[0].text === 'compact: cancel')) {
+    assert.equal(cancelReceipt.result.status, 'queued')
+  } else {
+    assert.equal(cancelReceipt.result.status, 'cancelled')
+  }
 })
 
 for (const variant of ['invalid-source', 'tool-output', 'stream-budget', 'input-budget', 'sensitive-attribution', 'late-sensitive-attribution', 'empty']) {
@@ -5167,8 +5174,9 @@ test('real Agent uses managed context and native botctl, then creates one turn a
   agent.followup(message('create a task'))
   await settle(ctx, agent)
   assert.equal(requests.length, 2, errors.map(error => error.stack).join('\n'))
-  assert.ok(requests[0].messages[0].content[0].text.includes('# MBot role: chief'))
-  assert.ok(requests[0].messages[0].content[0].text.includes(await readFile(join(ws, 'MEMORY.md'), 'utf8')))
+  const firstSystemText = requests[0].messages[0].content.map(block => block.text).join('\n\n')
+  assert.ok(firstSystemText.includes('# MBot role: chief'))
+  assert.ok(firstSystemText.includes((await readFile(join(ws, 'MEMORY.md'), 'utf8')).trim()))
   assert.ok(requests[0].tools.some(tool => tool.name === 'botctl'))
   assert.match(await readFile(join(ws, 'BOARD.md'), 'utf8'), /runtime task/u)
   assert.equal(git(ws, 'rev-list', '--count', `${base}..HEAD`), '1')
@@ -6818,7 +6826,7 @@ test('migrated maintenance sources plans and reports agree with a frozen real so
   const directory = await mkdtemp('/tmp/mbot-maintenance-reader.')
   t.after(() => rm(directory, { recursive: true, force: true }))
   execFileSync('tar', ['-xzf', archive, '-C', directory])
-  await symlink(fileURLToPath(new URL('../node_modules', import.meta.url)), join(directory, 'node_modules'), 'dir')
+  await linkFrozenReaderNodeModules(directory)
   const oldSource = await import(pathToFileURL(join(directory, 'plugin/domain-dream-source.js')).href)
   const oldPlan = await import(pathToFileURL(join(directory, 'plugin/domain-dream-plan.js')).href)
   const oldAudit = await import(pathToFileURL(join(directory, 'plugin/domain-dream-audit.js')).href)
@@ -6861,6 +6869,27 @@ test('migrated maintenance sources plans and reports agree with a frozen real so
   assert.equal(ctx.agents.get(agent.id), agent)
 })
 
+async function linkFrozenReaderNodeModules(directory) {
+  const realNm = fileURLToPath(new URL('../node_modules', import.meta.url))
+  const targetNm = join(directory, 'node_modules')
+  await mkdir(join(targetNm, '@deepseek-ai'), { recursive: true })
+  for (const entry of await readdir(realNm)) {
+    if (entry === '@deepseek-ai') continue
+    await symlink(join(realNm, entry), join(targetNm, entry), 'dir')
+  }
+  const realScope = join(realNm, '@deepseek-ai')
+  for (const entry of await readdir(realScope)) {
+    if (entry === 'dsh-session') continue
+    await symlink(join(realScope, entry), join(targetNm, '@deepseek-ai', entry), 'dir')
+  }
+  const shimDir = join(targetNm, '@deepseek-ai', 'dsh-session')
+  await mkdir(shimDir, { recursive: true })
+  const realSession = pathToFileURL(join(realScope, 'dsh-session', 'lib', 'index.js')).href
+  const realStore = pathToFileURL(join(realScope, 'dsh-session-store', 'lib', 'index.js')).href
+  await writeFile(join(shimDir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-session', type: 'module', main: './index.js', exports: { '.': './index.js' } }))
+  await writeFile(join(shimDir, 'index.js'), `export * from ${JSON.stringify(realSession)}\nexport { default, Session, SessionPreparation, SessionStore, appendPluginRecord, canonicalHeader, foldSurface, headerEquals, pluginRecordOf, validateSessionLog } from ${JSON.stringify(realStore)}\n`)
+}
+
 async function frozenTurnReaders(t) {
   const fixture = fileURLToPath(new URL('./fixtures/maintenance-reader/', import.meta.url))
   const manifest = JSON.parse(await readFile(join(fixture, 'manifest.json'), 'utf8'))
@@ -6872,7 +6901,7 @@ async function frozenTurnReaders(t) {
   const directory = await mkdtemp('/tmp/mbot-turn-reader.')
   t.after(() => rm(directory, { recursive: true, force: true }))
   execFileSync('tar', ['-xzf', archive, '-C', directory])
-  await symlink(fileURLToPath(new URL('../node_modules', import.meta.url)), join(directory, 'node_modules'), 'dir')
+  await linkFrozenReaderNodeModules(directory)
   return { context: await import(pathToFileURL(join(directory, 'plugin/context-restore.js')).href),
     receipt: await import(pathToFileURL(join(directory, 'plugin/receipt-proof.js')).href) }
 }
@@ -7861,7 +7890,7 @@ test('budgeted main Session: shadow/active folding, 8 continuity probes, spill, 
   git(activeApp.ws, 'commit', '-qm', 'human: add WORLD and EVENTS cards')
   const beforeTurn7 = activeApp.requests.length
   await sendTurn('Turn 7 user verbatim: check declarative cards')
-  const turn7System = activeApp.requests[beforeTurn7].messages.find(m => m.role === 'system').content[0].text
+  const turn7System = activeApp.requests[beforeTurn7].messages.filter(m => m.role === 'system').flatMap(m => m.content).map(block => block.text).join('\n\n')
   assert.match(turn7System, /<mbot-card kind="world" file="WORLD\.md">/u)
   assert.match(turn7System, /星港协作纪元/u)
   assert.match(turn7System, /<mbot-card kind="events" file="EVENTS\.md">/u)
@@ -7909,14 +7938,13 @@ test('budgeted surfaceOp flushed before checkpoint/Git commit survives real OS S
   // Fresh Host / Runtime starts on the exact same persisted Session & workspace.
   const ctx2 = new Context()
   t.after(() => ctx2.fiber.dispose())
-  await ctx2.plugin(Sessions)
+  await ctx2.plugin(PersistedSessionDataService); await ctx2.plugin(Sessions)
   await ctx2.plugin(SessionPersistence, { root: sessionRoot, compression: 'none' })
   await ctx2.plugin(Projections)
   await ctx2.plugin(Agents)
   await ctx2.plugin(Llm)
   await ctx2.plugin(SystemPrompt)
-  await ctx2.plugin(Tools)
-  await ctx2.plugin(executor)
+  await ctx2.plugin(Tools); await ctx2.plugin(NativeToolRegistry)
   await ctx2.plugin(LocalSubprocess)
   class Policy2 extends Service {
     constructor(c) { super(c, 'sandboxPolicy') }

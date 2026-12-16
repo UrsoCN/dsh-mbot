@@ -199,9 +199,11 @@ async function probe(ctx) {
     const { openTurn } = await installed('plugin/turn.js')
     const { domainOwnership, domainCandidateOwnership, domainCompactionOwnership } = await installed('plugin/domain-contract.js')
     const { contextHash, contextReferences, contextSnapshotType } = await installed('plugin/context-state.js')
-    const { Session, SESSION_FORMAT_VERSION, appendPluginRecord } = await import(fromPackage.resolve('@deepseek-ai/dsh-session'))
-    const session = Session.create(conversation.sessionId, [], { version: SESSION_FORMAT_VERSION, id: conversation.sessionId,
-      createdAt: Date.now(), cwd: bot.workspacePath, isSeeded: false })
+    const { SESSION_FORMAT_VERSION } = await import(fromPackage.resolve('@deepseek-ai/dsh-session'))
+    const { Session, appendPluginRecord } = await import(fromPackage.resolve('@deepseek-ai/dsh-session-store'))
+    const { ArraySessionData } = await import(fromPackage.resolve('@deepseek-ai/dsh-session-data'))
+    const session = Session.fromData(new ArraySessionData({ header: { version: SESSION_FORMAT_VERSION, id: conversation.sessionId,
+      createdAt: Date.now(), cwd: bot.workspacePath, isSeeded: false }, inheritedEventCount: 0, events: [] }, undefined), { mode: 'create' })
     const domainUser = createUserMessage({ content: [{ type: 'text', text: 'installed domain fixture' }], source: { kind: 'user' } })
     session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [domainUser] })
     const domainStart = session.append('turn/start', { turn: 1 })
@@ -562,8 +564,18 @@ JS
   [[ -x $DSH_HOME/profiles/$profile/node_modules/.bin/mbot && -x $DSH_HOME/profiles/$profile/node_modules/.bin/botctl ]]
   "$DSH_HOME/profiles/$profile/node_modules/.bin/botctl" -C "$ws" lint > "$root/$mode.lint.log"
   if [[ $mode != web-tarball ]]; then
-    dsh --profile "$profile" --dump-config-schema > "$root/$mode.schema.json"
-    jq -e '..|objects|select(.properties?.workspace? != null)|.properties.workspace["x-cordis"].volatile==true' "$root/$mode.schema.json" >/dev/null
+    schema_rc=0
+    dsh --profile "$profile" --dump-config-schema > "$root/$mode.schema.json" 2> "$root/$mode.schema.log" || schema_rc=$?
+    [[ $schema_rc -eq 0 || $schema_rc -eq 1 ]]
+    # DSH 0.3.0-rc.2 exits 1 when any built-in plugin (e.g. upstream-skills) is partial; require complete, zero-diagnostic projection for every dsh-mbot entry.
+    jq -e --argjson rc "$schema_rc" '
+      (($rc == 0 and .["x-cordis"].complete == true) or ($rc == 1 and .["x-cordis"].complete == false))
+      and ([.["x-cordis"].entries[] | select(.name == "dsh-mbot" or (.name | startswith("dsh-mbot/"))) | select(.status == "schema") | .name] | sort) == ["dsh-mbot", "dsh-mbot/ipc", "dsh-mbot/runtime"]
+      and ([.["x-cordis"].entries[] | select(.name == "dsh-mbot" or (.name | startswith("dsh-mbot/"))) | select(.status != "schema" and .status != "absent")] | length == 0)
+      and ([.["x-cordis"].entries[] | select(.name == "dsh-mbot" or (.name | startswith("dsh-mbot/"))) | .path] as $mbotPaths |
+        [.["x-cordis"].diagnostics[] | select(.path as $p | $mbotPaths | index($p) != null)] | length == 0)
+      and ([.. | objects | select(.properties?.workspace? != null) | .properties.workspace["x-cordis"].volatile == true] | length > 0 and all)
+    ' "$root/$mode.schema.json" >/dev/null
   fi
   if [[ $mode == web-tarball ]]; then
     printf '%s\n' '- insert:' '    - id: mbot-binding-probe' "      name: '$repo/tests/binding-probe.mjs'" > "$DSH_HOME/profiles/$profile/cordis.patch.yml"
