@@ -2774,6 +2774,85 @@ test('Issue #4 8-scenario insight recall evaluation and isolated domain visibili
   assert.equal(readKnowledgeAtScope(controlWs, headControl, 'chief').documents.length, 4)
 })
 
+test('Issue #5 peer envelope enforces hop limits, TTL expiry, allowlist, rate limit, secret redaction, and untrusted framing', async () => {
+  const {
+    PeerRateLimiter,
+    advancePeerHop,
+    authorizePeerRoute,
+    createPeerEnvelope,
+    formatPeerEnvelopeText,
+    parsePeerEnvelopeText,
+    validatePeerEnvelope,
+  } = await import('../core/conversation/peer.js')
+  const botA = 'bot-00000000-0000-4000-8000-00000000000a'
+  const botB = 'bot-00000000-0000-4000-8000-00000000000b'
+  const botC = 'bot-00000000-0000-4000-8000-00000000000c'
+  const t0 = new Date('2026-12-20T12:00:00.000Z')
+  const secret = 'non-sk-peer-secret-value-445566'
+
+  assert.throws(
+    () => createPeerEnvelope({ fromBotId: botA, toBotId: botA, requestId: 'self-1', text: 'loop', now: t0 }),
+    error => error.code === 'MBOT_PEER_SELF_MESSAGE',
+  )
+  const env0 = createPeerEnvelope({
+    fromBotId: botA,
+    toBotId: botB,
+    requestId: 'req-1',
+    text: `check status with ${secret}`,
+    maxHops: 2,
+    ttlMs: 10_000,
+    now: t0,
+    secrets: [secret],
+  })
+  assert.equal(env0.text, 'check status with [REDACTED]')
+  assert.equal(env0.correlationId, 'req-1')
+  assert.equal(env0.causationId, null)
+  assert.equal(env0.hop, 0)
+  const framed = formatPeerEnvelopeText(env0)
+  assert.match(framed, /^<mbot-peer-envelope schemaVersion="1">\n/u)
+  assert.deepEqual(parsePeerEnvelopeText(framed, { now: t0, checkExpiry: true }), env0)
+
+  // Expiry & tamper checks
+  assert.throws(() => validatePeerEnvelope(env0, { now: new Date(t0.getTime() + 10_001), checkExpiry: true }), error => error.code === 'MBOT_PEER_EXPIRED')
+  assert.throws(() => validatePeerEnvelope({ ...env0, extra: 1 }), /missing or unknown fields/u)
+
+  // Hop progression clamps TTL to remaining parent TTL and refuses hop overflow.
+  const t1 = new Date(t0.getTime() + 3_000)
+  const env1 = advancePeerHop(env0, { fromBotId: botB, toBotId: botA, requestId: 'req-2', text: 'reply 1', kind: 'reply', ttlMs: 60_000, now: t1 })
+  assert.equal(env1.hop, 1)
+  assert.equal(env1.correlationId, 'req-1')
+  assert.equal(env1.causationId, 'req-1')
+  assert.equal(env1.ttlMs, 7_000)
+  assert.equal(env1.expiresAt, env0.expiresAt)
+  assert.throws(
+    () => advancePeerHop(env0, { fromBotId: botC, toBotId: botA, requestId: 'spoof', text: 'nope', now: t1 }),
+    error => error.code === 'MBOT_PEER_UNAUTHORIZED',
+  )
+  const env2 = advancePeerHop(env1, { fromBotId: botA, toBotId: botB, requestId: 'req-3', text: 'hop 2', kind: 'notice', now: t1 })
+  assert.equal(env2.hop, 2)
+  assert.throws(
+    () => advancePeerHop(env2, { fromBotId: botB, toBotId: botA, requestId: 'req-4', text: 'hop 3', now: t1 }),
+    error => error.code === 'MBOT_PEER_HOP_LIMIT',
+  )
+
+  // Allowlist, kind policy, and rate limit
+  const limiter = new PeerRateLimiter({ maxRequests: 2, windowMs: 60_000 })
+  assert.equal(authorizePeerRoute({ toBotId: botB, allowedPeers: [botA], allowedKinds: ['request', 'notice'] }, env0, { now: t0, rateLimiter: limiter }).authorized, true)
+  assert.equal(authorizePeerRoute({ toBotId: botB, allowedPeers: [botA], allowedKinds: ['request', 'notice'] }, env2, { now: t1, rateLimiter: limiter }).authorized, true)
+  assert.throws(
+    () => authorizePeerRoute({ toBotId: botB, allowedPeers: [botA] }, env0, { now: t1, rateLimiter: limiter }),
+    error => error.code === 'MBOT_PEER_RATE_LIMITED',
+  )
+  assert.throws(
+    () => authorizePeerRoute({ toBotId: botB, allowedPeers: [botC] }, env0, { now: t0 }),
+    error => error.code === 'MBOT_PEER_UNAUTHORIZED',
+  )
+  assert.throws(
+    () => authorizePeerRoute({ toBotId: botB, allowedPeers: [botA], allowedKinds: ['notice'] }, env0, { now: t0 }),
+    error => error.code === 'MBOT_PEER_KIND_DENIED',
+  )
+})
+
 test('Issue #7 retired summaries use runtime-context form mbot-summary-retired, pass DSH v4 format restore, expand on next compaction, and retain legacy compatibility', () => {
   const k1 = '1'.repeat(64)
   const k2 = '2'.repeat(64)

@@ -155,6 +155,12 @@ export declare class MBotRuntime extends Service {
   conversationMailbox(agent: Agent, attestation: import('./conversations.js').ConversationAttestation): ConversationMailbox
   /** Trusted Host capability; revalidates the mailbox proof before every send/ack. */
   replyOutbox(mailbox: OwnerMailbox | ConversationMailbox, transport: import('./outbox.js').CapturedReplyTransport): import('./outbox.js').ReplyOutbox
+  /** Trusted Host async peer bridge over registered visibility='peer' conversations. */
+  peerBridge(options?: { maxRequests?: number; windowMs?: number; maxHops?: number }): {
+    send(input: { fromBotId?: string; fromAgent?: Agent; toBotId: string; requestId: string; text: string; correlationId?: string; causationId?: string | null; hop?: number; maxHops?: number; ttlMs?: number; kind?: 'request' | 'reply' | 'notice'; parentEnvelope?: Record<string, unknown>; now?: Date | string | number }): Promise<{ envelope: Record<string, unknown>; delivery: Record<string, unknown>; conversationId: string; sessionId: string; replyRoute: string }>
+    receipt(input: { fromBotId: string; toBotId: string; requestId: string }): Promise<Record<string, unknown> | undefined>
+    outbox(input: { fromBotId: string; toBotId: string; transport: import('./outbox.js').CapturedReplyTransport }): { outbox: import('./outbox.js').ReplyOutbox; dispose(): void }
+  }
   /** Trusted Host contract: the tool joins all writers before returning. */
   foregroundTool(name: string): () => void
   dataLease(agent: Agent): TurnLease | ActorLease

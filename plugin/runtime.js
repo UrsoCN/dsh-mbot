@@ -18,6 +18,7 @@ import { nextStepSource } from './messages.js'
 import { BotCoordinator } from './bot-coordinator.js'
 import { createOwnerMailbox, createConversationMailbox } from './mailbox-facade.js'
 import { createReplyOutbox } from './outbox.js'
+import { createPeerBridge } from './peer.js'
 export { capturedReplyTarget, capturedReplyTransport } from './outbox-transport.js'
 import { registerDomainBotctl } from './domain-tools.js'
 import { runManualCompaction, recoverMaintenanceCompaction } from './compaction.js'
@@ -510,6 +511,11 @@ export class MBotRuntime extends Service {
   /** Trusted adapters consume only the mailbox's reverified immutable reply. */
   replyOutbox(mailbox, transport) {
     return createReplyOutbox(this, mailbox, transport)
+  }
+
+  /** Trusted Host async peer bridge over registered `visibility: 'peer'` conversations. */
+  peerBridge(options = {}) {
+    return createPeerBridge(this, options)
   }
 
   /** Trusted Host declaration: the tool must join every writer before returning. */

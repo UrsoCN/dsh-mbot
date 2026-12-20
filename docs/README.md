@@ -58,6 +58,7 @@
 | [本地宿主 IPC](messaging/host-ipc.md) | 终端 `botctl --profile`、profile 私有 Unix 端点、归属校验与断连/drain |
 | [已审计回答查询](messaging/request-replies.md) | 原生事件 + 可达 Git 审计 + journal/flush 联合核验与不可变回复信封 |
 | [可信 Host outbox / ack](messaging/outbox.md) | 绑定已验证路线的持久 `replyOutbox`、阶段/不确定恢复与实际进程崩溃边界 |
+| [异步 Peer 通信](messaging/peer.md) | 独立 Bot `visibility: 'peer'` 信封协议、跳数/TTL/限流/脱敏与无死锁 Host `peerBridge`（Issue #5） |
 
 ## 6. 受维护的 Host 与平台补丁（`docs/patches/`）
 

@@ -6628,6 +6628,136 @@ test('sleep waitForIdle schedules fairly after active turn and preserves queued 
   assert.deepEqual(agent.inbox.nextTurn.map(m => m.id), [q1.id, q2.id])
 })
 
+test('Issue #5 async peer bridge delivers bidirectionally without deadlock, redacts sender secrets, and preserves reserved/owner boundaries', { timeout: 60000 }, async t => {
+  const { parsePeerEnvelopeText } = await import('../core/conversation/peer.js')
+  const enteredA = Promise.withResolvers()
+  const enteredB = Promise.withResolvers()
+  const releaseBoth = Promise.withResolvers()
+  t.after(() => releaseBoth.resolve())
+  let activeCount = 0
+  const f = await app(t, async () => {
+    activeCount++
+    if (activeCount === 1) enteredA.resolve()
+    if (activeCount === 2) enteredB.resolve()
+    await releaseBoth.promise
+    return response('main turn finished')
+  }, { main: true, persistence: true })
+  const { ctx, ws: wsA, bot: botA, agent: mainA } = f
+
+  // Import two additional independent Bots (B and C).
+  const wsB = join(root, `Peer Bot B ${++sequence}`)
+  const wsC = join(root, `Peer Bot C ${++sequence}`)
+  assert.equal((await ctx.mbot.execute('mbot', ['init'], { workspace: wsB })).exitCode, 0)
+  assert.equal((await ctx.mbot.execute('mbot', ['init'], { workspace: wsC })).exitCode, 0)
+  const botB = await ctx.mbot.importBot(wsB)
+  const botC = await ctx.mbot.importBot(wsC)
+  const mainBHandle = await ctx.agents.create({ sessionId: `peer-main-b-${++sequence}`, meta: { cwd: wsB }, agentOptions: { provider: 'runtime-test', model: 'scripted' } })
+  const mainB = mainBHandle.agent
+  await ctx.configEditor.edit(ctx.configEditor.entries()[0], current => ({ ...current, registry: { ...current.registry,
+    revision: current.registry.revision + 1, bots: current.registry.bots.map(item => item.botId !== botB.botId ? item : {
+      ...item, workspaceId: `workspace-peer-b-${sequence}`, mainSessionId: mainB.id,
+      binding: { state: 'ready', pendingSessionId: null, error: null },
+    }) } }))
+  await ctx.mbotRuntime.attach(mainB, { botId: botB.botId })
+
+  // Register mutual visibility='peer' conversations: A -> B and B -> A (no grant for C).
+  const peerAccess = (senderBotId, targetSpace) => ({
+    source: {
+      adapterId: 'mbot-peer',
+      platform: 'mbot',
+      accountId: 'local-host',
+      spaceId: targetSpace,
+      threadId: null,
+      visibility: 'peer',
+      principalId: senderBotId,
+    },
+    allowedSenders: [senderBotId],
+    replyRoute: `peer-route:${senderBotId}`,
+  })
+  const convOnBForA = await ctx.mbot.reserveConversation(botB.botId, peerAccess(botA.botId, 'inbox-from-a'))
+  const convOnAForB = await ctx.mbot.reserveConversation(botA.botId, peerAccess(botB.botId, 'inbox-from-b'))
+  const peerOnBHandle = await ctx.agents.create({ sessionId: convOnBForA.sessionId, meta: { cwd: wsB }, agentOptions: { provider: 'runtime-test', model: 'scripted' } })
+  const peerOnAHandle = await ctx.agents.create({ sessionId: convOnAForB.sessionId, meta: { cwd: wsA }, agentOptions: { provider: 'runtime-test', model: 'scripted' } })
+  const peerOnB = peerOnBHandle.agent
+  const peerOnA = peerOnAHandle.agent
+  await ctx.mbotRuntime.attach(peerOnB, { botId: botB.botId })
+  await ctx.mbotRuntime.attach(peerOnA, { botId: botA.botId })
+
+  // Place a secret in Bot A's .env so we verify sender-boundary redaction.
+  const secretA = 'non-sk-bot-a-peer-leak-guard-991122'
+  await writeFile(join(wsA, '.env'), `BOT_A_TOKEN=${secretA}\n`)
+
+  const bridge = ctx.mbotRuntime.peerBridge({ maxRequests: 10, windowMs: 60_000, maxHops: 2 })
+
+  // Unauthorized Bot C and self-messaging are rejected.
+  await assert.rejects(
+    bridge.send({ fromBotId: botC.botId, toBotId: botB.botId, requestId: 'unauth-c', text: 'hi' }),
+    error => error.code === 'MBOT_PEER_UNAUTHORIZED',
+  )
+  await assert.rejects(
+    bridge.send({ fromBotId: botA.botId, toBotId: botA.botId, requestId: 'self-a', text: 'loop' }),
+    error => error.code === 'MBOT_PEER_SELF_MESSAGE',
+  )
+  // Spoofed fromBotId mismatched with attested fromAgent is rejected.
+  await assert.rejects(
+    bridge.send({ fromAgent: mainA, fromBotId: botB.botId, toBotId: botA.botId, requestId: 'spoof-agent', text: 'hi' }),
+    error => error.code === 'MBOT_PEER_UNAUTHORIZED',
+  )
+
+  // Hold active turns on BOTH Bot A and Bot B main Sessions simultaneously!
+  mainA.followup(message('hold turn A'))
+  mainB.followup(message('hold turn B'))
+  await Promise.all([enteredA.promise, enteredB.promise])
+
+  // Bidirectional concurrent peer sends MUST succeed immediately without deadlock!
+  const [sentAB, sentBA] = await Promise.all([
+    bridge.send({ fromAgent: mainA, toBotId: botB.botId, requestId: 'peer-ab-1', text: `hello B token=${secretA}`, maxHops: 1 }),
+    bridge.send({ fromAgent: mainB, toBotId: botA.botId, requestId: 'peer-ba-1', text: 'hello A from B' }),
+  ])
+  assert.equal(sentAB.delivery.confirmation, 'confirmed')
+  assert.equal(sentBA.delivery.confirmation, 'confirmed')
+  assert.equal(sentAB.envelope.text, 'hello B token=[REDACTED]')
+
+  // Target peer domain receives framed untrusted envelope and stays reserved (receipt = queued).
+  assert.equal(peerOnB.inbox.nextTurn.length, 1)
+  const rawBodyOnB = peerOnB.inbox.nextTurn[0].content[0].text
+  assert.ok(!rawBodyOnB.includes(secretA))
+  const envelopeJson = rawBodyOnB.slice(rawBodyOnB.indexOf('<mbot-peer-envelope'))
+  const parsed = parsePeerEnvelopeText(envelopeJson)
+  assert.equal(parsed.fromBotId, botA.botId)
+  assert.equal(parsed.toBotId, botB.botId)
+  const receipt = await bridge.receipt({ fromBotId: botA.botId, toBotId: botB.botId, requestId: 'peer-ab-1' })
+  assert.equal(receipt.result.status, 'queued')
+  assert.equal((await ctx.mbotRuntime.status(peerOnB)).state, 'reserved')
+
+  // Hop progression enforces maxHops.
+  const hop1 = await bridge.send({
+    fromAgent: mainB,
+    toBotId: botA.botId,
+    requestId: 'peer-ba-reply-1',
+    text: 'reply to A',
+    kind: 'reply',
+    parentEnvelope: sentAB.envelope,
+  })
+  assert.equal(hop1.envelope.hop, 1)
+  assert.equal(hop1.envelope.causationId, 'peer-ab-1')
+  await assert.rejects(
+    bridge.send({
+      fromAgent: mainA,
+      toBotId: botB.botId,
+      requestId: 'peer-ab-hop-2',
+      text: 'should exceed maxHops=1',
+      parentEnvelope: hop1.envelope,
+    }),
+    error => error.code === 'MBOT_PEER_HOP_LIMIT',
+  )
+
+  releaseBoth.resolve()
+  await Promise.all([settle(ctx, mainA), settle(ctx, mainB)])
+  // Verify botC exists cleanly and was never granted access.
+  assert.ok(botC.botId)
+})
+
 test('sleep cohort invalid persistent evidence keeps the Runtime attachment gate closed', { timeout: 30000 }, async t => {
   const { ctx, ws, bot, agent, owner, requests } = await app(t, () => response('must remain asleep'), { main: true, persistence: true })
   await ctx.mbotRuntime.sleep(bot.botId, { skipDream: true })
