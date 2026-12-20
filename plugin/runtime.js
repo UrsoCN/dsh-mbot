@@ -1,5 +1,5 @@
 import { repositoryRequest, runRepositoryControl } from '../core/maintenance/control.js'
-import { acquireRecoveryWorkerWriter } from './dsh-adapter/sessions.js'
+import { acquireRecoveryWorkerWriter, readColdSessionHeader, resolveNativeAgent } from './dsh-adapter/sessions.js'
 import { readAgentInboxCounts, restoreAgentClaims, maintainedHostPrimitives, pauseNativeAgents } from './dsh-adapter/agents.js'
 import z from '@deepseek-ai/schemastery'
 import { registerBotctl } from './tools.js'
@@ -368,6 +368,44 @@ export class MBotRuntime extends Service {
 
   /** Owner maintenance only; does not activate an additional conversation. */
   async dream(agent, options = {}) { return runDomainDream(this, agent, options) }
+
+  /** Read-only list of registered domains for a Bot (owner commands). */
+  domainList(botId) {
+    const bot = this.ctx.mbot.bot({ botId })
+    if (!bot) throw new Error('No Bot selected. Use /mbot list.')
+    const registry = this.ctx.mbot.registry()
+    const domains = (registry.conversations ?? [])
+      .filter(item => item.botId === bot.botId)
+      .map(item => ({
+        conversationId: item.conversationId,
+        sessionId: item.sessionId,
+        state: item.state,
+        live: Boolean(this.ctx.agents.get(item.sessionId)),
+        visibility: item.source.visibility,
+        platform: item.source.platform,
+        spaceId: item.source.spaceId,
+      }))
+    return { bot: { botId: bot.botId, name: bot.name, workspacePath: bot.workspacePath }, domains }
+  }
+
+  /** Owner maintenance entry for an already-materialized domain (never creates a Session or lifts reserved). */
+  async domainMaintain(action, target, options = {}) {
+    if (!['dream', 'compact'].includes(action)) throw new Error(`Unsupported domain maintenance action: ${action}`)
+    const registry = this.ctx.mbot.registry()
+    const conv = (registry.conversations ?? []).find(item => item.conversationId === target || item.sessionId === target)
+    if (!conv) throw new Error(`Unknown domain conversation: ${target}`)
+    const bot = this.ctx.mbot.bot({ botId: conv.botId })
+    if (!bot) throw new Error(`Domain conversation belongs to an inactive or missing Bot: ${conv.botId}`)
+    let agent = this.ctx.agents.get(conv.sessionId)
+    if (!agent) {
+      if (this.ctx.get('sessionPersistence')) await readColdSessionHeader(this.ctx, conv.sessionId)
+      if (!this.ctx.get('sessionController')) throw new Error('DSH Session Controller is unavailable')
+      agent = await resolveNativeAgent(this.ctx, conv.sessionId)
+    }
+    await this.attach(agent, { botId: bot.botId })
+    const result = action === 'dream' ? await this.dream(agent, options) : await this.compact(agent, options)
+    return { conversationId: conv.conversationId, workspacePath: bot.workspacePath, result }
+  }
 
   /** Staged sleep: barrier -> cutoff -> Dreaming -> optional compact -> durable sleeping state. */
   async sleep(botId, options = {}) {

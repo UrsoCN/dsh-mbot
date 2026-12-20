@@ -22,23 +22,48 @@ function git(ws, args, options = {}) {
   }).trim()
 }
 
+async function verifyParentSleep(workspace, parentSleep, kind, { requirePhase = false } = {}) {
+  if (!parentSleep || typeof parentSleep !== 'object' || typeof parentSleep.maintenanceId !== 'string' || !parentSleep.maintenanceId) {
+    throw new Error('Invalid parent sleep maintenance identity')
+  }
+  const parent = await readMaintenanceJournal(workspace)
+  if (!parent || parent.record.kind !== 'sleep' || parent.record.maintenanceId !== parentSleep.maintenanceId) {
+    throw new Error('Nested domain maintenance requires a matching active sleep journal')
+  }
+  const expectedPhase = kind === 'domain-dream' ? 'domain-dreaming' : 'checkpointing'
+  if (requirePhase && parent.record.phase !== expectedPhase) {
+    throw new Error(`Nested ${kind} requires sleep phase ${expectedPhase}`)
+  }
+}
+
 export class DomainMaintenanceTransaction {
-  constructor(workspace, limits, kind) { this.workspace = workspace; this.limits = limits; this.kind = kind; this.prefix = kind.slice(7) }
+  constructor(workspace, limits, kind) { this.workspace = workspace; this.limits = limits; this.kind = kind; this.prefix = kind.slice(7); this.journalSlot = 'primary' }
 
   async save(phase, additions = {}) {
     const state = { ...this.state, ...additions, phase }, hash = contextHash(state)
     const path = join(this.directory, `${hash}.json`)
     await atomicWriteSync(path, JSON.stringify(state) + '\n')
-    await (this.historicalRecovery ? writeHistoricalMaintenanceRecovery : writeMaintenanceJournal)(this.workspace, { ...(this.historicalRecovery ? { schemaVersion: 2 } : {}), kind: this.kind, phase,
+    const write = this.historicalRecovery ? writeHistoricalMaintenanceRecovery : writeMaintenanceJournal
+    await write(this.workspace, { ...(this.historicalRecovery ? { schemaVersion: 2 } : {}), kind: this.kind, phase,
       maintenanceId: state.maintenanceId, botId: state.scope.botId, sessionId: state.scope.sessionId,
       directory: this.directory, stateHash: hash, host: state.host,
-      ...(this.kind === 'domain-compact' ? { baselineSeq: state.capture.cut.throughSeq } : {}) })
+      ...(this.kind === 'domain-compact' ? { baselineSeq: state.capture.cut.throughSeq } : {}) },
+      process.env, this.historicalRecovery ? undefined : { slot: this.journalSlot })
     this.state = state
   }
 
-  async begin({ scope, role, log, model, host, maintenanceId: id }) {
+  async begin({ scope, role, log, model, host, maintenanceId: id, parentSleep }) {
     if (!new RegExp(`^${this.prefix}-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$`, 'u').test(id ?? '')) throw new Error('Invalid maintenance identity')
-    if (await readMaintenanceJournal(this.workspace)) throw new Error('Existing maintenance requires recovery')
+    if (parentSleep) {
+      await verifyParentSleep(this.workspace, parentSleep, this.kind, { requirePhase: true })
+      if (await readMaintenanceJournal(this.workspace, process.env, { slot: 'child' })) throw new Error('Existing child maintenance requires recovery')
+      this.journalSlot = 'child'
+      this.parentSleep = parentSleep
+    } else {
+      if (await readMaintenanceJournal(this.workspace)) throw new Error('Existing maintenance requires recovery')
+      if (await readMaintenanceJournal(this.workspace, process.env, { slot: 'child' })) throw new Error('Existing child maintenance requires recovery')
+      this.journalSlot = 'primary'
+    }
     if (host.pid !== process.ppid || host.start !== await processStart(host.pid) || host.bootId !== await currentBootId()) throw new Error('Maintenance Host birth identity changed')
     const loc = await maintenanceLocation(this.workspace)
     if (await realpath(resolveStateRoot()) !== resolveStateRoot()) throw new Error('Maintenance state root cannot traverse a symlink')
@@ -109,7 +134,7 @@ export class DomainMaintenanceTransaction {
       state.phase === 'committed' ? state.commit : state.original.head)
     await this.save('settled', { settledFrom: state.phase })
     await rm(join(this.workspace, maintenanceMarker)); await syncDir(join(this.workspace, '.mbot/runs'))
-    await clearMaintenanceJournal(this.workspace)
+    await clearMaintenanceJournal(this.workspace, process.env, { slot: this.journalSlot })
     return { kind: 'settled' }
   }
 
@@ -125,9 +150,16 @@ export class DomainMaintenanceTransaction {
     return { kind: 'aborted', maintenanceId: state.maintenanceId }
   }
 
-  async recover({ scope, role, log, captured = false, host }) {
+  async recover({ scope, role, log, captured = false, host, parentSleep }) {
     if (host.pid !== process.ppid || host.start !== await processStart(host.pid) || host.bootId !== await currentBootId()) throw new Error('Recovery Host birth identity changed')
-    const journal = await readMaintenanceJournal(this.workspace), record = journal?.record
+    if (parentSleep) {
+      await verifyParentSleep(this.workspace, parentSleep, this.kind)
+      this.journalSlot = 'child'
+      this.parentSleep = parentSleep
+    } else {
+      this.journalSlot = 'primary'
+    }
+    const journal = await readMaintenanceJournal(this.workspace, process.env, { slot: this.journalSlot }), record = journal?.record
     if (!record || (!hasCurrentContract(record) && record.schemaVersion !== 2) || record.kind !== this.kind) throw new Error('No supported domain maintenance journal')
     if (await isMaintenanceOwnerLive(record)) throw new Error('Original maintenance writer is still alive')
     if (await isMaintenanceOwnerLive({ ownerPid: record.host?.pid, ownerStart: record.host?.start, bootId: record.host?.bootId })

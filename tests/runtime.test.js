@@ -6367,8 +6367,9 @@ test('sleep cohort freezes private and domain cutoffs, preserves late Inbox and 
   assert.equal(ctx.agents.get(absent.sessionId), undefined)
   assert.equal((await ctx.mbotRuntime.status(agent)).state, 'reserved')
   assert.equal(await readMaintenanceJournal(ws), null)
-  // The same checksum cannot authorize another registration/role.
-  await assert.rejects(ctx.mbotRuntime.sleep(bot.botId), /staged sleep workflow/u)
+  // Staged multi-domain sleep now runs instead of rejecting upfront; without a real API key,
+  // private Dreaming fails cleanly and clears the primary journal.
+  await assert.rejects(ctx.mbotRuntime.sleep(bot.botId), /Sleep Dreaming failed/u)
   assert.equal(await readMaintenanceJournal(ws), null)
   const registry = ctx.mbot.registry.bind(ctx.mbot)
   await ctx.mbotRuntime.sleep(bot.botId, { skipDream: true })
@@ -6427,6 +6428,158 @@ test('sleep cohort cold wake resolves all original Sessions after real Host SIGK
   assert.deepEqual(second.pendingIds, [first.pendingId])
   assert.deepEqual(second.states.map(state => state.state), ['idle', 'reserved'])
   assert.equal(await readMaintenanceJournal(f.ws), null)
+})
+
+test('staged multi-domain sleep runs private dream, domain dream, and domain compact then wakes cleanly', { timeout: 60000 }, async t => {
+  let normal = 0
+  const f = await domainNativeFixture(t, request => {
+    if (request.purpose === 'mbot-domain-dream') return response(dreamProposal(request))
+    if (request.purpose === summaryPurpose) {
+      const { sources } = JSON.parse(request.messages[1].content[0].text)
+      const source = sources.find(item => item.sender || item.senders?.length)
+      return response(JSON.stringify({ items: [{ text: 'Alice saved domain note.', sourceEventSeqs: source.sourceEventSeqs }] }))
+    }
+    normal++
+    if (normal === 1) return response('', { name: 'botctl', args: { action: 'remember', text: 'Domain candidate for staged sleep' } })
+    return response('Domain model claim. '.repeat(800))
+  }, { compaction: true, domainCompaction: true })
+  const { ctx, ws, bot, agent } = f
+  await f.mailbox().send({ requestId: 'sleep-cand-1', text: 'remember for sleep. '.repeat(600) }); await settle(ctx, agent)
+  await f.mailbox().send({ requestId: 'sleep-cand-2', text: 'second turn for compact. '.repeat(600) }); await settle(ctx, agent)
+  await f.mailbox().send({ requestId: 'sleep-cand-3', text: 'third turn for compact. '.repeat(600) }); await settle(ctx, agent)
+  // Keep domain registration reserved even for staged sleep maintenance.
+  ctx.mbotRuntime.states.get(agent).conversation = Object.freeze({ ...ctx.mbotRuntime.states.get(agent).conversation, state: 'reserved' })
+  const absent = await ctx.mbot.reserveConversation(bot.botId, conversationAccess('absent-in-staged-sleep'))
+
+  const origExecute = ctx.mbot.execute.bind(ctx.mbot)
+  let privateDreamCalls = 0
+  ctx.mbot.execute = async (program, argv, options) => {
+    if (program === 'mbot' && argv[0] === 'dream') {
+      privateDreamCalls++
+      await mkdir(join(ws, 'dream-reports'), { recursive: true })
+      await writeFile(join(ws, 'dream-reports/staged-sleep-private.md'), '# Private dream\n')
+      git(ws, 'add', 'dream-reports/staged-sleep-private.md')
+      git(ws, 'commit', '-m', 'dream: staged private dream')
+      return { exitCode: 0, stdout: 'dream ok\n', stderr: '', truncated: false }
+    }
+    return origExecute(program, argv, options)
+  }
+
+  const slept = await ctx.mbotRuntime.sleep(bot.botId, { compact: true })
+  assert.equal(privateDreamCalls, 1)
+  assert.equal(slept.kind, 'slept')
+  assert.equal(slept.dreamSkipped, false)
+  assert.ok(slept.dreamCommit)
+  assert.equal(slept.domainDreamResults.length, 1)
+  assert.equal(slept.domainDreamResults[0].outcome, 'committed')
+  assert.ok(slept.domainDreamResults[0].commit)
+  assert.equal(slept.domainCompactResults.length, 1)
+  assert.equal(slept.domainCompactResults[0].compacted, true)
+  assert.equal(slept.compacted, true)
+  assert.equal(await readMaintenanceJournal(ws, process.env, { slot: 'child' }), null)
+  assert.equal(ctx.agents.get(absent.sessionId), undefined)
+
+  const late = message('arrived during staged sleep')
+  agent.inbox.splice('next-turn', 0, 0, [late]); await ctx.sessions.flush(agent.session)
+  const woken = await ctx.mbotRuntime.wake(bot.botId)
+  assert.equal(woken.wasSleeping, true)
+  assert.equal(woken.queued.nextTurn, 1)
+  assert.deepEqual(agent.inbox.nextTurn, [late])
+  assert.equal((await ctx.mbotRuntime.status(agent)).state, 'reserved')
+  assert.equal(await readMaintenanceJournal(ws), null)
+})
+
+test('staged multi-domain sleep recovers interrupted child domain-dream without rerunning committed dream', { timeout: 60000 }, async t => {
+  const f = await domainDreamFixture(t), { ctx, ws, bot, agent } = f
+  const { writeMaintenanceJournal: writeMaint } = await import('../core/maintenance/journal.js')
+  const { captureSleepCohort, resolveSleepCohort } = await import('../plugin/sleep-cohort.js')
+  const { contextGit, readKnowledge } = await import('../plugin/context-audit.js')
+  const currentBot = ctx.mbot.bot({ botId: bot.botId })
+  const cutoff = await captureSleepCohort(ctx.mbotRuntime, await resolveSleepCohort(ctx.mbotRuntime, currentBot))
+  const cutoffHead = cutoff.head
+  const knowledge = readKnowledge(ws, cutoffHead, currentBot.defaultRole)
+  await mkdir(join(ws, 'dream-reports'), { recursive: true })
+  await writeFile(join(ws, 'dream-reports/already-private.md'), '# Already committed\n')
+  git(ws, 'add', 'dream-reports/already-private.md')
+  git(ws, 'commit', '-m', 'dream: already committed private')
+  const dreamCommit = contextGit(ws, 'rev-parse', 'HEAD').toString().trim()
+  const sleepId = 'sleep-child-recover-1'
+  await writeMaint(ws, {
+    kind: 'sleep',
+    phase: 'domain-dreaming',
+    maintenanceId: sleepId,
+    botId: currentBot.botId,
+    sessionId: currentBot.mainSessionId,
+    cutoffHead,
+    beforeKnowledgeVersion: knowledge.version,
+    knowledgeVersion: knowledge.version,
+    sessionCutoffs: {},
+    cohort: cutoff,
+    dreamSkipped: false,
+    dreamCommit,
+    domainDreamResults: [],
+    domainCompactResults: [],
+    compacted: false,
+  })
+  // Trigger a real child domain-dream transaction that crashes after saving prepared state.
+  let crashed = false
+  const childId = 'dream-00000000-0000-4000-8000-0000000000c1'
+  const { maintenanceConnection } = await import('../plugin/domain-maintenance.js')
+  const { processStart, currentBootId } = await import('../plugin/recovery.js')
+  const { runtimeCells } = await import('../plugin/runtime-cells.js')
+  const host = { pid: process.pid, start: await processStart(), bootId: await currentBootId() }
+  const transport = await maintenanceConnection(ctx.mbotRuntime, ws, 'begin')
+  try {
+    const res = await transport.request({
+      kind: 'begin',
+      scope: f.scope,
+      role: currentBot.defaultRole,
+      log: await ctx.sessionQuery.readSession(agent.id),
+      model: { provider: 'mock', model: 'mock', maxTokens: 4096 },
+      host,
+      maintenanceId: childId,
+      parentSleep: { maintenanceId: sleepId, phase: 'domain-dreaming' },
+    })
+    assert.equal(res.kind, 'prepared')
+    crashed = true
+  } finally {
+    await transport.close()
+  }
+  runtimeCells.get(agent).domainDreamProof = { maintenanceId: childId, host, drained: true }
+  assert.equal(crashed, true)
+  assert.ok(await readMaintenanceJournal(ws, process.env, { slot: 'child' }))
+  assert.equal((await readMaintenanceJournal(ws)).record.phase, 'domain-dreaming')
+  const recovered = await recoverNativeTurn(ctx, { botId: bot.botId })
+  assert.equal(recovered.sleepRecovered, true)
+  assert.equal(recovered.dreamAlreadyCommitted, true)
+  assert.equal(recovered.childMaintenanceRecovered.domainDreamRecovered, true)
+  assert.equal(await readMaintenanceJournal(ws, process.env, { slot: 'child' }), null)
+  assert.equal(await readMaintenanceJournal(ws), null)
+})
+
+test('/mbot domain list, dream, and compact enforce owner-only access and materialized sessions', { timeout: 60000 }, async t => {
+  const f = await domainCompactFixture(t), { ctx, bot, agent } = f
+  const commands = await import('../plugin/commands.js')
+  await ctx.plugin(Commands)
+  await ctx.plugin(commands)
+  const mainAgent = ctx.agents.get(ctx.mbot.bot({ botId: bot.botId }).mainSessionId)
+  const absent = await ctx.mbot.reserveConversation(bot.botId, conversationAccess('cmd-absent'))
+
+  const listed = await ctx.commands.execute(mainAgent, `/mbot domain list ${bot.botId}`, [], new AbortController().signal)
+  assert.equal(listed.result.kind, 'success', listed.result.text)
+  assert.match(listed.result.text, new RegExp(f.scope.conversationId, 'u'))
+  assert.match(listed.result.text, /reserved, live/u)
+
+  const deniedFromDomain = await ctx.commands.execute(agent, `/mbot domain list ${bot.botId}`, [], new AbortController().signal)
+  assert.equal(deniedFromDomain.result.kind, 'error')
+  assert.match(deniedFromDomain.result.text, /owner management commands/u)
+
+  const absentCompact = await ctx.commands.execute(mainAgent, `/mbot domain compact ${absent.conversationId}`, [], new AbortController().signal)
+  assert.equal(absentCompact.result.kind, 'error')
+
+  const compacted = await ctx.commands.execute(mainAgent, `/mbot domain compact ${f.scope.conversationId}`, [], new AbortController().signal)
+  assert.equal(compacted.result.kind, 'success', compacted.result.text)
+  assert.match(compacted.result.text, /Domain compacted/u)
 })
 
 test('sleep cohort invalid persistent evidence keeps the Runtime attachment gate closed', { timeout: 30000 }, async t => {

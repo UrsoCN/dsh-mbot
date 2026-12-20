@@ -23,6 +23,8 @@ import { readJournal } from './recovery-proof.js'
 import { readKnowledge } from './context-audit.js'
 import { restoreContext } from './context-checkpoint.js'
 import { runManualCompaction } from './compaction.js'
+import { runDomainDream, recoverDomainDream } from './domain-dream.js'
+import { runDomainCompact, recoverDomainCompact } from './domain-compact.js'
 import { runtimeCells as cells } from './runtime-cells.js'
 import { resolveSleepCohort, captureSleepCohort } from './sleep-cohort.js'
 
@@ -58,6 +60,10 @@ export async function sleepBot(runtime, botId, options = {}) {
   const signal = options.signal ?? new AbortController().signal
   signal.throwIfAborted()
   const existing = await readMaintenanceJournal(bot.workspacePath)
+  const existingChild = await readMaintenanceJournal(bot.workspacePath, process.env, { slot: 'child' })
+  if (existingChild) {
+    throw new Error(`Bot has an unfinished child ${existingChild.record.kind} maintenance journal (${existingChild.record.phase}); run /mbot recover first`)
+  }
   if (existing) {
     if (existing.record.kind === 'sleep' && existing.record.phase === 'sleeping') {
       const sleepingCohort = await resolveSleepCohort(runtime, bot, existing.record.cohort)
@@ -73,14 +79,14 @@ export async function sleepBot(runtime, botId, options = {}) {
         dreamSkipped: existing.record.dreamSkipped === true,
         compacted: existing.record.compacted === true,
         knowledgeVersion: existing.record.knowledgeVersion,
+        ...(existing.record.domainDreamResults ? { domainDreamResults: existing.record.domainDreamResults } : {}),
+        ...(existing.record.domainCompactResults ? { domainCompactResults: existing.record.domainCompactResults } : {}),
       }
     }
     throw new Error(`Bot has an unfinished ${existing.record.kind} maintenance journal (${existing.record.phase}); run /mbot recover first`)
   }
   const cohort = await resolveSleepCohort(runtime, bot)
-  if (cohort.entries.some(entry => entry.kind === 'domain' && !entry.absent) && (options.skipDream !== true || options.compact === true)) {
-    throw new Error('Multi-conversation Dreaming and compaction need the staged sleep workflow; use skipDream without compact until it is available')
-  }
+  const materializedDomains = cohort.entries.filter(entry => entry.kind === 'domain' && !entry.absent)
   const barrier = await runtime.coordinator.acquireBarrier(bot.botId, 'sleep', { signal })
   let releaseActive
   try {
@@ -130,14 +136,18 @@ export async function sleepBot(runtime, botId, options = {}) {
         cohort: cutoff,
         dreamSkipped: skipDream,
         dreamCommit: null,
+        domainDreamResults: [],
+        domainCompactResults: [],
         compacted: false,
       })
     })
 
-    // Stage 1: Dreaming runs under mbot dream's own Bot lock (no active turn can enter because barrier is held).
+    // Stage 1a: Private Dreaming runs under mbot dream's own Bot lock (no active turn can enter because barrier is held).
     let dreamCommit = null
     let dreamSucceeded = true
     let dreamOutput = ''
+    const domainDreamResults = []
+    const domainCompactResults = []
     if (!skipDream) {
       const owned = await readMaintenanceJournal(bot.workspacePath)
       if (!owned || owned.record.kind !== 'sleep' || owned.record.phase !== 'dreaming'
@@ -163,6 +173,70 @@ export async function sleepBot(runtime, botId, options = {}) {
       }
     }
 
+    // Stage 1b: Per-domain Dreaming for each materialized domain using the child maintenance slot.
+    if (!skipDream && materializedDomains.length) {
+      const stage1bHead = gitHead(bot.workspacePath)
+      const stage1bKnowledge = readKnowledge(bot.workspacePath, stage1bHead, bot.defaultRole)
+      await writeMaintenanceJournal(bot.workspacePath, {
+        kind: 'sleep',
+        phase: 'domain-dreaming',
+        maintenanceId,
+        botId: bot.botId,
+        sessionId,
+        cutoffHead,
+        beforeKnowledgeVersion: beforeKnowledge.version,
+        knowledgeVersion: stage1bKnowledge.version,
+        sessionCutoffs,
+        cohort: cutoff,
+        dreamSkipped: skipDream,
+        dreamCommit,
+        domainDreamResults,
+        domainCompactResults,
+        compacted: false,
+      })
+      try {
+        for (const entry of materializedDomains) {
+          signal.throwIfAborted()
+          const res = await runDomainDream(runtime, entry.agent, {
+            signal,
+            holdBarrier: false,
+            parentSleep: { maintenanceId, phase: 'domain-dreaming' },
+          })
+          domainDreamResults.push({
+            sessionId: entry.sessionId,
+            conversationId: entry.scope.conversationId,
+            outcome: res.kind === 'committed' ? 'committed' : 'noop',
+            commit: res.commit ?? null,
+            maintenanceId: res.maintenanceId ?? null,
+          })
+          const curHead = gitHead(bot.workspacePath)
+          const curKnowledge = readKnowledge(bot.workspacePath, curHead, bot.defaultRole)
+          await writeMaintenanceJournal(bot.workspacePath, {
+            kind: 'sleep',
+            phase: 'domain-dreaming',
+            maintenanceId,
+            botId: bot.botId,
+            sessionId,
+            cutoffHead,
+            beforeKnowledgeVersion: beforeKnowledge.version,
+            knowledgeVersion: curKnowledge.version,
+            sessionCutoffs,
+            cohort: cutoff,
+            dreamSkipped: skipDream,
+            dreamCommit,
+            domainDreamResults,
+            domainCompactResults,
+            compacted: false,
+          })
+        }
+      } catch (error) {
+        const hasChild = await readMaintenanceJournal(bot.workspacePath, process.env, { slot: 'child' }).catch(() => true)
+        const hasCommit = Boolean(dreamCommit) || domainDreamResults.some(item => item.commit)
+        if (!hasChild && !hasCommit) await clearMaintenanceJournal(bot.workspacePath)
+        throw error
+      }
+    }
+
     const postDreamHead = gitHead(bot.workspacePath)
     const afterKnowledge = readKnowledge(bot.workspacePath, postDreamHead, bot.defaultRole)
     await writeMaintenanceJournal(bot.workspacePath, {
@@ -178,10 +252,12 @@ export async function sleepBot(runtime, botId, options = {}) {
       cohort: cutoff,
       dreamSkipped: skipDream,
       dreamCommit,
+      domainDreamResults,
+      domainCompactResults,
       compacted: false,
     })
 
-    // Stage 2: Optional compact & context checkpoint verification for active main Session.
+    // Stage 2: Optional compact & context checkpoint verification for active main Session and materialized domains.
     let compacted = false
     if (mainState && options.compact === true && mainState.agent.ctx.get('compaction')) {
       const cell = cells.get(mainState.agent)
@@ -206,11 +282,51 @@ export async function sleepBot(runtime, botId, options = {}) {
         compacted = compactRes !== null
       }
     }
+    if (options.compact === true && materializedDomains.length) {
+      for (const entry of materializedDomains) {
+        signal.throwIfAborted()
+        const res = await runDomainCompact(runtime, entry.agent, {
+          signal,
+          holdBarrier: false,
+          parentSleep: { maintenanceId, phase: 'checkpointing' },
+        })
+        domainCompactResults.push({
+          sessionId: entry.sessionId,
+          conversationId: entry.scope.conversationId,
+          compacted: Boolean(res.compacted),
+          commit: res.commit ?? null,
+          compactionId: res.compactionId ?? null,
+          maintenanceId: res.maintenanceId ?? null,
+        })
+        const curHead = gitHead(bot.workspacePath)
+        const curKnowledge = readKnowledge(bot.workspacePath, curHead, bot.defaultRole)
+        await writeMaintenanceJournal(bot.workspacePath, {
+          kind: 'sleep',
+          phase: 'checkpointing',
+          maintenanceId,
+          botId: bot.botId,
+          sessionId,
+          cutoffHead,
+          beforeKnowledgeVersion: beforeKnowledge.version,
+          knowledgeVersion: curKnowledge.version,
+          sessionCutoffs,
+          cohort: cutoff,
+          dreamSkipped: skipDream,
+          dreamCommit,
+          domainDreamResults,
+          domainCompactResults,
+          compacted: compacted || domainCompactResults.some(item => item.compacted),
+        })
+      }
+      compacted = compacted || domainCompactResults.some(item => item.compacted)
+    }
 
     for (const entry of cohort.entries) if (entry.state) await restoreContext(entry.state)
 
     // Stage 3: Publish durable sleeping state. The Bot stays blocked from business turns
     // until explicit wake(); native Inbox continues accepting new messages.
+    const finalHead = gitHead(bot.workspacePath)
+    const finalKnowledge = readKnowledge(bot.workspacePath, finalHead, bot.defaultRole)
     await writeMaintenanceJournal(bot.workspacePath, {
       kind: 'sleep',
       phase: 'sleeping',
@@ -219,11 +335,13 @@ export async function sleepBot(runtime, botId, options = {}) {
       sessionId,
       cutoffHead,
       beforeKnowledgeVersion: beforeKnowledge.version,
-      knowledgeVersion: afterKnowledge.version,
+      knowledgeVersion: finalKnowledge.version,
       sessionCutoffs,
       cohort: cutoff,
       dreamSkipped: skipDream,
       dreamCommit,
+      domainDreamResults,
+      domainCompactResults,
       compacted,
     })
     runtime.coordinator.setSleeping(bot.botId, {
@@ -231,7 +349,7 @@ export async function sleepBot(runtime, botId, options = {}) {
       sessionId,
       cutoffHead,
       dreamCommit,
-      knowledgeVersion: afterKnowledge.version,
+      knowledgeVersion: finalKnowledge.version,
       compacted,
     })
 
@@ -245,7 +363,9 @@ export async function sleepBot(runtime, botId, options = {}) {
       dreamCommit,
       dreamSkipped: skipDream,
       compacted,
-      knowledgeVersion: afterKnowledge.version,
+      knowledgeVersion: finalKnowledge.version,
+      domainDreamResults,
+      domainCompactResults,
     }
   } finally {
     try { barrier.release() } finally { releaseActive?.() }
@@ -264,6 +384,10 @@ export async function wakeBot(runtime, botId, options = {}) {
   const signal = options.signal ?? new AbortController().signal
   signal.throwIfAborted()
   const existing = await readMaintenanceJournal(bot.workspacePath)
+  const existingChild = await readMaintenanceJournal(bot.workspacePath, process.env, { slot: 'child' })
+  if (existingChild) {
+    throw new Error(`Bot has an unfinished child ${existingChild.record.kind} maintenance journal (${existingChild.record.phase}); run /mbot recover first`)
+  }
   if (existing && (existing.record.kind !== 'sleep' || existing.record.phase !== 'sleeping')) {
     throw new Error(`Bot has an unfinished ${existing.record.kind} maintenance journal (${existing.record.phase}); run /mbot recover first`)
   }
@@ -335,6 +459,18 @@ export async function recoverSleepMaintenance(runtime, bot, options = {}) {
   const cohort = record.cohort ? await resolveSleepCohort(runtime, bot, record.cohort) : null
   const barrier = await runtime.coordinator.acquireBarrier(bot.botId, 'sleep-recover', options)
   try {
+    const child = await readMaintenanceJournal(bot.workspacePath, process.env, { slot: 'child' })
+    let childRecovered = null
+    if (child) {
+      const parentSleep = { maintenanceId: record.maintenanceId, phase: record.phase }
+      if (child.record.kind === 'domain-dream') {
+        childRecovered = await recoverDomainDream(runtime, bot, { ...options, holdBarrier: false, parentSleep })
+      } else if (child.record.kind === 'domain-compact') {
+        childRecovered = await recoverDomainCompact(runtime, bot, { ...options, holdBarrier: false, parentSleep })
+      } else {
+        throw new Error(`Unsupported child maintenance journal kind: ${child.record.kind}`)
+      }
+    }
     return await withBotLock(runtime, bot.workspacePath, options.signal, async () => {
       if (!isDeepStrictEqual((await readMaintenanceJournal(bot.workspacePath))?.record, record)) throw new Error('Sleep journal changed during recovery')
       await assertRecoverableSleepOwner(runtime, bot, record, { checkCoordinator: false })
@@ -342,6 +478,12 @@ export async function recoverSleepMaintenance(runtime, bot, options = {}) {
       const currentHead = gitHead(bot.workspacePath)
       const dreamAlreadyCommitted = record.dreamSkipped !== true && Boolean(record.dreamCommit && gitHash.test(record.dreamCommit)
         && gitIsAncestor(bot.workspacePath, record.dreamCommit, currentHead))
+      const domainDreamCommits = (record.domainDreamResults ?? [])
+        .filter(item => item.commit && gitHash.test(item.commit) && gitIsAncestor(bot.workspacePath, item.commit, currentHead))
+        .map(item => ({ sessionId: item.sessionId, conversationId: item.conversationId, commit: item.commit }))
+      const domainCompactCommits = (record.domainCompactResults ?? [])
+        .filter(item => item.commit && gitHash.test(item.commit) && gitIsAncestor(bot.workspacePath, item.commit, currentHead))
+        .map(item => ({ sessionId: item.sessionId, conversationId: item.conversationId, commit: item.commit }))
       let agent = record.sessionId ? runtime.ctx.agents.get(record.sessionId) : undefined
       if (!agent && record.sessionId && runtime.ctx.get('sessionController')) {
         agent = await resolveNativeAgent(runtime.ctx, record.sessionId)
@@ -360,6 +502,9 @@ export async function recoverSleepMaintenance(runtime, bot, options = {}) {
         sleepRecovered: true,
         maintenanceId: record.maintenanceId,
         dreamAlreadyCommitted,
+        ...(domainDreamCommits.length ? { domainDreamCommits } : {}),
+        ...(domainCompactCommits.length ? { domainCompactCommits } : {}),
+        ...(childRecovered ? { childMaintenanceRecovered: childRecovered } : {}),
         head: currentHead,
       }
     })

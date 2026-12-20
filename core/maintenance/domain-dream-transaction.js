@@ -33,6 +33,7 @@ export class DomainDreamTransaction extends DomainMaintenanceTransaction {
     const previous = await restoreDreamCheckpoint(this.workspace, scope, role, log, head, this.authority)
     const capture = await captureDomainDream(this.workspace, { scope, role, log, head, after: previous?.cursor ?? null, limits }, this.authority)
     if (!capture.input.sources.length) return { kind: 'empty', more: false, cursor: previous?.cursor ?? null }
+    if (!model) throw new Error('Domain Dreaming requires an explicit current model selection')
     return { previous, capture, request: domainDreamRequest(capture, model) }
   }
 

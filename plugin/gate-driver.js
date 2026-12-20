@@ -161,7 +161,8 @@ export function installGates(agent, cell) {
     const state = cell.state
     if (options.purpose === 'mbot-domain-dream') {
       if (!state?.domainScope || state.runtime.closed || state.closing || !cell.activeDomainDream
-        || !cell.domainDreamRequests?.has(options) || state.runtime.coordinator.maintenanceState(state.botId) !== 'domain-dream') {
+        || !cell.domainDreamRequests?.has(options)
+        || !['domain-dream', 'sleep'].includes(state.runtime.coordinator.maintenanceState(state.botId))) {
         throw new Error('Domain Dreaming request has no active maintenance owner')
       }
       return next()
@@ -172,7 +173,7 @@ export function installGates(agent, cell) {
         const owned = domainMaintenanceOwner(state.runtime, agent)
         if (cell.activeMaintenanceCompaction.schemaVersion !== 2
           || !isDeepStrictEqual(cell.activeMaintenanceCompaction.conversation, owned.scope)
-          || state.runtime.coordinator.maintenanceState(state.botId) !== 'domain-compact') throw new Error('Domain compaction has no maintenance owner')
+          || !['domain-compact', 'sleep'].includes(state.runtime.coordinator.maintenanceState(state.botId))) throw new Error('Domain compaction has no maintenance owner')
         return managedCompaction(state, cell, options, next)
       }
       if (state?.domainScope && state.current?.lease?.compactionPolicyVersion !== 2) throw new Error('Domain compaction requires its versioned active turn contract')

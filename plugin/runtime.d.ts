@@ -163,8 +163,12 @@ export declare class MBotRuntime extends Service {
   compact(agent: Agent, options?: { signal?: AbortSignal; sourceCommandId?: string; timeoutMs?: number }): Promise<{ kind: 'compacted'; maintenanceId: string; compacted: boolean; memoryCommit: string; knowledgeVersion: string; commit?: string; compactionId?: string; shadowedCount?: number; shadowedTokenCount?: number; summarySeq?: number; proofs: CompactionProof[] }>
   /** Trusted owner maintenance for an attached domain; never activates reserved business admission. */
   dream(agent: Agent, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<DomainDreamResult>
+  /** Read-only list of registered domains for a Bot. */
+  domainList(botId: string): { bot: { botId: string; name: string; workspacePath: string }; domains: Array<{ conversationId: string; sessionId: string; state: string; live: boolean; visibility: string; platform: string; spaceId: string }> }
+  /** Owner maintenance entry for an already-materialized domain. */
+  domainMaintain(action: 'dream' | 'compact', target: string, options?: { signal?: AbortSignal; timeoutMs?: number; sourceCommandId?: string }): Promise<{ conversationId: string; workspacePath: string; result: Record<string, unknown> }>
   /** Staged sleep: barrier -> cutoff -> Dreaming -> optional compact -> durable sleeping state. */
-  sleep(botId: string, options?: { signal?: AbortSignal; skipDream?: boolean; compact?: boolean }): Promise<{ kind: 'slept'; alreadySleeping: boolean; botId: string; maintenanceId: string; sessionId: string | null; cutoffHead: string; dreamCommit: string | null; dreamSkipped: boolean; compacted: boolean; knowledgeVersion: string }>
+  sleep(botId: string, options?: { signal?: AbortSignal; skipDream?: boolean; compact?: boolean; waitForIdle?: boolean }): Promise<{ kind: 'slept'; alreadySleeping: boolean; botId: string; maintenanceId: string; sessionId: string | null; cutoffHead: string; dreamCommit: string | null; dreamSkipped: boolean; compacted: boolean; knowledgeVersion: string; domainDreamResults?: Array<{ sessionId: string; conversationId: string; outcome: 'committed' | 'noop'; commit: string | null; maintenanceId: string | null }>; domainCompactResults?: Array<{ sessionId: string; conversationId: string; compacted: boolean; commit: string | null; compactionId: string | null; maintenanceId: string | null }> }>
   /** Wake a sleeping Bot while retaining its original main Session ID. */
   wake(botId: string, options?: { signal?: AbortSignal }): Promise<{ kind: 'woken'; wasSleeping: boolean; botId: string; sessionId: string | null; head: string; knowledgeVersion: string; queued: { nextTurn: number; nextStep: number } }>
   /** Owner-only repository maintenance, under Bot and native maintenance barriers. */

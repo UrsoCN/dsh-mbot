@@ -6,7 +6,7 @@ import { conversationForSession } from './conversations.js'
 
 export const name = 'command-mbot'
 export const inject = ['commands', 'mbot']
-export const usage = '/mbot init [directory] | import <directory> | list | overview | removed | remove <botId or name> | select <botId or name> | open [botId or name] | repair [botId or name] | runtime [botId or name] | stop [botId or name] | compact [botId or name] | sleep [botId or name] | wake [botId or name] | recover [Bot ID or name] | maintain <archive-transcripts|gc|recover-archive> [--before-month YYYY-MM] [--dry-run] | status | lint | board | run <request> | tick | archive | dream | pause [reason] | resume'
+export const usage = '/mbot init [directory] | import <directory> | list | overview | removed | remove <botId or name> | select <botId or name> | open [botId or name] | repair [botId or name] | runtime [botId or name] | stop [botId or name] | compact [botId or name] | sleep [botId or name] | wake [botId or name] | domain <list [botId]|dream <id>|compact <id>> | recover [Bot ID or name] | maintain <archive-transcripts|gc|recover-archive> [--before-month YYYY-MM] [--dry-run] | status | lint | board | run <request> | tick | archive | dream | pause [reason] | resume'
 
 /** Human grammar: everything after run/pause is literal text, without shell quote parsing. */
 export function commandArgs(raw) {
@@ -15,6 +15,13 @@ export function commandArgs(raw) {
   const action = match?.[1] ?? 'status'
   const rest = match?.[2] ?? ''
   if (action === 'maintain') return { program: 'host', argv: ['maintain', ...rest.split(/\s+/u).filter(Boolean)] }
+  if (action === 'domain') {
+    const parts = rest.split(/\s+/u).filter(Boolean)
+    if (!parts.length || !['list', 'dream', 'compact'].includes(parts[0])) throw new Error(usage)
+    if (parts[0] === 'list' && parts.length <= 2) return { program: 'host', argv: ['domain', ...parts] }
+    if (['dream', 'compact'].includes(parts[0]) && parts.length === 2) return { program: 'host', argv: ['domain', ...parts] }
+    throw new Error(usage)
+  }
   if (action === 'help') return null
   if (['list', 'removed', 'overview'].includes(action) && !rest) return { program: 'host', argv: [action] }
   if (action === 'recover') return { program: 'host', argv: ['recover', ...(rest ? [rest] : [])] }
@@ -49,6 +56,42 @@ export function apply(ctx) {
             const bot = ctx.mbot.bot(options)
             const result = await runtime.repositoryMaintenance(bot.botId, repositoryArgs(command.argv.slice(1)), { signal: options.signal })
             return { kind: 'success', text: await redact(JSON.stringify(result) + '\n', bot.workspacePath) }
+          }
+          if (command.argv[0] === 'domain') {
+            const runtime = ctx.get('mbotRuntime')
+            if (!runtime) throw new Error('MBot Runtime is unavailable')
+            const sub = command.argv[1]
+            if (sub === 'list') {
+              const botId = command.argv[2] ?? ctx.mbot.bot(options)?.botId
+              if (!botId) throw new Error('No Bot selected. Use /mbot list.')
+              const { bot, domains } = runtime.domainList(botId)
+              if (!domains.length) return { kind: 'success', text: `No registered domains for ${bot.name} (${bot.botId}).\n` }
+              const lines = [`Domains for ${bot.name} (${bot.botId}):`]
+              for (const item of domains) {
+                lines.push(`- ${item.conversationId} (${item.sessionId}) [${item.state}${item.live ? ', live' : ''}] ${item.visibility} ${item.platform}/${item.spaceId}`)
+              }
+              return { kind: 'success', text: await redact(lines.join('\n') + '\n', bot.workspacePath) }
+            }
+            const target = command.argv[2]
+            const { conversationId, workspacePath, result: res } = await runtime.domainMaintain(
+              sub,
+              target,
+              { signal: options.signal, ...(sub === 'compact' ? { sourceCommandId: invocation.commandId } : {}) },
+            )
+            if (sub === 'dream') {
+              return { kind: 'success', text: await redact(
+                res.kind === 'empty'
+                  ? `No pending domain Dreaming candidates for ${conversationId}.\n`
+                  : `Domain Dreaming ${res.kind} for ${conversationId}${res.commit ? ` (commit ${res.commit.slice(0, 12)})` : ''}.\n`,
+                workspacePath,
+              ) }
+            }
+            return { kind: 'success', text: await redact(
+              res.compacted
+                ? `Domain compacted ${res.shadowedCount} items (~${res.shadowedTokenCount} tokens) for ${conversationId}.\nCompaction ID: ${res.compactionId}\n`
+                : `No compactable domain history yet for ${conversationId}.\n`,
+              workspacePath,
+            ) }
           }
           if (['runtime', 'stop', 'compact'].includes(command.argv[0])) {
             const runtime = ctx.get('mbotRuntime')

@@ -4,9 +4,37 @@ import { journalFormat, journalContract, validateContract } from './contract.js'
 import { validBootId } from '../transaction/process.js'
 const kinds = { compact: 'private-compact', sleep: 'bot-sleep', 'domain-dream': 'domain-dream', 'domain-compact': 'domain-compact' }
 const phases = {
-  compact: ['running', 'flushed'], sleep: ['dreaming', 'post-dream', 'checkpointing', 'sleeping'],
+  compact: ['running', 'flushed'], sleep: ['dreaming', 'domain-dreaming', 'post-dream', 'checkpointing', 'sleeping'],
   'domain-dream': ['prepared', 'running', 'planned', 'applying', 'committing', 'committed', 'aborting', 'aborted', 'settled'],
   'domain-compact': ['prepared', 'running', 'planned', 'applying', 'committing', 'committed', 'aborting', 'aborted', 'settled'],
+}
+const sleepPhaseOrder = Object.freeze({ dreaming: 0, 'domain-dreaming': 1, 'post-dream': 2, checkpointing: 3, sleeping: 4 })
+const gitHashRe = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u
+function validateDomainSleepResults(list, cutoffEntries, kind) {
+  if (list === undefined) return
+  if (!Array.isArray(list)) throw new Error(`Sleep maintenance ${kind} results must be an array`)
+  const domainBySession = new Map(cutoffEntries.filter(entry => entry.kind === 'domain' && !entry.absent).map(entry => [entry.sessionId, entry]))
+  const seen = new Set()
+  for (const item of list) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error(`Invalid sleep ${kind} result entry`)
+    const entry = domainBySession.get(item.sessionId)
+    if (!entry || item.conversationId !== entry.scope?.conversationId || seen.has(item.sessionId)) {
+      throw new Error(`Sleep ${kind} result does not match a unique cohort domain`)
+    }
+    seen.add(item.sessionId)
+    if (item.commit !== null && !gitHashRe.test(item.commit ?? '')) throw new Error(`Invalid sleep ${kind} commit hash`)
+    if (item.maintenanceId !== null && (typeof item.maintenanceId !== 'string' || !item.maintenanceId)) {
+      throw new Error(`Invalid sleep ${kind} maintenanceId`)
+    }
+    if (kind === 'dream') {
+      if (!['committed', 'noop'].includes(item.outcome)) throw new Error('Invalid sleep domain Dream outcome')
+    } else {
+      if (typeof item.compacted !== 'boolean') throw new Error('Invalid sleep domain compact flag')
+      if (item.compactionId !== null && (typeof item.compactionId !== 'string' || !item.compactionId)) {
+        throw new Error('Invalid sleep domain compactionId')
+      }
+    }
+  }
 }
 const body = record => { const { journalProof, ...value } = record; return value }
 export function createMaintenanceRecord(record) {
@@ -35,6 +63,8 @@ export function validateMaintenanceRecord(record, workspace) {
       || cutoff.identity.workspace !== workspace || cutoff.identity.privateSessionId !== record.sessionId || cutoff.head !== record.cutoffHead
       || !Array.isArray(cutoff.entries) || !Array.isArray(cutoff.identity.domains)
       || typeof record.dreamSkipped !== 'boolean' || typeof record.compacted !== 'boolean') throw new Error('Sleep maintenance dropped its cohort proof')
+    validateDomainSleepResults(record.domainDreamResults, cutoff.entries, 'dream')
+    validateDomainSleepResults(record.domainCompactResults, cutoff.entries, 'compact')
   }
   return record
 }
@@ -46,5 +76,8 @@ export function validateMaintenanceTransition(previous, next) {
   // from a committed replacement to an unplanned model phase.
   if (['committing', 'committed', 'settled'].includes(previous.phase) && ['prepared', 'running', 'planned', 'applying', 'aborting', 'aborted'].includes(next.phase)
     || previous.kind === 'sleep' && previous.phase === 'sleeping' && next.phase !== 'sleeping'
+    || previous.kind === 'sleep' && sleepPhaseOrder[next.phase] < sleepPhaseOrder[previous.phase]
+    || previous.kind === 'sleep' && Array.isArray(previous.domainDreamResults) && Array.isArray(next.domainDreamResults) && next.domainDreamResults.length < previous.domainDreamResults.length
+    || previous.kind === 'sleep' && Array.isArray(previous.domainCompactResults) && Array.isArray(next.domainCompactResults) && next.domainCompactResults.length < previous.domainCompactResults.length
     || previous.kind === 'compact' && previous.phase === 'flushed' && next.phase !== 'flushed') throw new Error('Maintenance phase proof cannot be downgraded')
 }

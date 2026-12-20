@@ -112,7 +112,7 @@ const historical = await ctx.mbot.inspectConversationView(botId, record.source, 
 - 原生 `plugin:mbot/context-snapshot` 的 schemaVersion 2 绑定持久 conversationId、knowledge v2、原生有序来源 cut/Inbox 输入和前序 checkpoint。同一次 Git 审计封存域身份与 context；成功域回合不得没有 snapshot，已捕获的失败/取消回合也不能删掉证明或降为私人 v1。
 - 恢复要求 Host 原生所有权核验及 `recorded-domain-v1` proof，检查 registry 域归属、原 journal/私有 ledger/context hash、原生事件和 Git 审计；使用原始受限 guard，保持单次提交/结算与 PAUSED，不运行模型。Runtime 重载后可恢复 checkpoint，输入继续留在同一 reserved Session 的 Inbox。
 
-域回复使用独立 conversationMailbox，不能改用 ownerMailbox。可信 Host 可调用独立域 Dreaming 和手动 compact 维护服务；活动回合内摘要另由下述 v6 契约提供；当前不支持实际 IM/peer/outbox、域 Worker、sleep/wake。实际域激活必须在这些所需契约及来源准入接齐后验收，不能用旧私人接口代替。
+域回复使用独立 conversationMailbox，不能改用 ownerMailbox。可信 Host 可调用独立域 Dreaming、手动 compact 与分阶段多域 sleep/wake 维护（含所有者 `/mbot domain list|dream|compact` 命令，嵌套域维护使用独立 `child.json` 槽位）；活动回合内摘要另由下述 v6 契约提供；当前不支持实际 IM/peer/outbox 或域 Worker。实际域业务激活必须在 Host 原语补丁组合与来源准入接齐后验收，不能用旧私人接口代替。
 
 ## 域候选事务
 

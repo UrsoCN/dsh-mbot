@@ -28,7 +28,8 @@ export async function runDomainDream(runtime, agent, options = {}) {
   options = { ...options }
   if (options.timeoutMs !== undefined && (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs < 1 || options.timeoutMs > 3600000)) throw new Error('Invalid domain maintenance timeout')
   const { state, bot, scope, cell } = owner(runtime, agent)
-  const barrier = await runtime.coordinator.acquireBarrier(bot.botId, 'domain-dream', options)
+  const parentSleep = options.parentSleep
+  const barrier = options.holdBarrier === false ? null : await runtime.coordinator.acquireBarrier(bot.botId, 'domain-dream', options)
   let transport
   const controller = new AbortController(), maintenanceId = `dream-${randomUUID()}`
   runtime.domainDreamControllers ??= new Set()
@@ -46,15 +47,21 @@ export async function runDomainDream(runtime, agent, options = {}) {
             signal.throwIfAborted()
             await runtime.ctx.sessions.flush(agent.session)
             const log = await runtime.ctx.sessionQuery.readSession(agent.id), selection = agent.model.current()
-            if (!selection?.provider || !selection.model) throw new Error('Domain Dreaming requires an explicit current model selection')
-            const model = { provider: selection.provider, model: selection.model, maxTokens: 4096 }
-            if (await readMaintenanceJournal(bot.workspacePath)) throw new Error('Existing maintenance requires recovery')
+            if (!selection?.provider || !selection.model) {
+              if (!parentSleep) throw new Error('Domain Dreaming requires an explicit current model selection')
+            }
+            const model = selection?.provider && selection.model ? { provider: selection.provider, model: selection.model, maxTokens: 4096 } : null
+            if (parentSleep) {
+              if (await readMaintenanceJournal(bot.workspacePath, process.env, { slot: 'child' })) throw new Error('Existing child maintenance requires recovery')
+            } else if (await readMaintenanceJournal(bot.workspacePath) || await readMaintenanceJournal(bot.workspacePath, process.env, { slot: 'child' })) {
+              throw new Error('Existing maintenance requires recovery')
+            }
             transport = await connection(runtime, bot.workspacePath, 'begin')
             const lost = new AbortController()
             void transport.child.done.then(() => lost.abort(new Error('Maintenance writer exited')), error => lost.abort(error))
             activeSignal = AbortSignal.any([signal, lost.signal])
             cell.domainDreamProof = { maintenanceId, host, drained: false }
-            return transport.request({ kind: 'begin', scope, role: bot.defaultRole, log, model, host, maintenanceId })
+            return transport.request({ kind: 'begin', scope, role: bot.defaultRole, log, model, host, maintenanceId, ...(parentSleep ? { parentSleep } : {}) })
           },
           start: async prepared => {
             appendPluginRecord(agent.session, dreamInputType, { schemaVersion: 1, maintenanceId: prepared.maintenanceId, scope,
@@ -97,12 +104,13 @@ export async function runDomainDream(runtime, agent, options = {}) {
     })
   } finally {
     runtime.domainDreamControllers.delete(controller)
-    barrier.release()
+    barrier?.release()
   }
 }
 
 export async function recoverDomainDream(runtime, bot, options = {}) {
-  const journal = await readMaintenanceJournal(bot.workspacePath)
+  const parentSleep = options.parentSleep
+  const journal = await readMaintenanceJournal(bot.workspacePath, process.env, { slot: parentSleep ? 'child' : 'primary' })
   if (journal?.record.kind !== 'domain-dream') return
   let agent = runtime.ctx.agents.get(journal.record.sessionId)
   if (!agent) {
@@ -111,7 +119,7 @@ export async function recoverDomainDream(runtime, bot, options = {}) {
     agent = await resolveNativeAgent(runtime.ctx, journal.record.sessionId)
   }
   const owned = owner(runtime, agent)
-  const barrier = await runtime.coordinator.acquireBarrier(bot.botId, 'domain-dream', options)
+  const barrier = options.holdBarrier === false ? null : await runtime.coordinator.acquireBarrier(bot.botId, 'domain-dream', options)
   let transport
   try {
     return await agent.runMaintenance(async nativeSignal => {
@@ -125,7 +133,8 @@ export async function recoverDomainDream(runtime, bot, options = {}) {
         transport = await connection(runtime, bot.workspacePath, 'recover')
         return await recoverMaintenanceLifecycle({
           recover: async () => transport.request({ kind: 'recover', scope: owned.scope, role: bot.defaultRole,
-            log: await runtime.ctx.sessionQuery.readSession(agent.id), host, captured: proof?.maintenanceId === journal.record.maintenanceId && proof.drained && isDeepStrictEqual(proof.host, host) }),
+            log: await runtime.ctx.sessionQuery.readSession(agent.id), host, ...(parentSleep ? { parentSleep } : {}),
+            captured: proof?.maintenanceId === journal.record.maintenanceId && proof.drained && isDeepStrictEqual(proof.host, host) }),
           publish: result => publishResult(runtime, agent, result), refresh: () => restoreContext(owned.state),
           finish: () => transport.request({ kind: 'finish' }), close: async () => { await transport?.close(); transport = undefined },
           result: result => ({ kind: 'recovered', needed: true, maintenanceRecovered: true, domainDreamRecovered: true,
@@ -133,5 +142,5 @@ export async function recoverDomainDream(runtime, bot, options = {}) {
         })
       } finally { await transport?.close(); transport = undefined }
     })
-  } finally { barrier.release() }
+  } finally { barrier?.release() }
 }

@@ -10,7 +10,7 @@
 
 1. **Bot 级维护屏障**：通过 `BotCoordinator.acquireBarrier(botId, 'sleep')` 核实当前前台回合与受管写者已静止，再阻止新回合执行模型或打开事务；当前遇到活动回合会返回 busy，应先 stop/等待收尾。若存在未结算 turn journal 或 `.mbot/PAUSED`，拒绝进入睡眠并要求先修复/恢复。
 2. **固定历史 cutoff（不阻断原生收信）**：刷新（flush）主 Session 并在阶段 journal 中记录 `cutoffHead`（当前 Git `HEAD`）、`beforeKnowledgeVersion` 与各 conversation 的 `throughSeq`；在此期间与整个睡眠期间，DSH 原生 Inbox 继续接收外部与多窗口消息（不会丢失或伪造第二套队列）。
-3. **持久阶段 journal**：写入 `<stateRoot>/maintenance/<workspaceHash>/current.json`（`0600`、原子替换 + `fsync`、绑定 `ownerPid`/`ownerStart`/`bootId`），新记录采用 schema 3、`kind: 'sleep'`（保留 schema 1 reader），阶段依次推进 `dreaming` → `checkpointing` → `sleeping`。
+3. **持久阶段 journal**：写入 `<stateRoot>/maintenance/<workspaceHash>/current.json`（`0600`、原子替换 + `fsync`、绑定 `ownerPid`/`ownerStart`/`bootId`），统一 `mbot-journal` v1、`kind: 'sleep'`（保留历史 schema 1 reader），阶段依次推进 `dreaming` → `domain-dreaming` → `post-dream` → `checkpointing` → `sleeping`（嵌套的逐域 Dreaming 与逐域 compact 使用独立 `child.json` / `child.contract.json` 槽位，不覆盖主睡眠 journal）。
 4. **独立 Dreaming**：除非显式传入 `skipDream: true`（测试/离线模式），否则在维护屏障下执行 `mbot dream`（由 `mbot dream` 持自身 Bot 数据锁完成候选整理与 Git 提交）。若 Dreaming 失败，不推进知识 epoch、不进入 `sleeping`，保留失败审计并清理阶段 journal。
 5. **可选 compact 与 checkpoint 刷新**：若传入 `compact: true` 且该 Session 已装配原生 `compaction`，在 Bot 数据锁与维护许可下执行受管摘要并 flush；随后调用 `restoreContext` 对齐最新 `knowledgeVersion`。
 6. **发布持久睡眠态**：将维护 journal 原子推进至 `phase: 'sleeping'` 并在 `BotCoordinator` 标记 `sleeping`。此时 `runtime.status(agent).state === 'sleeping'`；新到达的原生消息停留在 Inbox，不会被模型消费。Host 重启或 Runtime 重新附加该 Bot 时，会从持久 journal 恢复 `sleeping` 状态，不会意外唤醒。
@@ -50,7 +50,7 @@
 
 尚未物化的 reserved 身份通过原生 persistence 确认不存在，记录 absent；不为睡眠创建 Session。已物化的冷 Session 通过原生 Controller resolve，缺失旧实体、私人身份不明确、归属/权限变化或睡眠后新物化的域均拒绝。所有 Session 校验与 checkpoint 恢复完成后，wake 才在 Bot 屏障和数据锁内清除持久睡眠状态，返回全部队列的合计数量。失败保留睡眠标记；Runtime 附着遇到损坏维护记录时也不继续开放。原有 schema 1 记录继续按其原恢复边界读取。
 
-这一基础支持显式 `skipDream: true` 且不 compact 的多域睡眠/唤醒、Runtime 交接和真实 Host 重启后的同 Session/Inbox 恢复。**完整多域记忆维护仍未交付**：已物化域存在时，默认 sleep 和带 compact 的 sleep 暂时拒绝；公开域仍 reserved。下一步串联私人及逐域 Dreaming、域摘要、各阶段持久证明及联合恢复，之后再验收所有者命令与公开域激活，不能将当前离线跳过模式当成完整默认流程。
+这一基础现已接通默认分阶段多域维护串联：在 `phase: 'dreaming'` 完成私人 Dreaming 后，依次进入 `phase: 'domain-dreaming'`（逐域调用 `runDomainDream` 并通过 `child.json` / `child.contract.json` 子槽位记录嵌套维护事务与 `domainDreamResults`）、`phase: 'checkpointing'`（按 `compact: true` 逐域执行 `runDomainCompact` 并记录 `domainCompactResults`）与 `phase: 'sleeping'`。中断恢复优先收敛 `child` 槽位的未完成域事务，再校验全员 cutoff 与已提交的私人/域 Dreaming 及 compact commit（绝不重复执行已提交 Dreaming），随后清理两层 journal。所有者另可通过 `/mbot domain list [botId]`、`/mbot domain dream <conversationId|sessionId>` 与 `/mbot domain compact <conversationId|sessionId>` 执行显式域维护（域 Session 本身拒绝执行，未物化域拒绝创建实体）。公开额外域的业务准入仍保持 `reserved`，须在组合 Host 原语补丁并验收后放开。
 
 ## 原生生命周期依赖
 

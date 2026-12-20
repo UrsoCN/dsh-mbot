@@ -29,7 +29,8 @@ export async function runDomainCompact(runtime, agent, options = {}) {
   const { state, bot, scope, cell } = domainMaintenanceOwner(runtime, agent)
   const compactor = await ensureNativeCompaction(agent, cell)
   if (!compactor) throw new Error('No native compaction backend is available for this Session')
-  const barrier = await runtime.coordinator.acquireBarrier(bot.botId, 'domain-compact', options)
+  const parentSleep = options.parentSleep
+  const barrier = options.holdBarrier === false ? null : await runtime.coordinator.acquireBarrier(bot.botId, 'domain-compact', options)
   const controller = new AbortController(), maintenanceId = `compact-${randomUUID()}`
   runtime.domainCompactControllers ??= new Set(); runtime.domainCompactControllers.add(controller)
   let transport
@@ -48,13 +49,17 @@ export async function runDomainCompact(runtime, agent, options = {}) {
             begin: async () => {
               activeSignal.throwIfAborted()
               await runtime.ctx.sessions.flush(agent.session)
-              if (await readMaintenanceJournal(bot.workspacePath)) throw new Error('Existing maintenance requires recovery')
+              if (parentSleep) {
+                if (await readMaintenanceJournal(bot.workspacePath, process.env, { slot: 'child' })) throw new Error('Existing child maintenance requires recovery')
+              } else if (await readMaintenanceJournal(bot.workspacePath) || await readMaintenanceJournal(bot.workspacePath, process.env, { slot: 'child' })) {
+                throw new Error('Existing maintenance requires recovery')
+              }
               transport = await maintenanceConnection(runtime, bot.workspacePath, 'begin')
               const lost = new AbortController()
               void transport.child.done.then(() => lost.abort(new Error('Maintenance writer exited')), error => lost.abort(error))
               operationSignal = AbortSignal.any([activeSignal, lost.signal])
               cell.domainCompactProof = { maintenanceId, host, drained: false }
-              return transport.request({ kind: 'begin', maintenanceKind: 'domain-compact', maintenanceId, host,
+              return transport.request({ kind: 'begin', maintenanceKind: 'domain-compact', maintenanceId, host, ...(parentSleep ? { parentSleep } : {}),
                 scope, role: bot.defaultRole, log: await runtime.ctx.sessionQuery.readSession(agent.id), model: null })
             },
             start: async () => { await restoreContext(state); await transport.request({ kind: 'start' }) },
@@ -85,11 +90,12 @@ export async function runDomainCompact(runtime, agent, options = {}) {
         } catch (error) { throw new Error(await redact(error.message ?? String(error), bot.workspacePath)) }
       }) }
     return await compactor.compactNow(owner, signal, options.sourceCommandId)
-  } finally { runtime.domainCompactControllers.delete(controller); barrier.release() }
+  } finally { runtime.domainCompactControllers.delete(controller); barrier?.release() }
 }
 
 export async function recoverDomainCompact(runtime, bot, options = {}) {
-  const journal = await readMaintenanceJournal(bot.workspacePath)
+  const parentSleep = options.parentSleep
+  const journal = await readMaintenanceJournal(bot.workspacePath, process.env, { slot: parentSleep ? 'child' : 'primary' })
   if (journal?.record.kind !== 'domain-compact') return
   let agent = runtime.ctx.agents.get(journal.record.sessionId)
   if (!agent) {
@@ -98,7 +104,7 @@ export async function recoverDomainCompact(runtime, bot, options = {}) {
     agent = await resolveNativeAgent(runtime.ctx, journal.record.sessionId)
   }
   const owned = domainMaintenanceOwner(runtime, agent)
-  const barrier = await runtime.coordinator.acquireBarrier(bot.botId, 'domain-compact', options)
+  const barrier = options.holdBarrier === false ? null : await runtime.coordinator.acquireBarrier(bot.botId, 'domain-compact', options)
   let transport
   try {
     return await agent.runMaintenance(async nativeSignal => {
@@ -108,7 +114,7 @@ export async function recoverDomainCompact(runtime, bot, options = {}) {
         await runtime.ctx.sessions.flush(agent.session)
         const host = { pid: process.pid, start: await processStart(), bootId: await currentBootId() }, proof = owned.cell.domainCompactProof
         transport = await maintenanceConnection(runtime, bot.workspacePath, 'recover')
-        const request = { kind: 'recover', maintenanceKind: 'domain-compact', scope: owned.scope, role: bot.defaultRole, host,
+        const request = { kind: 'recover', maintenanceKind: 'domain-compact', scope: owned.scope, role: bot.defaultRole, host, ...(parentSleep ? { parentSleep } : {}),
           captured: proof?.maintenanceId === journal.record.maintenanceId && proof.drained && isDeepStrictEqual(proof.host, host) }
         return await recoverMaintenanceLifecycle({
           recover: async () => transport.request({ ...request, log: await runtime.ctx.sessionQuery.readSession(agent.id) }),
@@ -125,5 +131,5 @@ export async function recoverDomainCompact(runtime, bot, options = {}) {
         })
       } finally { await transport?.close(); transport = undefined }
     })
-  } finally { barrier.release() }
+  } finally { barrier?.release() }
 }
