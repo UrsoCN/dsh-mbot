@@ -91,6 +91,6 @@
 1. **阶段 0（已交付）· 读数、影子模式与原生 `surfaceOp` 契约**：`off`/`shadow`/`active` 三态配置、`overview()` 五桶与缓存经济学探针，以及真实 `dsh-session` + `dsh-llm-deepseek` 序列化与 `sourceEventSeqs` 展开回归。
 2. **阶段 1（已交付）· opt-in 高低水位批量折叠**：高低水位批量与步边界多段原子折叠、地板攒批门槛（`minBatchTokens`）、自动回本闸门（`maxPaybackTurns`）、`decision:` 最终答复抽取与崩溃重放幂等。
 3. **阶段 2（已交付）· 工作集 `task-state` 卡 + 跨回合工具落盘 + Dream 游标对齐**：尾部回合末 `task-state`（`extractionVersion: 3`，写工具跟踪、存在性过滤、目标过期、状态旁白过滤与收紧上限，窄化错误 pin）、超长旧 `tool_result` 脱敏落盘、以及精确 Dream 消费集合驱动的二阶段高龄收束（`mbot-dream-folded` / `mbot-overflow-rollup`）。
-4. **阶段 3（已交付）· 声明式卡片层、insight 召回与深回忆锚点**：prefix-stable 可选卡片（`WORLD.md` / `RELATIONS.md` / `EVENTS.md`）、尾部活跃 `BOARD.md` 与 `wiki/insights.md` top-3 召回、以及精确 `seq` 配合 `session_event_read` 兜底。
+4. **阶段 3（已交付）· 声明式卡片层、insight 召回与深回忆锚点**：prefix-stable 可选卡片（`WORLD.md` / `RELATIONS.md` / `EVENTS.md`）、尾部活跃 `BOARD.md` 与 `wiki/insights.md` top-3 召回（仅所有者私人主 Session 可见，隔离域不可引用；8 场景确定性对照测试见 `tests/core.test.js`），以及精确 `seq` 配合 `session_event_read` 兜底。
 
 当前保持 `contextBudget.mode: 'off'` 默认关闭；后续在真实隔离/u·源基线上完成 `shadow → active` 水位与回本校准，见 [TODO](../../TODO.md)，各阶段验证记录见 [0.2 阶段验收](../verification/0.2-acceptance.md#1-近期功能与稳定性修复)。

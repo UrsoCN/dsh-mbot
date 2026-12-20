@@ -2655,6 +2655,125 @@ test('Issue #4 first-class insight candidates, Dream reference context, and tail
   assert.match(tail.relevantInsights[0].evidence, /seq 80/u)
 })
 
+test('Issue #4 8-scenario insight recall evaluation and isolated domain visibility boundary', async t => {
+  const { readDomainView } = await import('../core/conversation/profile.js')
+  const base = await mkdtemp('/tmp/mbot-insight-eval.')
+  t.after(() => rm(base, { recursive: true, force: true }))
+  const controlWs = join(base, 'control')
+  const treatWs = join(base, 'treatment')
+  const env = {
+    ...process.env,
+    MBOT_STATE_DIR: join(base, 'state'),
+    XDG_CONFIG_HOME: join(base, 'config'),
+    GIT_AUTHOR_NAME: 'mbot tests', GIT_AUTHOR_EMAIL: 'mbot-tests@example.invalid',
+    GIT_COMMITTER_NAME: 'mbot tests', GIT_COMMITTER_EMAIL: 'mbot-tests@example.invalid',
+  }
+  initWorkspace(controlWs, { templateDir: join(root, 'templates/workspace'), env })
+  initWorkspace(treatWs, { templateDir: join(root, 'templates/workspace'), env })
+  const headControl = gitSync(controlWs, ['rev-parse', 'HEAD']).trim()
+  const baseTreatHead = gitSync(treatWs, ['rev-parse', 'HEAD']).trim()
+  const knowledgeBefore = readKnowledgeAtScope(treatWs, baseTreatHead, 'chief')
+  const sectionsBefore = conversationSections({ role: 'chief', soul: 'S', protocol: 'P', memory: 'M', roleMemory: 'RM' })
+
+  const corpus = [
+    '# Model-Revision Insights',
+    '',
+    '## context-budget',
+    '- [salience=5] before: 以为仅assistant文本占surface | evidence: 实测 reasoning 占 51.7% [seq 80] | after: 优先剥离旧 reasoning 并保留最终结论 [source: inbox/2026-12-08.md; added: 2026-12-08; last_used: 2026-12-12]',
+    '',
+    '## headless-sandbox',
+    '- [salience=4] before: 以为headless总有bwrap沙箱 | evidence: kernel 4.9 无 Landlock | after: 需检测 SANDBOX_UNAVAILABLE 并显式上报降级 [source: inbox/2026-12-09.md; added: 2026-12-09; last_used: 2026-12-12]',
+    '',
+    '## worker-leases',
+    '- [salience=4] before: 以为Worker继承父Session历史 | evidence: native-workers.md | after: fresh Worker 不继承父历史，通过任务单与证据交接 [source: inbox/2026-12-08.md; added: 2026-12-08; last_used: 2026-12-12]',
+    '',
+    '## compaction-retire',
+    '- [salience=5] before: 在turn边界直接写compact-checkpoint退役摘要 | evidence: DSH v4冷重载 SessionFormatError | after: 必须使用 runtime-context form mbot-summary-retired [source: inbox/2026-12-12.md; added: 2026-12-12; last_used: 2026-12-12]',
+    '',
+    '## workspace-membership',
+    '- [salience=4] before: workspace.sessionIds缺主Session直接create替代 | evidence: main-session.md | after: 先 statNativeSession 诊断，健康时用 ensureWorkspaceMembership 幂等补挂 [source: inbox/2026-12-12.md; added: 2026-12-12; last_used: 2026-12-12]',
+    '',
+    '## reply-outbox',
+    '- [salience=4] before: 只看原生confirmed就认为reply可投递 | evidence: outbox.md | after: 每次 enqueue/deliver/ack 重验原生+Git+journal，失败报 MBOT_REPLY_UNVERIFIED [source: inbox/2026-12-11.md; added: 2026-12-11; last_used: 2026-12-12]',
+    '',
+    '## stale-low-salience',
+    '- [salience=2] before: 旧的无关假设 | evidence: 2024单次记录 | after: 应衰减且不被无关查询置顶 [source: inbox/2024-01-01.md; added: 2024-01-01; last_used: 2024-01-01]',
+    '',
+  ].join('\n')
+  await writeFile(join(treatWs, 'wiki/insights.md'), corpus)
+  // Private wiki/insights.md must NOT be selectable by an isolated domain VIEW.json,
+  // whereas an explicitly curated memory/shared/insights.md IS allowed when listed.
+  const scope = {
+    botId: 'bot-00000000-0000-4000-8000-000000000001',
+    conversationId: 'conversation-00000000-0000-4000-8000-000000000002',
+    conversationKey: 'domain:' + 'a'.repeat(64),
+    sessionId: 'session-00000000-0000-4000-8000-000000000003',
+    visibility: 'group',
+    accessHash: 'b'.repeat(64),
+  }
+  const convDir = join(treatWs, 'memory/conversations', scope.conversationId)
+  const sharedDir = join(treatWs, 'memory/shared')
+  await mkdir(convDir, { recursive: true })
+  await mkdir(sharedDir, { recursive: true })
+  await writeFile(join(sharedDir, 'AGENTS.md'), '# Shared Protocol\n')
+  await writeFile(join(sharedDir, 'chief.md'), '# Shared Chief\n')
+  await writeFile(join(sharedDir, 'insights.md'), '# Shared Curated Notes\nOnly explicitly published notes.\n')
+  const privateViewPolicy = {
+    schemaVersion: 1,
+    botId: scope.botId,
+    conversationId: scope.conversationId,
+    conversationKey: scope.conversationKey,
+    role: 'chief',
+    protocol: 'memory/shared/AGENTS.md',
+    soul: 'memory/shared/chief.md',
+    memory: [],
+    references: ['wiki/insights.md'],
+  }
+  await writeFile(join(convDir, 'VIEW.json'), JSON.stringify(privateViewPolicy))
+  gitSync(treatWs, ['add', 'wiki/insights.md', 'memory'], { env })
+  gitSync(treatWs, ['commit', '-qm', 'test: add private and shared insight fixtures'], { env })
+  const leakHead = gitSync(treatWs, ['rev-parse', 'HEAD']).trim()
+
+  // Scenario 7a: isolated domain VIEW.json strictly rejects owner-private wiki/insights.md.
+  assert.throws(() => readDomainView(treatWs, leakHead, scope, 'chief'), /allowed|shared|memory/iu)
+
+  // Scenario 7b: explicitly published memory/shared/insights.md succeeds without exposing private insights.
+  await writeFile(join(convDir, 'VIEW.json'), JSON.stringify({ ...privateViewPolicy, references: ['memory/shared/insights.md'] }))
+  gitSync(treatWs, ['add', 'memory/conversations'], { env })
+  gitSync(treatWs, ['commit', '-qm', 'test: allow curated shared insight ref'], { env })
+  const headTreat = gitSync(treatWs, ['rev-parse', 'HEAD']).trim()
+  const domainView = readDomainView(treatWs, headTreat, scope, 'chief')
+  assert.equal(domainView.documents.some(doc => doc.path === 'memory/shared/insights.md'), true)
+  assert.equal(domainView.documents.some(doc => doc.path === 'wiki/insights.md'), false)
+
+  // Scenarios 1–6: control vs treatment recall check on 6 real engineering tasks.
+  const cases = [
+    ['context-budget', '分析 reasoning 重放导致的 surface 膨胀', /reasoning/iu],
+    ['headless-sandbox', '排查 headless bash 沙箱降级报错', /SANDBOX_UNAVAILABLE/u],
+    ['worker-leases', '确认 fresh Worker 是否继承父历史', /不继承父历史/u],
+    ['compaction-retire', '修复冷重载 SessionFormatError 摘要退役问题', /mbot-summary-retired/u],
+    ['workspace-membership', '修复 workspace.sessionIds 暂缺主 Session', /ensureWorkspaceMembership/u],
+    ['reply-outbox', '检查 replyOutbox 投递前证明核验', /MBOT_REPLY_UNVERIFIED/u],
+  ]
+  for (const [topic, query, needle] of cases) {
+    assert.equal(formatTailWorkingContext({ workspace: controlWs, query }), null, `control must have no insights for ${topic}`)
+    const treated = formatTailWorkingContext({ workspace: treatWs, query, maxInsights: 3 })
+    assert.ok(treated?.relevantInsights?.length, `treatment must recall insights for ${topic}`)
+    assert.equal(treated.relevantInsights[0].topic, topic, `top-1 topic mismatch for query: ${query}`)
+    assert.match(treated.relevantInsights[0].after, needle, `expected corrective criterion for ${topic}`)
+  }
+
+  // Scenario 8: unrelated query excludes stale low-salience insight, and static prefix stays byte-identical.
+  const unrelated = formatTailWorkingContext({ workspace: treatWs, query: '周末天气与食谱建议', maxInsights: 3 })
+  assert.ok(!unrelated.relevantInsights.some(item => item.topic === 'stale-low-salience'))
+  assert.equal(readKnowledgeAtScope(treatWs, headTreat, 'chief').version, knowledgeBefore.version)
+  assert.deepEqual(
+    conversationSections({ role: 'chief', soul: 'S', protocol: 'P', memory: 'M', roleMemory: 'RM' }),
+    sectionsBefore,
+  )
+  assert.equal(readKnowledgeAtScope(controlWs, headControl, 'chief').documents.length, 4)
+})
+
 test('Issue #7 retired summaries use runtime-context form mbot-summary-retired, pass DSH v4 format restore, expand on next compaction, and retain legacy compatibility', () => {
   const k1 = '1'.repeat(64)
   const k2 = '2'.repeat(64)

@@ -33,6 +33,12 @@ mbot -C /tmp/mbot-example dream
 
 Dreaming 读取已提交的 `wiki/insights.md`（若存在）作为参考上下文，将 `insight` 整理并合并至 `wiki/insights.md`（受 `MBOT_WIKI_MAX_LINES` 预算约束，按 `## 主题` 分节，保留 `before`/`evidence`/`after`/`salience`/`source`/`added`/`last_used`），仅在 `MEMORY.md` 保留 1–3 条高显著性（≥4）一行指针，超限或长期未引用的旧条目按删除依据归档至 `wiki/insights-archive.md`。主 Session 启用上下文预算时，`core/conversation/insights.js` 在 `formatTailWorkingContext` 按当前用户请求/工作集目标与 `salience × recency` 匹配 top-3 `relevantInsights` 注入尾部 `mbot:turn`，不污染前缀稳定的 System Prompt。
 
+#### 多 Bot 与隔离域 `insight` 可见域边界
+
+- **默认严格隔离在 Bot 所有者私人域**：`readInsights(workspace)` 仅读取当前 Bot 仓库的 `<workspace>/wiki/insights.md`（拒绝软链、上限 64 KiB），且仅在所有者私人主 Session（`!domainScope && !worker && agent.id === bot.mainSessionId`）注入尾部 `mbot:turn`。不同 Bot 之间不会自动共享 `wiki/insights.md`。
+- **隔离域不可引用私人 `wiki/insights.md`**：`VIEW.json` 白名单仅允许 `memory/shared/` 或本域 `memory/conversations/<conversationId>/`；引用 `wiki/insights.md` 会被 `readDomainView` 拒绝。若所有者希望向隔离域公开经过审校的修正笔记，可将其人工发布至 `memory/shared/insights.md` 并显式写入该域的 `VIEW.json`。
+- **确定性对照基准**：`tests/core.test.js` 的 8 场景对照评测（`Issue #4 8-scenario insight recall evaluation and isolated domain visibility boundary`）核验 6 类工程查询的 top-1 召回与纠错判据、低显著性陈旧条目衰减、静态前缀/知识哈希零变化及隔离域拒绝私人路径；真实大模型有/无注入的语义避错评分仍需在线 API 校准。
+
 私人 Dreaming 按原始 Git 审计排除域 managed transcript，包括旧 checkpoint 的 pending；当前 metadata 删除或改写不能把既有域记录转成私人来源，缺失/歧义来源停止本次取材。域候选 JSONL 不属于其输入目录。
 
 Dreaming 是独立 fresh Session，按 Analyze → Merge → Rewrite → Report 整理。优先选 inbox，再选 transcript/归档任务，新材料默认最多 64000 字节，按完整 UTF-8 行截取；单行装不下时保留进度、记录失败且不调模型。
