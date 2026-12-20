@@ -87,7 +87,7 @@ export async function sleepBot(runtime, botId, options = {}) {
   }
   const cohort = await resolveSleepCohort(runtime, bot)
   const materializedDomains = cohort.entries.filter(entry => entry.kind === 'domain' && !entry.absent)
-  const barrier = await runtime.coordinator.acquireBarrier(bot.botId, 'sleep', { signal })
+  const barrier = await runtime.coordinator.acquireBarrier(bot.botId, 'sleep', { signal, waitForIdle: options.waitForIdle === true })
   let releaseActive
   try {
     await pauseNativeAgents(runtime, cohort.entries.filter(entry => entry.agent).map(entry => entry.agent))

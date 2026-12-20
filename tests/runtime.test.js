@@ -6582,6 +6582,52 @@ test('/mbot domain list, dream, and compact enforce owner-only access and materi
   assert.match(compacted.result.text, /Domain compacted/u)
 })
 
+test('sleep waitForIdle schedules fairly after active turn and preserves queued Inbox messages', { timeout: 30000 }, async t => {
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const { ctx, ws, bot, agent, requests } = await app(t, async () => {
+    if (requests.length === 1) {
+      entered.resolve()
+      await release.promise
+      return response('turn 1 completed cleanly')
+    }
+    return response('unexpected turn before sleep')
+  }, { main: true, persistence: true })
+
+  const base = git(ws, 'rev-parse', 'HEAD')
+  agent.followup(message('active turn 1'))
+  await entered.promise
+
+  // Queue two more messages while turn 1 is active.
+  const q1 = message('queued message 1')
+  const q2 = message('queued message 2')
+  agent.followup(q1)
+  agent.followup(q2)
+
+  // Default sleep without waitForIdle still rejects busy immediately.
+  await assert.rejects(ctx.mbotRuntime.sleep(bot.botId, { skipDream: true }), /busy/u)
+
+  // Aborting waitForIdle cancels only the sleep wait, never turn 1.
+  const abortCtrl = new AbortController()
+  const abortedWait = ctx.mbotRuntime.sleep(bot.botId, { skipDream: true, waitForIdle: true, signal: abortCtrl.signal })
+  abortCtrl.abort(new Error('cancel sleep wait'))
+  await assert.rejects(abortedWait, /cancel sleep wait/u)
+  assert.equal(agent.status, 'running')
+
+  // Fair queued sleep blocks turn 2 while letting turn 1 commit cleanly.
+  const waiting = ctx.mbotRuntime.sleep(bot.botId, { skipDream: true, waitForIdle: true })
+  release.resolve()
+  const slept = await waiting
+  assert.equal(slept.kind, 'slept')
+  assert.equal(requests.length, 1, 'queued messages must not start before pending sleep wins')
+  assert.equal(git(ws, 'rev-list', '--count', `${base}..HEAD`), '1', 'turn 1 must commit cleanly')
+
+  const woken = await ctx.mbotRuntime.wake(bot.botId)
+  assert.equal(woken.wasSleeping, true)
+  assert.equal(woken.queued.nextTurn, 2)
+  assert.deepEqual(agent.inbox.nextTurn.map(m => m.id), [q1.id, q2.id])
+})
+
 test('sleep cohort invalid persistent evidence keeps the Runtime attachment gate closed', { timeout: 30000 }, async t => {
   const { ctx, ws, bot, agent, owner, requests } = await app(t, () => response('must remain asleep'), { main: true, persistence: true })
   await ctx.mbotRuntime.sleep(bot.botId, { skipDream: true })

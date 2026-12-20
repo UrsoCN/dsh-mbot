@@ -36,7 +36,7 @@
 **分步执行路径**：
 
 - [ ] **3a.1 移植并组合受维护 Host 产物至 DSH `0.3.0-rc.2`（原语 + 安全安装层）**：当前 [Host 原语](docs/patches/host-primitives.md) 与 [undici 8.14.1 安全层](docs/patches/host-security-install.md) 仍只固定并验收于 `0.2.2-rc.5`（实测 4 份原语 patch 对 `0.3.0-rc.2` `APPLY_CHECK_FAILED`，且 `0.3.0-rc.2` 仍固定 `undici@8.12.4`）。需基于 `0.3.0-rc.2` 固定来源、新完整锁与组合产物 proof 重建并合并两层补丁，联合验证真实 HTTP/HTTPS CONNECT、同 Session/Inbox 冷恢复、无消息 `wake()`、每 Session `disableAgentInstructions()` 及 Polaris ARM64 隔离安装（不以旧 rc.5 或单层回执冒充组合证明）。
-- [ ] **3a.2 完整多域 `sleep`/`wake` 与联合恢复**：在 [域 Dreaming](docs/sessions/domain-dreaming.md)、[独立域手动 compact](docs/context/managed-compaction.md#独立域手动维护) 与 [多对话 sleep cohort](docs/context/sleep-wake.md#多对话-cutoff-与唤醒基础) 基础上，接入 3a.1 的原生暂停/无消息 `wake()`，实现默认多域 sleep 的私人/逐域 Dreaming 与 compact 阶段串联、所有者域维护命令及各阶段崩溃冷恢复。
+- [x] **3a.2 完整多域 `sleep`/`wake` 与联合恢复（维护层已落地，待 3a.1 原生原语组合）**：在 [域 Dreaming](docs/sessions/domain-dreaming.md)、[独立域手动 compact](docs/context/managed-compaction.md#独立域手动维护) 与 [多对话 sleep cohort](docs/context/sleep-wake.md#多对话-cutoff-与唤醒基础) 基础上，已实现默认多域 sleep 的私人/逐域 Dreaming 与逐域 compact 阶段串联（`child.json` / `child.contract.json` 独立子槽位）、所有者 `/mbot domain list|dream|compact` 命令及子槽位崩溃冷恢复；与 3a.1 的原生暂停/无消息 `wake()` 组合验收仍待 3a.1 完成后复核。
 - [ ] **3a.3 公开隔离域回合准入与实体激活（解除 `reserved`）**：在 3a.1（每域隔离全局 `agent-instructions`）与 3a.2 联合验收通过后，复用 `conversationMailbox` 与域回复证明，将当前内部域模型夹具升级为公开完整流程，覆盖不同用户/群/线程、跨域拒绝、重载与中断恢复，最后放开 `reserved` 闸门。
 - [ ] **3a.4 接入真实 IM 适配器（Telegram / QQ）**：基于 [IM 外部消费补丁](docs/patches/im-platform-contracts.md) 与 [可信 Host outbox](docs/messaging/outbox.md) 接通真实平台绑定——所有者专用私聊可绑定主 Session，群/其他用户进入隔离域；验证 QQ `@alias` 路由、附件/路线恢复与回复绝不串域。
 
@@ -60,7 +60,7 @@
 
 ### R5 规模性能与结构演进（稳定观察后推进）
 
-- [ ] 验证持续收信下维护准入的公平性，并设计/验收活动回合后的 `sleep` 调度（当前 `sleep` 遇活动回合返回 busy）。
+- [x] 验证持续收信下维护准入的公平性，并设计/验收活动回合后的 `sleep` 调度（`waitForIdle: true` / `/mbot sleep --wait` 登记 `pendingMaintenance` 阻断后续回合抢占、公平等待当前回合正常提交后进入睡眠，排队 Inbox 完整保留；默认不带 `waitForIdle` 仍立即返回 busy）。
 - [ ] 用 `bench:runtime` 测量数万轮历史、大 Worker 事件量与数百 MiB ignored 日志的耗时/峰值内存/子进程次数，按测量结果决定冷日志归档或受保护 checkpoint 锚点。
 - [ ] 在 Node 事务核长期稳定后评估缩锁与纯对话审计分层，验证写集/回滚隔离与恢复/Dreaming 等价性，见 [性能与事务演进](DESIGN.md#性能与事务演进)。
 - [ ] 设计版本化 Markdown 结构标记与记忆/看板分级归档，验证旧模板导入、格式演进与预算临界值。

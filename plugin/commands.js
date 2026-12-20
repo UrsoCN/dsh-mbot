@@ -6,7 +6,7 @@ import { conversationForSession } from './conversations.js'
 
 export const name = 'command-mbot'
 export const inject = ['commands', 'mbot']
-export const usage = '/mbot init [directory] | import <directory> | list | overview | removed | remove <botId or name> | select <botId or name> | open [botId or name] | repair [botId or name] | runtime [botId or name] | stop [botId or name] | compact [botId or name] | sleep [botId or name] | wake [botId or name] | domain <list [botId]|dream <id>|compact <id>> | recover [Bot ID or name] | maintain <archive-transcripts|gc|recover-archive> [--before-month YYYY-MM] [--dry-run] | status | lint | board | run <request> | tick | archive | dream | pause [reason] | resume'
+export const usage = '/mbot init [directory] | import <directory> | list | overview | removed | remove <botId or name> | select <botId or name> | open [botId or name] | repair [botId or name] | runtime [botId or name] | stop [botId or name] | compact [botId or name] | sleep [botId or name] [--wait] | wake [botId or name] | domain <list [botId]|dream <id>|compact <id>> | recover [Bot ID or name] | maintain <archive-transcripts|gc|recover-archive> [--before-month YYYY-MM] [--dry-run] | status | lint | board | run <request> | tick | archive | dream | pause [reason] | resume'
 
 /** Human grammar: everything after run/pause is literal text, without shell quote parsing. */
 export function commandArgs(raw) {
@@ -25,7 +25,16 @@ export function commandArgs(raw) {
   if (action === 'help') return null
   if (['list', 'removed', 'overview'].includes(action) && !rest) return { program: 'host', argv: [action] }
   if (action === 'recover') return { program: 'host', argv: ['recover', ...(rest ? [rest] : [])] }
-  if (['open', 'repair', 'runtime', 'stop', 'compact', 'sleep', 'wake'].includes(action)) return { program: 'host', argv: [action, ...(rest ? [rest] : [])] }
+  if (['open', 'repair', 'runtime', 'stop', 'compact', 'sleep', 'wake'].includes(action)) {
+    if (action === 'sleep') {
+      const tokens = rest.split(/\s+/u).filter(Boolean)
+      const waitForIdle = tokens.includes('--wait')
+      const positional = tokens.filter(token => token !== '--wait')
+      if (positional.length > 1) throw new Error(usage)
+      return { program: 'host', argv: ['sleep', ...(positional.length ? [positional[0]] : []), ...(waitForIdle ? ['--wait'] : [])] }
+    }
+    return { program: 'host', argv: [action, ...(rest ? [rest] : [])] }
+  }
   if (['import', 'select', 'remove'].includes(action)) {
     if (!rest) throw new Error(usage)
     return { program: 'host', argv: [action, rest] }
@@ -154,10 +163,12 @@ export function apply(ctx) {
           if (['sleep', 'wake'].includes(command.argv[0])) {
             const runtime = ctx.get('mbotRuntime')
             if (!runtime) throw new Error('MBot Runtime is unavailable')
-            const bot = command.argv[1] ? ctx.mbot.bot({ botId: command.argv[1] }) : ctx.mbot.bot(options)
+            const waitForIdle = command.argv[0] === 'sleep' && command.argv.includes('--wait')
+            const target = command.argv.slice(1).find(arg => arg !== '--wait')
+            const bot = target ? ctx.mbot.bot({ botId: target }) : ctx.mbot.bot(options)
             if (!bot) throw new Error('No Bot selected. Use /mbot list.')
             if (command.argv[0] === 'sleep') {
-              const slept = await runtime.sleep(bot.botId, { signal: options.signal })
+              const slept = await runtime.sleep(bot.botId, { signal: options.signal, waitForIdle })
               return { kind: 'success', text: await redact(
                 `${slept.alreadySleeping ? 'Bot is already sleeping.' : 'Bot entered sleep.'}\nBot: ${bot.name} (${bot.botId})\nSession: ${slept.sessionId ?? 'not bound'}\nKnowledge version: ${slept.knowledgeVersion.slice(0, 12)}\nDreaming commit: ${slept.dreamCommit ? slept.dreamCommit.slice(0, 12) : 'none'}\nNative Inbox stays open; use /mbot wake ${bot.botId} to resume.\n`, bot.workspacePath) }
             }

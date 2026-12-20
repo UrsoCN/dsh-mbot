@@ -8,7 +8,7 @@
 
 调用 `runtime.sleep(botId, options)`、`/mbot sleep [botId]` 或 `botctl sleep --profile NAME --bot ID [--skip-dream] [--compact]` 时，Host 按固定阶段执行：
 
-1. **Bot 级维护屏障**：通过 `BotCoordinator.acquireBarrier(botId, 'sleep')` 核实当前前台回合与受管写者已静止，再阻止新回合执行模型或打开事务；当前遇到活动回合会返回 busy，应先 stop/等待收尾。若存在未结算 turn journal 或 `.mbot/PAUSED`，拒绝进入睡眠并要求先修复/恢复。
+1. **Bot 级维护屏障**：通过 `BotCoordinator.acquireBarrier(botId, 'sleep', { waitForIdle })` 核实当前前台回合与受管写者已静止，再阻止新回合执行模型或打开事务；默认遇活动回合立即返回 busy。传入 `waitForIdle: true`（`/mbot sleep [botId] --wait` 或 IPC `waitForIdle: true`）时，会先登记 `pendingMaintenance` 阻断后续新回合抢占，公平等待当前活动回合正常完成并提交后直接进入睡眠，排队消息保留在原生 Inbox（取消 `signal` 仅退出等待，不中止当前回合）。若存在未结算 turn journal 或 `.mbot/PAUSED`，拒绝进入睡眠并要求先修复/恢复。
 2. **固定历史 cutoff（不阻断原生收信）**：刷新（flush）主 Session 并在阶段 journal 中记录 `cutoffHead`（当前 Git `HEAD`）、`beforeKnowledgeVersion` 与各 conversation 的 `throughSeq`；在此期间与整个睡眠期间，DSH 原生 Inbox 继续接收外部与多窗口消息（不会丢失或伪造第二套队列）。
 3. **持久阶段 journal**：写入 `<stateRoot>/maintenance/<workspaceHash>/current.json`（`0600`、原子替换 + `fsync`、绑定 `ownerPid`/`ownerStart`/`bootId`），统一 `mbot-journal` v1、`kind: 'sleep'`（保留历史 schema 1 reader），阶段依次推进 `dreaming` → `domain-dreaming` → `post-dream` → `checkpointing` → `sleeping`（嵌套的逐域 Dreaming 与逐域 compact 使用独立 `child.json` / `child.contract.json` 槽位，不覆盖主睡眠 journal）。
 4. **独立 Dreaming**：除非显式传入 `skipDream: true`（测试/离线模式），否则在维护屏障下执行 `mbot dream`（由 `mbot dream` 持自身 Bot 数据锁完成候选整理与 Git 提交）。若 Dreaming 失败，不推进知识 epoch、不进入 `sleeping`，保留失败审计并清理阶段 journal。

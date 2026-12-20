@@ -25,14 +25,14 @@ function validateRequest(input, profileId) {
     : ['bots', 'removed', 'overview'].includes(input?.action) ? []
     : input?.action === 'remove' ? ['botId', 'revision']
     : input?.action === 'maintain' ? ['botId', 'operation', 'beforeMonth', 'dryRun']
-    : input?.action === 'sleep' ? ['botId', 'skipDream', 'compact']
+    : input?.action === 'sleep' ? ['botId', 'skipDream', 'compact', 'waitForIdle']
     : ['botId']
   if (!input || Array.isArray(input) || input.schemaVersion !== ipcVersion || input.profileId !== profileId
     || !hostActions.includes(input.action) || typeof input.transportId !== 'string' || !/^[0-9a-f-]{36}$/u.test(input.transportId)
     || Object.keys(input).some(key => ![...common, ...fields].includes(key))) throw new Error('Invalid IPC request version, profile, action or fields')
   if (!['bots', 'removed', 'overview'].includes(input.action) && (typeof input.botId !== 'string' || !input.botId || input.botId.length > 1024 || /[\0\r\n]/u.test(input.botId))) throw new Error('IPC operation requires a Bot identity')
   if (input.action === 'maintain') repositoryRequest(Object.fromEntries(['operation', 'beforeMonth', 'dryRun'].filter(key => input[key] !== undefined).map(key => [key, input[key]])))
-  if (input.action === 'sleep' && ((input.skipDream !== undefined && typeof input.skipDream !== 'boolean') || (input.compact !== undefined && typeof input.compact !== 'boolean'))) throw new Error('Invalid sleep options')
+  if (input.action === 'sleep' && ((input.skipDream !== undefined && typeof input.skipDream !== 'boolean') || (input.compact !== undefined && typeof input.compact !== 'boolean') || (input.waitForIdle !== undefined && typeof input.waitForIdle !== 'boolean'))) throw new Error('Invalid sleep options')
   if (['remove', 'recover', 'maintain'].includes(input.action) && (!/^bot-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(input.botId)
     || input.revision !== undefined && (!Number.isSafeInteger(input.revision) || input.revision < 0))) throw new Error('IPC removal/recovery requires a stable Bot ID and valid optional revision')
   return input
@@ -190,7 +190,7 @@ export class MBotIpc extends Service {
       } else if (input.action === 'sleep') {
         const bot = this.ctx.mbot.bot({ botId: input.botId })
         workspace = bot.workspacePath
-        response.value = await this.ctx.mbotRuntime.sleep(bot.botId, { skipDream: input.skipDream === true, compact: input.compact === true })
+        response.value = await this.ctx.mbotRuntime.sleep(bot.botId, { skipDream: input.skipDream === true, compact: input.compact === true, waitForIdle: input.waitForIdle === true })
       } else if (input.action === 'wake') {
         const bot = this.ctx.mbot.bot({ botId: input.botId })
         workspace = bot.workspacePath
