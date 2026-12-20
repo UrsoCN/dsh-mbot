@@ -35,12 +35,16 @@ jobs:
       DSH_TELEMETRY_MODE: DISABLED
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: ${{ matrix.node }}
           cache: npm
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
+      - name: Install dependencies and tested DSH
+        run: |
+          npm ci --ignore-scripts
+          npm install --global --ignore-scripts @deepseek-ai/dsh@0.3.0-rc.2
       - name: Types, serial Host/Runtime and Bash regression
         run: npm test 2>&1 | tee /tmp/mbot-regression.log
       - name: Preserve regression log
@@ -60,6 +64,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24.22.3'
