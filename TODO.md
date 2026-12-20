@@ -20,8 +20,8 @@
 
 上述功能代码均已就绪，发布 `0.2.0` 后优先用真实运行数据校准策略与稳定性：
 
-- [ ] **上下文预算 `shadow → active` 校准（[Issue #3](https://github.com/UrsoCN/dsh-mbot/issues/3)）**：在 u/源 shadow 基线上验证最新提醒目标过滤、最终答复决策抽取、多段子区间折叠、窄化错误 pin 与地板攒批/回本闸门；采集五桶 token、`cacheHitRatio`、`plannedSavedTokens`、`estimatedPaybackTurns`、`floorLimited`、`economics.status` 及受保护原因分解，再切 `active` 校准高低水位与 `maxPaybackTurns`，评估推荐默认值/每 Bot 策略；按需评估 `dsh-experimental-session-search` 检索质量与原生 `seq` 可信度，见 [预算化主 Session 上下文](docs/context/context-budgeting.md)。
-- [ ] **记忆修正效果对照评测（[Issue #4](https://github.com/UrsoCN/dsh-mbot/issues/4)）**：构造 5–10 个真实同类任务，做有/无 `wiki/insights.md` 尾部注入的对照评测（核验是否引用并避开旧错），并明确多 Bot 间共享 `insight` 的可见域边界。
+- [ ] **上下文预算 `shadow → active` 校准（[Issue #3](https://github.com/UrsoCN/dsh-mbot/issues/3)）**：2026-12-20 已落地 12-13/15 生产反馈修复（`extractionVersion: 3`：仅跟踪写文件与变更类 `botctl` 工具并剔除已删除文件、过滤 Bot 通知与无动作短问句并按 `goalMaxStaleTurns` 过期、隐式决策过滤状态旁白、收紧尾部上限 `8/6/6/4`）。剩余待在 u/源 shadow 基线上采集五桶 token、`cacheHitRatio`、`plannedSavedTokens`、`estimatedPaybackTurns`、`floorLimited`、`economics.status` 及受保护原因分解，再切 `active` 校准高低水位与 `maxPaybackTurns`，评估推荐默认值/每 Bot 策略；按需评估 `dsh-experimental-session-search` 检索质量与原生 `seq` 可信度，见 [预算化主 Session 上下文](docs/context/context-budgeting.md)。
+- [ ] **记忆修正效果对照评测（[Issue #4](https://github.com/UrsoCN/dsh-mbot/issues/4)）**：2026-12-20 已明确多 Bot 与隔离域 `insight` 可见域边界（私人 `wiki/insights.md` 拒绝进入域 `VIEW.json`，共享笔记仅限人工发布至 `memory/shared/`）并落地 8 场景确定性对照评测（`tests/core.test.js`）。剩余待在真实模型上跑 5–10 个同类任务做有/无尾部注入的语义避错对照。
 - [ ] **R5 真实持续运行观察**：在真实隔离 Bot 上连续观察至少 7 天，逐日人工核对预算、nightly 提交/报告、异常和恢复并保存 `wiki/ops-log.md`，按 [运维验收](docs/workspace/operations.md#长期观察验收) 结算。
 
 ---
@@ -46,7 +46,7 @@
 
 ### P1 阶段 3b：独立 Bot 异步 Peer 通信（[Issue #5](https://github.com/UrsoCN/dsh-mbot/issues/5)）
 
-- [ ] 复用 P1 3a 公开隔离域与 `replyOutbox`，接入独立 Bot 的异步 peer 信封、目标权限、correlation/causation 与 hops/TTL（保持 `botctl talk` 仅所有者可用、DSH Agent Teams 不作跨 Bot 总线）；验证 A/B 互相请求不持锁等待或死锁。
+- [ ] **P1 阶段 3b：独立 Bot 异步 Peer 通信（[Issue #5](https://github.com/UrsoCN/dsh-mbot/issues/5)）**：2026-12-20 已落地纯 Node 异步 peer 信封协议（`core/conversation/peer.js`：发送方凭据脱敏、correlation/causation、hops/TTL、滑动窗口限流与非信任数据包裹）与无死锁 Host `peerBridge`（`plugin/peer.js`，已验证双向 A↔B 并发持锁不死锁、`botctl talk` 维持所有者独占、DSH Agent Teams 不作跨 Bot 总线，见 [异步 Peer 通信](docs/messaging/peer.md)）。剩余待 P1 3a.1/3a.3 放开 `reserved` 域后验收完整 peer 模型执行回合与 `replyOutbox` 跨 Bot 投递。
 
 ### P1 阶段 4：原生 Worker 写工具与扩展恢复
 
@@ -61,7 +61,7 @@
 ### R5 规模性能与结构演进（稳定观察后推进）
 
 - [x] 验证持续收信下维护准入的公平性，并设计/验收活动回合后的 `sleep` 调度（`waitForIdle: true` / `/mbot sleep --wait` 登记 `pendingMaintenance` 阻断后续回合抢占、公平等待当前回合正常提交后进入睡眠，排队 Inbox 完整保留；默认不带 `waitForIdle` 仍立即返回 busy）。
-- [ ] 用 `bench:runtime` 测量数万轮历史、大 Worker 事件量与数百 MiB ignored 日志的耗时/峰值内存/子进程次数，按测量结果决定冷日志归档或受保护 checkpoint 锚点。
+- [ ] 用 `bench:runtime` 测量数万轮历史、大 Worker 事件量与数百 MiB ignored 日志的耗时/峰值内存/子进程次数（2026-12-20 已补充核心重构后 `--quick` 冒烟基线至 [Runtime 架构](docs/runtime/runtime-architecture.md)，`actor-event` 降至 ~4.17–4.50 ms/条、0 data helper 子进程），按测量结果决定冷日志归档或受保护 checkpoint 锚点。
 - [ ] 在 Node 事务核长期稳定后评估缩锁与纯对话审计分层，验证写集/回滚隔离与恢复/Dreaming 等价性，见 [性能与事务演进](DESIGN.md#性能与事务演进)。
 - [ ] 设计版本化 Markdown 结构标记与记忆/看板分级归档，验证旧模板导入、格式演进与预算临界值。
 

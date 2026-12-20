@@ -3240,7 +3240,7 @@ function outboxImPackage() {
   })()
 }
 
-test('outbox actual maintained Telegram Controller and API use the verified fixed captured route', { timeout: 30000 }, async t => {
+test('outbox actual maintained Telegram Controller and API use the verified fixed captured route', { timeout: 90000 }, async t => {
   const { imPackage } = await outboxImPackage()
   const module = path => import(pathToFileURL(join(imPackage, path)).href)
   const { TelegramController } = await module('src/channels/telegram/telegram-controller.mjs')

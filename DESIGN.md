@@ -8,8 +8,8 @@
 |---|---|---|
 | 实例与原生实体 | 稳定 Bot 登记（registry v3）、独立数据、原生工作区/主 Session 绑定/修复（含陈旧 `workspaceRegistry` 成员缓存自愈）、主动只读诊断、安全注销与旧 Session 退役 | 公开对话域实体激活 |
 | 核心架构与执行 | 无 DSH/Cordis 依赖的纯 Node `core/`、`HostWriteProxy`、纯 Node 双 CLI、`plugin/dsh-adapter/`、统一持久 `mbot-journal` v1、冻结 `history/` reader、单 ABI drain+重启交接、scoped `botctl` 原生 Worker、只读 `skill` 与受限 `schedule_*` 工具 | Worker Bash/文件/PTC 写工具与 compaction；Bash 写者范围 SDK 缺口（Discussion #14809）及全进程扫描器清理暂缓 |
-| 上下文、记忆与维护 | turn checkpoint、原生自动/手动摘要、`mbot-summary-retired` 冷重载退役、陈旧同进程维护 journal 恢复、opt-in 预算化主 Session 上下文与声明式卡片层（Issue #3）、`insight` 记忆修正候选与尾部按需召回（Issue #4）、单所有者 `sleep`/`wake`、`maintain` transcript 月归档/恢复/GC | Issue #3 `shadow → active` 生产校准与 Issue #4 真实对照评测；默认多域 `sleep` 维护串联与公开域维护命令 |
-| 消息与对话域 | Web 多窗口、所有者私聊准入（含 `user-approval` / `schedule`）、本地 Unix IPC、已审计回答查询、可信 Host 持久 `replyOutbox`/`ack`；内部已具备域预留、`VIEW.json`、v4/v5/v6 域事务、`conversationMailbox`、独立域 Dreaming/手动 compact 与 sleep cohort | 两层受维护 Host 补丁组合与 ARM64 验收、公开对话域准入（解除 `reserved`）、真实 TG/QQ 账号绑定、异步跨 Bot peer（Issue #5） |
+| 上下文、记忆与维护 | turn checkpoint、原生自动/手动摘要、`mbot-summary-retired` 冷重载退役、陈旧同进程维护 journal 恢复、opt-in 预算化主 Session 上下文（含 `extractionVersion: 3` 写工具/目标过期/状态旁白收紧，Issue #3）、`insight` 记忆修正候选/尾部按需召回与 8 场景确定性对照/隔离域边界（Issue #4）、单所有者与分阶段多域 `sleep`/`wake`（`child` 子槽位 + `/mbot domain` 命令 + `waitForIdle` 公平排队）、`maintain` transcript 月归档/恢复/GC | Issue #3 `shadow → active` 生产校准与 Issue #4 真实模型 A/B 评测；3a.1 原生原语组合后的多域 `sleep` 联调 |
+| 消息与对话域 | Web 多窗口、所有者私聊准入（含 `user-approval` / `schedule`）、本地 Unix IPC、已审计回答查询、可信 Host 持久 `replyOutbox`/`ack`、异步 Peer 信封协议与无死锁 Host `peerBridge`（Issue #5）；内部已具备域预留、`VIEW.json`、v4/v5/v6 域事务、`conversationMailbox`、独立域 Dreaming/手动 compact 与分阶段多域 sleep cohort | 两层受维护 Host 补丁组合与 ARM64 验收、公开对话域准入（解除 `reserved`）、真实 TG/QQ 账号绑定、非 `reserved` 跨 Bot peer 执行回合 |
 | 管理、运维与工程 | 完整 Plugins 管理面板与 `.mbot/config`/Runtime/原主 Session 模型 CAS 编辑（Chromium 验收）、只读 `overview`/`effectiveConfig`、headless `.credentials.yaml` 与 `MBOT_HEADLESS_SANDBOX` 降级诊断、离线 `hermes-import.py`、GitHub CI 双 Node 回归/四安装矩阵与 `release-artifact` | R5 至少 7 天真实连续运行观察、数万轮大规模压测与冷日志/纯对话分层评估、Polaris 真实 Hermes 备份剩余凭据格式与 50–100 条记忆评测 |
 
 ## 原则与真相源

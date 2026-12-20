@@ -59,6 +59,19 @@
 
 **瓶颈定位**：快照时间随历史 `.mbot/runs/*.jsonl` 累积体积线性增长（50 MiB 约 132ms），长期增长到数百 MiB 后按 [性能规划](../../DESIGN.md#性能与事务演进) 评估冷目录/manifest 等方案，先证明保护与恢复语义等价。
 
+### 4. 核心重构后冒烟复测（2026-12-20，`npm run bench:runtime -- --quick --json`）
+
+Linux / Node `v22.23.2`（隔离 `/tmp` 夹具，父进程 `peakRssMiB: 67.9`；以下为重构后纯 Node 内核冒烟读数，保留上方 2026-11-28 历史全量基线不做覆盖）：
+
+| 指标 | 规模 | 实测值 | 备注 |
+|---|---|---:|---|
+| Context Checkpoint 恢复 | 20 轮 / 80 事件 | 109.62 ms | `stdinBytes: 39,058` / `stdoutBytes: 3,549` |
+| Context Checkpoint 恢复 | 100 轮 / 400 事件 | 324.65 ms | `stdinBytes: 196,393` / `stdoutBytes: 10,429` |
+| Worker `actor-event`（核心 Actor） | 10 事件 | 44.98 ms（4.50 ms/条） | `dataHelperSubprocesses: 0` / `lockSubprocesses: 10` |
+| Worker `actor-event`（核心 Actor） | 40 事件 | 166.96 ms（4.17 ms/条） | `dataHelperSubprocesses: 0` / `lockSubprocesses: 40` |
+| Guard Ignored 快照 | 1 MiB / 1 文件 | 6.70 ms | 双锁 |
+| Guard Ignored 快照 | 5 MiB / 5 文件 | 11.08 ms | 双锁 |
+
 ## CI 与验证
 
 - rc.1 提供 CI 模板；正式版准备阶段已配置 `.github/workflows/ci.yml` 与 [随包模板](../../ops/ci.yml.example)，Node 24.9.0 / 24 各执行类型、Bash、串行 Host/Runtime 和四类安装矩阵。R5 额外性能验证暂缓，以上历史基准保留。
