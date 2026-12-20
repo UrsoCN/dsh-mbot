@@ -1,18 +1,19 @@
 # TODO
 
-当前版本 `0.2.0`（2026-12-12，基于 `0.2.0-rc.1` 增量收口，本地发版准备与全量回归/四类安装已通过，待授权打标签与推送远端 CI）。本文件只列未完成的执行事项与近期优先级；架构与规划大纲以 [DESIGN](DESIGN.md) 为准，已交付摘要见 [RELEASE_NOTE](RELEASE_NOTE.md)，阶段验收证据见 [0.2 阶段验收](docs/verification/0.2-acceptance.md)。
+当前版本 `0.2.1`（2026-12-20，基于 `v0.2.0` 修复 GitHub Actions `48992498640` 并合入 DSH `0.3.0-rc.2` 兼容与 Batch 1–2 增量推进）。本文件只列未完成的执行事项与近期优先级；架构与规划大纲以 [DESIGN](DESIGN.md) 为准，已交付摘要见 [RELEASE_NOTE](RELEASE_NOTE.md)，阶段验收证据见 [0.2 阶段验收](docs/verification/0.2-acceptance.md)。
 
 > 暂缓项边界：DSH `0.3.0-rc.2`（及既有 `0.2.2-rc.5` 基线）的 Bash 受管范围生命周期与冷恢复接口缺口（见 [已知缺陷](docs/runtime/native-runtime.md#bash-写者归属的-sdk-依赖) / 上游 Discussion #14809）及依赖它的 `bin/turn-writers.mjs` 清理继续暂缓，现有扫描与恢复边界保留；跨 ABI HMR 与旧格式兼容扩展已停止。
 
 ---
 
-## 一、`0.2.0` 正式发布收口（当前窗口）
+## 一、`0.2.1` 发布收口（当前窗口）
 
-`0.2.0` 定位为**单所有者受管主 Session 稳定里程碑**（不含公开额外对话域、真实 IM 生产部署或 7 天观察）。本地版本升级与全量核验已完成，剩余远端发布动作按授权执行：
+`0.2.0` 已打标（`2c89a15`），但 GitHub Actions 运行 `48992498640` 因 `verify` 作业浅克隆与缺 `dsh@0.3.0-rc.2` 失败。`0.2.1` 修复 CI 并汇总 `0.3.0-rc.2` 兼容与 Batch 1–2 推进（不含公开额外对话域、真实 IM 生产部署或 7 天观察）：
 
-- [x] 确认 `0.2.0` 发布范围，将 `package.json` / `package-lock.json` 与核心文档升至 `0.2.0`，完成本地全量 `npm test`（修复 `readonly-migration` 回归后 481 通过 / 1 跳过 / 0 失败 + Bash 64/64）、四类 `npm run test:install` 与 `npm pack` 核验。
-- [x] 适配 DSH `0.3.0-rc.2`（[Issue #9](https://github.com/UrsoCN/dsh-mbot/issues/9)）：升级 `engines.dsh`/`engines.node`、peers/dev SDK（含 `@deepseek-ai/dsh-session-store` 拆分）、SystemPrompt `order`/多块与精确 Agent 作用域冲突检测、compaction 新指令前缀及 subagent `continuable`/`agent-message` 协议，并在隔离 DSH `0.3.0-rc.2` 完成全量回归与四类安装验收。
-- [ ] 在获授权后推送并创建对应版本标签，核验 GitHub Actions Node 24.22.3 / 24（DSH `0.3.0-rc.2`）回归、8 路安装矩阵及 `release-artifact` 生成的 `tgz` / `SHA256SUMS` / `release.json`。
+- [x] 确认 `0.2.0` 发布范围，将 `package.json` / `package-lock.json` 与核心文档升至 `0.2.0`，完成本地全量 `npm test` 与四类 `npm run test:install`。
+- [x] 适配 DSH `0.3.0-rc.2`（[Issue #9](https://github.com/UrsoCN/dsh-mbot/issues/9)）并完成隔离四类安装验收。
+- [x] 修复 GitHub Actions `48992498640`（`verify`/`release-artifact` 增加 `fetch-depth: 0`，`verify` 安装 `@deepseek-ai/dsh@0.3.0-rc.2`）并升级至 `0.2.1`。
+- [ ] 推送 `dev` 与 `v0.2.1`，核验 GitHub Actions Node `24.22.3` / `24` 回归、8 路安装矩阵及 `release-artifact` 产物全部通过。
 
 ---
 

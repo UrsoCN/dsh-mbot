@@ -1,6 +1,6 @@
 # Cordis 插件集成与验证
 
-当前版本 `dsh-mbot@0.2.0`（2026-12-17 适配 DSH `0.3.0-rc.2`），支持 Linux/WSL、Node `^24.22.3 || >=26.13.1`，实测 DSH `0.3.0-rc.2`。本文件维护插件安装、公开入口、生命周期和验证方式；用户操作见 [README](README.md)，架构/规划见 [DESIGN](DESIGN.md)，版本记录见 [RELEASE_NOTE](RELEASE_NOTE.md)。
+当前版本 `dsh-mbot@0.2.1`（2026-12-20，适配 DSH `0.3.0-rc.2`），支持 Linux/WSL、Node `^24.22.3 || >=26.13.1`，实测 DSH `0.3.0-rc.2`。本文件维护插件安装、公开入口、生命周期和验证方式；用户操作见 [README](README.md)，架构/规划见 [DESIGN](DESIGN.md)，版本记录见 [RELEASE_NOTE](RELEASE_NOTE.md)。
 
 2026-12-17 [SDK/安全核验矩阵](docs/verification/sdk-compatibility.md) 记录插件已升级至 DSH `0.3.0-rc.2`（`engines.dsh: 0.3.0-rc.2`、`engines.node: ^24.22.3 || >=26.13.1`，并新增 `@deepseek-ai/dsh-session-store` peer）。DSH `0.3.0-rc.2` 的 `@deepseek-ai/dsh-http-proxy` 仍固定 `undici@8.12.4`（仍低于 `8.14.1` 修复要求），且上游仍未提供原生暂停 / 无消息 cold wake / 每 Session `agent-instructions` 排除；现有受维护的 [Host 安全安装层](docs/patches/host-security-install.md) 与 [Host 原语补丁](docs/patches/host-primitives.md) 仍只针对历史 `0.2.2-rc.5` 基线验收，尚未移植至 `0.3.0-rc.2`（列于 [TODO](TODO.md)），普通单所有者主 Session 使用官方 `0.3.0-rc.2` 无需这些补丁。
 
@@ -18,7 +18,7 @@ dsh plugin --profile web add "$PWD"
 
 # 或使用发布包
 npm pack --pack-destination /tmp
-dsh plugin --profile web add /tmp/dsh-mbot-0.2.0.tgz
+dsh plugin --profile web add /tmp/dsh-mbot-0.2.1.tgz
 ```
 
 `web` 可替换为目标 profile；也可安装远端可见 tag/commit。安装不运行 build/prepare，共享 `core/`、Host ESM、公开 `.d.ts`、lazy-CJS client、纯 Node 双 CLI、`lib/` 薄桥、模板、prompts/patches、ops/cron/locale、skills 与 `docs/` 随包分发。需要 Bash 4.3+、Git、jq、flock、awk、GNU coreutils 和 C.UTF-8；插件不安装系统依赖。

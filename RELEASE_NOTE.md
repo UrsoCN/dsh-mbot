@@ -2,19 +2,17 @@
 
 按实际版本归并交付与验收摘要；架构与规划以 [DESIGN](DESIGN.md) 为准，未完成事项见 [TODO](TODO.md)，详细功能契约由 [模块文档](docs/README.md) 维护，逐阶段测试日志与机器可读证据保存在 [0.2 阶段验收](docs/verification/0.2-acceptance.md) 与 [0.1 历史档案](docs/archive/0.1-acceptance.md)。
 
-## Unreleased · DSH `0.3.0-rc.2` 兼容升级（2026-12-17，[Issue #9](https://github.com/UrsoCN/dsh-mbot/issues/9)）
+## 0.2.1（2026-12-20）
 
-- **引擎与 SDK 对齐**：将 `engines.dsh` 与 19 项 `@deepseek-ai/dsh-*` peers 升级至 `0.3.0-rc.2`（新增 `@deepseek-ai/dsh-session-store`，对齐 `cordis@~4.2.0`、`schemastery@~3.20.0` 与 `engines.node: ^24.22.3 || >=26.13.1`），CI 矩阵同步更新至 Node `24.22.3` / `24` 与 DSH `0.3.0-rc.2`。
-- **DSH 0.3.0 运行时适配**：迁移 `Session` / `SessionStore` / `appendPluginRecord` / `foldSurface` 至 `@deepseek-ai/dsh-session-store`；在 `system-prompt/assemble` 与域展示中保留 `AssembledSection.order`，支持 0.3.0 多块及结构化增量 `system/message` 校验，并在 `gate-driver.js` 改用 `layers.peek(agent)` 做精确 Agent 作用域冲突检测（避免误拦 Web preset 祖先层的 `deployment:persona-prefix`）；兼容 0.3.0 compaction 提示前缀、`provider.continuable === true` 与子 Agent `agent-message` 初始来源；测试与打包回归同步适配 `PersistedSessionDataService`、`NativeToolRegistry` 与 `dsh --dump-config-schema` 内置部分投影退出码。
-- **验证与未移植边界**：本地通过 `npm run check:types`、全量串行 `npm test`（Node 481 通过 / 1 跳过 / 0 失败；Bash 64/64 通过），并在隔离 `@deepseek-ai/dsh@0.3.0-rc.2` 上通过 `tarball` / `source` / `git` / `web-tarball` 四类完整安装、运行与卸载验收（含真实 Web Controller 绑定与管理配置探针）。需注意：`@deepseek-ai/dsh-http-proxy@0.3.0-rc.2` 仍固定 `undici@8.12.4`（低于 `8.14.1`），现有 `patches/host-primitives` 与 `ops/host-security` 仍限定于历史 `0.2.2-rc.5` 基线尚未移植至 `0.3.0-rc.2`，普通单所有者主 Session 使用官方 `0.3.0-rc.2` 无需这些可选补丁，见 [SDK 兼容记录](docs/verification/sdk-compatibility.md)。
+修复 `v0.2.0` GitHub Actions（`48992498640`）回归作业失败，并汇总 DSH `0.3.0-rc.2` 兼容升级及 Batch 1–2 增量推进：
 
-### Unreleased · Batch 1–2 增量推进（2026-12-20）
-
+- **GitHub Actions CI 修复（run `48992498640`）**：为 `.github/workflows/ci.yml`（及同步模板 `ops/ci.yml.example`）的 `verify` 与 `release-artifact` 作业补齐 `fetch-depth: 0`（修复浅克隆缺失冻结历史提交 `f82ad4ad` / `1fb87582` 导致的 12 项失败），并在 `verify` 作业全局安装 `@deepseek-ai/dsh@0.3.0-rc.2`（修复原生只读适配器找不到 `dsh` 可执行文件的 2 项失败）。
+- **DSH `0.3.0-rc.2` 兼容升级（2026-12-17，[Issue #9](https://github.com/UrsoCN/dsh-mbot/issues/9)）**：将 `engines.dsh` 与 19 项 `@deepseek-ai/dsh-*` peers 升级至 `0.3.0-rc.2`（新增 `@deepseek-ai/dsh-session-store`，对齐 `cordis@~4.2.0`、`schemastery@~3.20.0` 与 `engines.node: ^24.22.3 || >=26.13.1`），CI 矩阵同步更新至 Node `24.22.3` / `24` 与 DSH `0.3.0-rc.2`；适配 `system-prompt/assemble` `order` / 多块及 `layers.peek(agent)` 精确作用域冲突检测、compaction 新指令前缀、subagent `continuable`/`agent-message` 协议，以及 `PersistedSessionDataService` / `NativeToolRegistry` / `dsh --dump-config-schema` 校验。需注意：`@deepseek-ai/dsh-http-proxy@0.3.0-rc.2` 仍固定 `undici@8.12.4`，现有 `patches/host-primitives` 与 `ops/host-security` 仍限定于历史 `0.2.2-rc.5` 基线，见 [SDK 兼容记录](docs/verification/sdk-compatibility.md)。
 - **工作集 `task-state` v3 收紧（[Issue #3](https://github.com/UrsoCN/dsh-mbot/issues/3)）**：`TASK_EXTRACTION_VERSION` 升至 `3`，`touchedFiles` 仅跟踪写文件工具（含 `apply_patch` `Delete File` 移除）与变更类 `botctl` 动作并剔除已删除文件；过滤 Bot 通知信封与无动作短问句，默认超过 8 个干净回合过期清空陈旧 `goal`；隐式决策过滤状态旁白，尾部上限收紧至 `8/6/6/4`。
 - **`insight` 可见域边界与确定性对照（[Issue #4](https://github.com/UrsoCN/dsh-mbot/issues/4)）**：明确 `wiki/insights.md` 仅限所有者私人主 Session 可见且拒绝进入隔离域 `VIEW.json`（共享笔记需人工发布至 `memory/shared/`），新增 8 场景确定性召回/衰减/零前缀污染测试。
 - **分阶段多域 `sleep`/`wake` 与公平 `waitForIdle` 调度（P1 3a.2 / R5）**：新增维护日志 `child` 槽位（`child.json` / `child.contract.json`）与 `domain-dreaming` 阶段，串联私人 Dreaming → 逐域 Dreaming → 逐域 compact 并支持子槽位崩溃冷恢复与所有者 `/mbot domain list|dream|compact` 命令（公开域仍保持 `reserved`）；新增 `waitForIdle: true` / `/mbot sleep --wait` 公平排队，阻断新回合抢占并完整保留排队 Inbox。
 - **异步 Peer 信封协议与无死锁 Host 桥接（P1 3b · [Issue #5](https://github.com/UrsoCN/dsh-mbot/issues/5)）**：新增纯 Node `core/conversation/peer.js`（发送方脱敏、`correlationId`/`causationId`、`hop`/`maxHops`、`ttlMs`、滑动窗口限流、`mbot-peer-envelope` 非信任边界）与 `plugin/peer.js`（经 `runtime.peerBridge()` 复用 `visibility: 'peer'` 域 mailbox，验证 A↔B 双向并发持锁不死锁，维持 `botctl talk` 所有者独占与禁用跨 Bot Agent Teams），见 [异步 Peer 通信](docs/messaging/peer.md)。
-- **R5 合成冒烟复测**：记录重构后 `npm run bench:runtime -- --quick --json` 读数至 [Runtime 架构](docs/runtime/runtime-architecture.md)（核心 `actor-event` ~4.17–4.50 ms/条、0 data helper 子进程）。
+- **R5 合成冒烟复测与测试稳定性**：记录重构后 `npm run bench:runtime -- --quick --json` 读数至 [Runtime 架构](docs/runtime/runtime-architecture.md)（核心 `actor-event` ~4.17–4.50 ms/条、0 data helper 子进程）；将首次构建 IM 补丁的 outbox Telegram 测试超时由 `30s` 提升至 `90s`。
 
 ---
 

@@ -2,9 +2,9 @@
 
 DeepSeek Harness 的 Cordis 插件，以 Markdown/Git 管理任务和长期记忆，提供受管理主 Session、Chief/Worker 派活、独立 Dreaming、opt-in 预算化上下文和可恢复的运行事务。
 
-## 当前版本（`0.2.0`）
+## 当前版本（`0.2.1`）
 
-当前包版本为 **0.2.0**（2026-12-12，基于 `v0.2.0-rc.1` 增量收口，完整交付摘要见 [RELEASE_NOTE](RELEASE_NOTE.md)；正式标签 `v0.2.0` 推送与发布按授权执行）：
+当前包版本为 **0.2.1**（2026-12-20，基于 `v0.2.0` 修复 GitHub Actions `48992498640` 并汇总 DSH `0.3.0-rc.2` 兼容升级及增量推进，完整交付摘要见 [RELEASE_NOTE](RELEASE_NOTE.md)）：
 
 - **单所有者主 Session 稳定闭环**：Bot 实例登记/导入/修复/退役（含陈旧 `workspaceRegistry` 成员缓存自愈）、受管理主 Session、scoped `botctl` 原生 Worker、turn checkpoint、自动/手动摘要（含 `mbot-summary-retired` 冷重载修复与陈旧同进程维护 journal 恢复）、`sleep`/`wake`、`overview`/`effectiveConfig`、以及 `user-approval` / DSH `schedule` 与受限 `schedule_*`、只读 `skill` 工具准入。
 - **核心架构与运维能力**：无 DSH/Cordis 依赖的纯 Node `core/`、`HostWriteProxy`、纯 Node `bin/botctl` / `bin/mbot`、`plugin/dsh-adapter/`、统一持久 journal（`mbot-journal` v1 + 冻结历史 reader）、drain + Host 重启交接、`maintain` transcript 月归档/恢复/GC、headless `.credentials.yaml` 与 `MBOT_HEADLESS_SANDBOX` 降级诊断。
@@ -32,10 +32,10 @@ dsh plugin --profile web add "$PWD"
 
 # 或安装完整包
 npm pack --pack-destination /tmp
-dsh plugin --profile web add /tmp/dsh-mbot-0.2.0.tgz
+dsh plugin --profile web add /tmp/dsh-mbot-0.2.1.tgz
 ```
 
-也可按远端可见的版本安装 `github:UrsoCN/dsh-mbot#v0.2.0`（或既有标签 `#v0.2.0-rc.1`）。包包含 `core/`、JS/类型、双 CLI、模板、skills 与运行资源，无安装时构建。卸载使用 `dsh plugin --profile web remove dsh-mbot`，独立数据仓库保留；安装不修改全局 PATH、不初始化数据或部署 cron。详情见 [PLUGIN](PLUGIN.md)。
+也可按远端可见的版本安装 `github:UrsoCN/dsh-mbot#v0.2.1`（或既有标签 `#v0.2.0`、`#v0.2.0-rc.1`）。包包含 `core/`、JS/类型、双 CLI、模板、skills 与运行资源，无安装时构建。卸载使用 `dsh plugin --profile web remove dsh-mbot`，独立数据仓库保留；安装不修改全局 PATH、不初始化数据或部署 cron。详情见 [PLUGIN](PLUGIN.md)。
 
 ## 创建 Bot 并对话
 

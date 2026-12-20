@@ -1,6 +1,6 @@
 # 架构与规划
 
-本文件是 `dsh-mbot` 的架构与规划大纲，当前版本基线为 **0.2.0（2026-12-12）**。新增方向、依赖和边界先在这里确定，可执行事务拆入 [TODO](TODO.md)，按版本归并的交付摘要见 [RELEASE_NOTE](RELEASE_NOTE.md)，用户操作见 [README](README.md)，插件集成见 [PLUGIN](PLUGIN.md)，模块契约与验证记录见 [文档索引](docs/README.md)。
+本文件是 `dsh-mbot` 的架构与规划大纲，当前版本基线为 **0.2.1（2026-12-20）**。新增方向、依赖和边界先在这里确定，可执行事务拆入 [TODO](TODO.md)，按版本归并的交付摘要见 [RELEASE_NOTE](RELEASE_NOTE.md)，用户操作见 [README](README.md)，插件集成见 [PLUGIN](PLUGIN.md)，模块契约与验证记录见 [文档索引](docs/README.md)。
 
 ## 当前基线
 
