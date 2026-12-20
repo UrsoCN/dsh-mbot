@@ -8,7 +8,7 @@ import { writeFileSync } from 'node:fs'
 import { selectDreamInputs } from '../core/maintenance/dream-inputs.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, writeFile, chmod, rm, symlink, mkdir, rename, lstat } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile, chmod, rm, symlink, mkdir, rename, lstat, realpath } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { join } from 'node:path'
@@ -1761,7 +1761,115 @@ test('Issue #3 task/fold decisions share complete final-text conclusions and rej
   const cleanRead = readTaskState(base, env)
   assert.equal(cleanRead.goal, '')
   assert.deepEqual(cleanRead.decisions, [])
+  assert.deepEqual(cleanRead.touchedFiles, [])
   assert.match(await readFile(path, 'utf8'), /unverified draft/u, 'read filtering never rewrites legacy state')
+})
+
+test('Issue #3 working-set v3 tracks write-only existing files, filters non-task/stale goals, rejects status narration, and caps tail fields', async t => {
+  const { isNonTaskGoal, TASK_EXTRACTION_VERSION } = await import('../core/conversation/decisions.js')
+  assert.equal(TASK_EXTRACTION_VERSION, 3)
+
+  // Non-task goal classification
+  assert.equal(isNonTaskGoal('所以你升级好了吗？'), true)
+  assert.equal(isNonTaskGoal('在吗？'), true)
+  assert.equal(isNonTaskGoal('[NOTIFY] u 发来一条消息'), true)
+  assert.equal(isNonTaskGoal('来自 u 的通知：检查一下'), true)
+  assert.equal(isNonTaskGoal('修复 parser 并保持原 Session'), false)
+  assert.equal(isNonTaskGoal('帮我排查一下为什么报错？'), false)
+  assert.equal(isNonTaskGoal('hold audit'), false)
+
+  // Status narration rejected as implicit decision, explicit DECISION: still allowed
+  const asst = (seq, text) => ({ seq, type: 'assistant/message', data: { message: { content: [{ type: 'text', text }] } } })
+  for (const noise of [
+    '当前 turn 37 的 goal 仍是升级检查。',
+    'goal 仍是旧请求，保留不变。',
+    '更新了工作卡，记录了当前状态。',
+    '还有两个决定在你手里。',
+    '目前状态仍停在等待确认。',
+  ]) {
+    assert.deepEqual(extractDecisionEntries([asst(10, noise)]), [], `should reject narration: ${noise}`)
+  }
+  assert.deepEqual(
+    extractDecisionEntries([asst(11, '当前 turn 38 的 goal 仍是旧请求。\nDECISION: 改为只记录写入文件。')]),
+    ['改为只记录写入文件。 [seq 11]'],
+  )
+
+  const ws = await mkdtemp('/tmp/mbot-ws-v3.')
+  t.after(() => rm(ws, { recursive: true, force: true }))
+  const env = { MBOT_STATE_DIR: join(ws, 'state') }
+  await mkdir(join(ws, 'src'), { recursive: true })
+  await writeFile(join(ws, 'src/kept.js'), 'export const ok = true\n')
+  await writeFile(join(ws, 'src/patched.js'), 'export const p = 1\n')
+  await writeFile(join(ws, 'BOARD.md'), '# BOARD\n')
+  await mkdir(join(ws, 'tasks'), { recursive: true })
+  await writeFile(join(ws, 'tasks/007.md'), '# 007\n')
+
+  const call = (seq, name, args) => ({ seq, type: 'assistant/message', data: { message: { content: [
+    { type: 'tool-call', id: `c-${seq}`, name, arguments: JSON.stringify(args) },
+  ] } } })
+
+  // Read-only tools must NOT pollute touchedFiles; write tools + apply_patch + mutating botctl DO.
+  const s1 = extractTaskStateUpdate({
+    workspace: ws,
+    turn: 1,
+    requestText: '重构 workingSet 卡片',
+    events: [
+      call(1, 'read', { file_path: 'src/kept.js' }),
+      call(2, 'glob', { path: 'src' }),
+      call(3, 'grep', { path: 'src' }),
+      call(4, 'botctl', { action: 'board_show', task_id: '007' }),
+      call(5, 'edit', { file_path: 'src/kept.js' }),
+      call(6, 'write', { file_path: 'src/deleted-later.js' }),
+      call(7, 'apply_patch', { patch: '*** Update File: src/patched.js\n*** Delete File: src/gone.js\n' }),
+      call(8, 'botctl', { action: 'board_add' }),
+      call(9, 'botctl', { action: 'task_result', task_id: '007' }),
+    ],
+  })
+  assert.equal(s1.goal, '重构 workingSet 卡片')
+  assert.equal(s1.goalTurn, 1)
+  // deleted-later.js does not exist on disk, so pruned immediately when workspace is supplied
+  assert.deepEqual(s1.touchedFiles, ['src/kept.js', 'src/patched.js', 'BOARD.md', 'tasks/007.md'])
+
+  // Non-task notification and short casual ping do not overwrite valid goal; within staleness window it stays.
+  const s2 = extractTaskStateUpdate({ workspace: ws, previous: s1, turn: 5, requestText: '所以你升级好了吗？', events: [] })
+  assert.equal(s2.goal, '重构 workingSet 卡片')
+  assert.equal(s2.goalTurn, 1)
+
+  const s3 = extractTaskStateUpdate({ workspace: ws, previous: s2, turn: 6, requestText: '[NOTIFY] u 发来一条消息', events: [] })
+  assert.equal(s3.goal, '重构 workingSet 卡片')
+  assert.equal(s3.goalTurn, 1)
+
+  // Stale goal expires after > 8 clean turns (turn 10 - goalTurn 1 = 9 > 8).
+  const s4 = extractTaskStateUpdate({ workspace: ws, previous: s3, turn: 10, requestText: '', events: [] })
+  assert.equal(s4.goal, '')
+  assert.equal(s4.goalTurn, null)
+
+  // Legacy v2 card drops old read-only touchedFiles on read without mutating disk.
+  const saved = writeTaskState(ws, { ...s1, touchedFiles: ['src/kept.js', 'src/deleted-later.js'] }, [], env)
+  const tail = formatTailWorkingContext({ workspace: ws, taskState: saved })
+  assert.deepEqual(tail.taskState.touchedFiles, ['src/kept.js'])
+
+  // Tightened caps: touchedFiles <= 8, decisions <= 6, evidence <= 6.
+  const many = writeTaskState(ws, {
+    goal: 'verify caps',
+    goalTurn: 1,
+    touchedFiles: Array.from({ length: 12 }, (_, i) => `f${i}.js`),
+    decisions: Array.from({ length: 10 }, (_, i) => `DECISION ${i}. [seq ${i}]`),
+    evidence: Array.from({ length: 10 }, (_, i) => `turn#${i}:seq 1..2`),
+    openQuestions: Array.from({ length: 8 }, (_, i) => `q${i}`),
+  }, [], env)
+  assert.equal(many.touchedFiles.length, 8)
+  assert.equal(many.decisions.length, 6)
+  assert.equal(many.evidence.length, 6)
+  assert.equal(many.openQuestions.length, 4)
+
+  const statePath = join(env.MBOT_STATE_DIR, 'working-set', workspaceKey(await realpath(ws)), 'task-state.json')
+  await writeFile(statePath, JSON.stringify({ ...many, extractionVersion: 2, touchedFiles: ['notes/read-only.md'], decisions: ['old'] }))
+  const v2Read = readTaskState(ws, env)
+  assert.deepEqual(v2Read.touchedFiles, [])
+  assert.deepEqual(v2Read.decisions, [])
+  assert.equal(v2Read.evidence.length, 6)
+  assert.match(await readFile(statePath, 'utf8'), /read-only\.md/u)
 })
 
 test('Issue #3 budget reports protected floors, pairing/interleaving blockers and no-op/min-savings plans', () => {

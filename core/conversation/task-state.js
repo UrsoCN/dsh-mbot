@@ -1,14 +1,37 @@
 // Working-set task-state card, cross-turn tool artifact spilling, and Dream cursor
 // alignment for budgeted main Session context construction (Phase 2).
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { gitSync, safeRepoPathSync } from '../repo/index.js'
 import { resolveTranscriptPath } from '../maintenance/transcript-source.js'
 import { resolveStateRoot, workspaceKey } from '../transaction/state.js'
 import { parseBoardRows } from '../workspace/lint.js'
 import { scrubText } from '../transaction/render.js'
-import { extractDecisionEntries, extractHumanGoal, isOperationalGoal, TASK_EXTRACTION_VERSION } from './decisions.js'
+import { extractDecisionEntries, extractHumanGoal, isNonTaskGoal, TASK_EXTRACTION_VERSION } from './decisions.js'
 import { readInsights, selectRelevantInsights } from './insights.js'
+
+const WRITE_FILE_TOOLS = new Set([
+  'write', 'edit', 'apply_patch', 'create_file', 'write_file', 'edit_file', 'replace_file_content', 'multi_replace_file_content',
+])
+const BOTCTL_WRITE_ACTIONS = new Set(['board_add', 'board_set', 'task_result', 'remember'])
+const MAX_TOUCHED_FILES = 8
+const MAX_DECISIONS = 6
+const MAX_EVIDENCE = 6
+const MAX_OPEN_QUESTIONS = 4
+const DEFAULT_GOAL_MAX_STALE_TURNS = 8
+
+function filterExistingTouchedFiles(workspace, files) {
+  if (!workspace || !existsSync(workspace)) return files
+  return files.filter(file => {
+    if (!file || typeof file !== 'string') return false
+    try {
+      const target = isAbsolute(file) ? file : safeRepoPathSync(workspace, file)
+      return existsSync(target)
+    } catch {
+      return false
+    }
+  })
+}
 
 function workingSetDir(workspace, env = process.env) {
   let canonical = workspace
@@ -42,11 +65,21 @@ export function readTaskState(workspace, env = process.env) {
   try {
     const parsed = JSON.parse(readFileSync(path, 'utf8'))
     if (!parsed || parsed.schemaVersion !== 1 || typeof parsed !== 'object') return null
-    // Legacy cards may contain reasoning guesses and reminder JSON. Filter the
-    // derived read view immediately; the next audited turn refreshes the file.
-    return { ...parsed,
-      goal: isOperationalGoal(parsed.goal) ? '' : parsed.goal,
-      decisions: parsed.extractionVersion === TASK_EXTRACTION_VERSION ? parsed.decisions : [],
+    // Legacy cards may contain reasoning guesses, reminder JSON, and read-only
+    // touchedFiles bloat. Filter the derived read view immediately; the next
+    // audited turn refreshes the file without rewriting legacy state on read.
+    if (parsed.extractionVersion === TASK_EXTRACTION_VERSION) {
+      return {
+        ...parsed,
+        goal: isNonTaskGoal(parsed.goal) ? '' : parsed.goal,
+      }
+    }
+    return {
+      ...parsed,
+      goal: isNonTaskGoal(parsed.goal) ? '' : parsed.goal,
+      touchedFiles: [],
+      decisions: [],
+      evidence: Array.isArray(parsed.evidence) ? parsed.evidence.slice(-MAX_EVIDENCE) : [],
     }
   } catch {
     return null
@@ -62,11 +95,12 @@ export function writeTaskState(workspace, state, secrets = [], env = process.env
     extractionVersion: TASK_EXTRACTION_VERSION,
     updatedAt: new Date().toISOString(),
     goal: truncate(scrubText(state.goal ?? '', secrets), 240),
-    touchedFiles: uniqueTail((state.touchedFiles ?? []).map(f => truncate(scrubText(f, secrets), 160)), 16),
-    decisions: uniqueTail((state.decisions ?? []).map(d => scrubText(d, secrets)).filter(d => d.length <= 220), 8),
-    openQuestions: uniqueTail((state.openQuestions ?? []).map(q => truncate(scrubText(q, secrets), 200)), 6),
+    goalTurn: Number.isSafeInteger(state.goalTurn) ? state.goalTurn : null,
+    touchedFiles: uniqueTail((state.touchedFiles ?? []).map(f => truncate(scrubText(f, secrets), 160)), MAX_TOUCHED_FILES),
+    decisions: uniqueTail((state.decisions ?? []).map(d => scrubText(d, secrets)).filter(d => d.length <= 220), MAX_DECISIONS),
+    openQuestions: uniqueTail((state.openQuestions ?? []).map(q => truncate(scrubText(q, secrets), 200)), MAX_OPEN_QUESTIONS),
     lastError: state.lastError ? truncate(scrubText(state.lastError, secrets), 240) : null,
-    evidence: uniqueTail((state.evidence ?? []).map(e => truncate(scrubText(e, secrets), 160)), 12),
+    evidence: uniqueTail((state.evidence ?? []).map(e => truncate(scrubText(e, secrets), 160)), MAX_EVIDENCE),
     openTurns: [...new Set((state.openTurns ?? []).filter(Number.isSafeInteger))].slice(-4),
     lastTurn: Number.isSafeInteger(state.lastTurn) ? state.lastTurn : null,
   }, null, 2) + '\n'
@@ -76,12 +110,22 @@ export function writeTaskState(workspace, state, secrets = [], env = process.env
   return JSON.parse(payload)
 }
 
-export function extractTaskStateUpdate({ previous = null, turn, requestText = '', requestMessages, events = [], outcome = 'completed' }) {
+export function extractTaskStateUpdate({
+  previous = null,
+  turn,
+  requestText = '',
+  requestMessages,
+  events = [],
+  outcome = 'completed',
+  workspace = null,
+  goalMaxStaleTurns = DEFAULT_GOAL_MAX_STALE_TURNS,
+}) {
   const prev = previous && previous.schemaVersion === 1 ? previous : {
-    goal: '', touchedFiles: [], decisions: [], openQuestions: [], lastError: null, evidence: [], openTurns: [],
+    goal: '', goalTurn: null, touchedFiles: [], decisions: [], openQuestions: [], lastError: null, evidence: [], openTurns: [],
   }
-  const touched = [...(prev.touchedFiles ?? [])]
-  const decisions = prev.extractionVersion === TASK_EXTRACTION_VERSION ? [...(prev.decisions ?? [])] : []
+  const sameVersion = prev.extractionVersion === TASK_EXTRACTION_VERSION
+  let touched = sameVersion ? [...(prev.touchedFiles ?? [])] : []
+  const decisions = sameVersion ? [...(prev.decisions ?? [])] : []
   const evidence = [...(prev.evidence ?? [])]
   const openQuestions = [...(prev.openQuestions ?? [])]
   let lastError = outcome === 'completed' ? null : (prev.lastError ?? null)
@@ -100,11 +144,25 @@ export function extractTaskStateUpdate({ previous = null, turn, requestText = ''
         if (block.type !== 'tool-call') continue
         let parsed
         try { parsed = typeof block.arguments === 'string' ? JSON.parse(block.arguments) : block.arguments } catch {}
-        if (parsed && typeof parsed === 'object') {
-          for (const key of ['file_path', 'path']) {
+        if (!parsed || typeof parsed !== 'object') continue
+        if (WRITE_FILE_TOOLS.has(block.name)) {
+          for (const key of ['file_path', 'path', 'target_file', 'TargetFile']) {
             if (typeof parsed[key] === 'string' && parsed[key].trim()) touched.push(parsed[key].trim())
           }
-          if (block.name === 'botctl' && parsed.task_id) touched.push(`tasks/${parsed.task_id}.md`)
+          if (block.name === 'apply_patch') {
+            const patchText = parsed.patch ?? parsed.input ?? parsed.diff ?? ''
+            if (typeof patchText === 'string' && patchText) {
+              for (const match of patchText.matchAll(/^\*\*\* (Add|Update|Delete) File:\s*(.+?)\s*$/gmu)) {
+                const target = match[2].trim()
+                if (!target) continue
+                if (match[1] === 'Delete') touched = touched.filter(item => item !== target)
+                else touched.push(target)
+              }
+            }
+          }
+        } else if (block.name === 'botctl' && BOTCTL_WRITE_ACTIONS.has(parsed.action)) {
+          if (parsed.task_id) touched.push(`tasks/${parsed.task_id}.md`)
+          if (parsed.action === 'board_add') touched.push('BOARD.md')
         }
       }
     }
@@ -118,6 +176,7 @@ export function extractTaskStateUpdate({ previous = null, turn, requestText = ''
     }
   }
   if (trailingError) lastError = trailingError
+  if (workspace) touched = filterExistingTouchedFiles(workspace, touched)
 
   decisions.push(...extractDecisionEntries(events))
   if (Number.isSafeInteger(turn) && minSeq <= maxSeq) {
@@ -131,16 +190,38 @@ export function extractTaskStateUpdate({ previous = null, turn, requestText = ''
     : []
 
   const humanRequest = requestMessages === undefined ? requestText : extractHumanGoal(requestMessages)
-  const cleanRequest = isOperationalGoal(humanRequest) ? '' : truncate(humanRequest, 240)
+  const cleanRequest = isNonTaskGoal(humanRequest) ? '' : truncate(humanRequest, 240)
+  const prevGoal = isNonTaskGoal(prev.goal) ? '' : (prev.goal || '')
+  const prevGoalTurn = Number.isSafeInteger(prev.goalTurn)
+    ? prev.goalTurn
+    : (Number.isSafeInteger(prev.lastTurn) ? prev.lastTurn : null)
+  let goal = ''
+  let goalTurn = null
+  if (cleanRequest) {
+    goal = cleanRequest
+    goalTurn = Number.isSafeInteger(turn) ? turn : prevGoalTurn
+  } else if (prevGoal) {
+    const expired = outcome === 'completed'
+      && !trailingError
+      && Number.isSafeInteger(turn)
+      && Number.isSafeInteger(prevGoalTurn)
+      && goalMaxStaleTurns >= 0
+      && (turn - prevGoalTurn) > goalMaxStaleTurns
+    if (!expired) {
+      goal = prevGoal
+      goalTurn = prevGoalTurn
+    }
+  }
   return {
     schemaVersion: 1,
     extractionVersion: TASK_EXTRACTION_VERSION,
-    goal: cleanRequest || (isOperationalGoal(prev.goal) ? '' : prev.goal) || '',
-    touchedFiles: uniqueTail(touched, 16),
-    decisions: uniqueTail(decisions, 8),
-    openQuestions: outcome === 'completed' ? [] : uniqueTail(openQuestions, 6),
+    goal,
+    goalTurn,
+    touchedFiles: uniqueTail(touched, MAX_TOUCHED_FILES),
+    decisions: uniqueTail(decisions, MAX_DECISIONS),
+    openQuestions: outcome === 'completed' ? [] : uniqueTail(openQuestions, MAX_OPEN_QUESTIONS),
     lastError,
-    evidence: uniqueTail(evidence, 12),
+    evidence: uniqueTail(evidence, MAX_EVIDENCE),
     openTurns,
     lastTurn: Number.isSafeInteger(turn) ? turn : (prev.lastTurn ?? null),
   }
@@ -175,10 +256,12 @@ export function formatTailWorkingContext({ workspace, taskState = null, query = 
     maxItems: maxInsights,
   })
   const payload = {}
-  if (state && (state.goal || state.decisions?.length || state.touchedFiles?.length || state.lastError || state.evidence?.length)) {
+  const rawTouched = Array.isArray(state?.touchedFiles) ? state.touchedFiles : []
+  const touchedFiles = workspace && rawTouched.length ? filterExistingTouchedFiles(workspace, rawTouched) : rawTouched
+  if (state && (state.goal || state.decisions?.length || touchedFiles.length || state.lastError || state.evidence?.length)) {
     payload.taskState = {
       goal: state.goal,
-      ...(state.touchedFiles?.length ? { touchedFiles: state.touchedFiles } : {}),
+      ...(touchedFiles.length ? { touchedFiles } : {}),
       ...(state.decisions?.length ? { decisions: state.decisions } : {}),
       ...(state.openQuestions?.length ? { openQuestions: state.openQuestions } : {}),
       ...(state.lastError ? { lastError: state.lastError } : {}),

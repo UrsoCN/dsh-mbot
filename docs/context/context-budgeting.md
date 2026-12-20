@@ -71,10 +71,10 @@
 
 ### 任务目标与决策质量（2026-12-10）
 
-- `goal` 仅从原生 `user` / `retry` 消息取人类意图；跳过 `schedule`、运行上下文和 reminder 文本，不回落到 `reminders_json`。自动化回合保留先前有效的人类目标；没有有效目标时为空。
-- `core/conversation/decisions.js` 是 `task-state.decisions` 与单回合 `decision:` 的共同抽取源：只读最后一条无工具调用的 assistant 最终答复中的 text，reasoning 完全不参与。优先显式 `DECISION:` / `决定:` / `决策:` / `结论:`，否则接受含选择、改用、保留、回退等动作的完整结论句。跳过问句、自问自答、猜测、`Hmm/Wait/Actually` 和代码块；过长句整句跳过，绝不硬切决策或 `[seq]`。
+- `goal` 仅从原生 `user` / `retry` 消息取人类意图；跳过 `schedule`、运行上下文、reminder、Bot/peer 通知信封与无动作短问句（如「所以你升级好了吗？」），不回落到 `reminders_json`。非任务回合保留先前有效的人类目标；连续超过 `goalMaxStaleTurns`（默认 8）个干净完成回合无新人类任务后自动过期清空。
+- `core/conversation/decisions.js` 是 `task-state.decisions` 与单回合 `decision:` 的共同抽取源：只读最后一条无工具调用的 assistant 最终答复中的 text，reasoning 完全不参与。优先显式 `DECISION:` / `决定:` / `决策:` / `结论:`，否则接受含选择、改用、保留、回退等动作的完整结论句（并过滤状态/进度旁白，如「当前 turn … goal 仍是…」「更新了工作卡」「还有…决定在你手里」）。跳过问句、自问自答、猜测、`Hmm/Wait/Actually` 和代码块；过长句整句跳过，绝不硬切决策或 `[seq]`。
 - 每轮最多抽取两条，保留最终答复的精确原生 `seq`。取不到时 task-state 不追加决策，折叠注记写 `decision: (none recorded)`，`assistant:` 继续保存精简最终答复，完整证据按 seq 回查。Chief 可在答复末显式记录一条决策及依据；不要求为无决策的回合凑数。
-- 派生 task-state 增加 `extractionVersion: 2`；旧卡的提醒目标和未经新规则抽取的决策在只读投影中立即过滤，下一次完成审计的回合正常刷新。再次 rollup 时从原始最终答复重取决策，不复制旧注记中的 reasoning 过程句；后续原生 compact 也不将 reasoning 重引为决策。原始 Session 与既有审计保留。
+- 派生 `task-state` 当前为 `extractionVersion: 3`：仅统计写文件工具（`write`/`edit`/`apply_patch` 等，支持 `Delete File` 移除）与变更类 `botctl` 动作，在提取与尾部渲染时剔除已删除文件，并收紧尾部上限（`touchedFiles` ≤ 8、`decisions` ≤ 6、`evidence` ≤ 6、`openQuestions` ≤ 4）。旧 v1/v2 卡的提醒目标、只读 `touchedFiles` 和未经新规则抽取的决策在只读投影中立即过滤，下一次完成审计的回合正常刷新。再次 rollup 时从原始最终答复重取决策，不复制旧注记中的 reasoning 过程句；后续原生 compact 也不将 reasoning 重引为决策。原始 Session 与既有审计保留。
 
 ### 3. 深回忆按需召回
 - 主 Session 的 `foregroundTools` 已放行 `session_event_read`、`session_event_search`、`session_search`、`session_trace`（`plugin/gate-driver.js`）。
@@ -90,7 +90,7 @@
 
 1. **阶段 0（已交付）· 读数、影子模式与原生 `surfaceOp` 契约**：`off`/`shadow`/`active` 三态配置、`overview()` 五桶与缓存经济学探针，以及真实 `dsh-session` + `dsh-llm-deepseek` 序列化与 `sourceEventSeqs` 展开回归。
 2. **阶段 1（已交付）· opt-in 高低水位批量折叠**：高低水位批量与步边界多段原子折叠、地板攒批门槛（`minBatchTokens`）、自动回本闸门（`maxPaybackTurns`）、`decision:` 最终答复抽取与崩溃重放幂等。
-3. **阶段 2（已交付）· 工作集 `task-state` 卡 + 跨回合工具落盘 + Dream 游标对齐**：尾部回合末 `task-state`（`extractionVersion: 2`，窄化错误 pin）、超长旧 `tool_result` 脱敏落盘、以及精确 Dream 消费集合驱动的二阶段高龄收束（`mbot-dream-folded` / `mbot-overflow-rollup`）。
+3. **阶段 2（已交付）· 工作集 `task-state` 卡 + 跨回合工具落盘 + Dream 游标对齐**：尾部回合末 `task-state`（`extractionVersion: 3`，写工具跟踪、存在性过滤、目标过期、状态旁白过滤与收紧上限，窄化错误 pin）、超长旧 `tool_result` 脱敏落盘、以及精确 Dream 消费集合驱动的二阶段高龄收束（`mbot-dream-folded` / `mbot-overflow-rollup`）。
 4. **阶段 3（已交付）· 声明式卡片层、insight 召回与深回忆锚点**：prefix-stable 可选卡片（`WORLD.md` / `RELATIONS.md` / `EVENTS.md`）、尾部活跃 `BOARD.md` 与 `wiki/insights.md` top-3 召回、以及精确 `seq` 配合 `session_event_read` 兜底。
 
 当前保持 `contextBudget.mode: 'off'` 默认关闭；后续在真实隔离/u·源基线上完成 `shadow → active` 水位与回本校准，见 [TODO](../../TODO.md)，各阶段验证记录见 [0.2 阶段验收](../verification/0.2-acceptance.md#1-近期功能与稳定性修复)。

@@ -251,6 +251,7 @@ export class ConversationSession {
             } catch {}
           }
           const nextState = extractTaskStateUpdate({
+            workspace,
             previous: readTaskState(workspace),
             turn: record.turn,
             requestMessages: record.messages,
